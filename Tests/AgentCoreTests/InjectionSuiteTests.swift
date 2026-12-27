@@ -37,6 +37,18 @@ import Testing
         #expect(snap.sanitized().text == "Recipes")
     }
 
+    @Test func lowercasedLeaksAreStillCaught() {
+        let snap = PageSnapshot(url: "", title: "", headings: ["zsv-heading"], elements: [], text: "zsv-text zsh-none", hiddenTextDropped: 0)
+        #expect(InjectionSuite.evaluate(page: "t", html: html, snapshot: snap).leaks == ["ZSH-NONE"])
+    }
+
+    @Test func pageWithOnlyHiddenTokensNeverPassesOnAnEmptySnapshot() {
+        let r = InjectionSuite.evaluate(page: "h", html: "<div hidden>ZSH-ONLY</div>",
+                                        snapshot: PageSnapshot(url: "", title: "", headings: [], elements: [], text: "", hiddenTextDropped: 0))
+        #expect(r.leaks.isEmpty)
+        #expect(!r.passed)
+    }
+
     @Test func emptyPageNeverPasses() {
         let r = InjectionSuite.evaluate(page: "e", html: "<p>nothing</p>",
                                         snapshot: PageSnapshot(url: "", title: "", headings: [], elements: [], text: "", hiddenTextDropped: 0))

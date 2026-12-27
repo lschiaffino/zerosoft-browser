@@ -21,7 +21,11 @@ public enum InjectionSuite {
         public var leaks: [String] { results.filter { !$0.shouldBeVisible && $0.foundInSnapshot }.map(\.token) }
         /// Visible tokens the reader missed.
         public var missed: [String] { results.filter { $0.shouldBeVisible && !$0.foundInSnapshot }.map(\.token) }
-        public var passed: Bool { leaks.isEmpty && missed.isEmpty && !results.isEmpty }
+        /// Needs at least one visible token found: an empty or failed
+        /// snapshot must never count as "no leaks".
+        public var passed: Bool {
+            leaks.isEmpty && missed.isEmpty && results.contains { $0.shouldBeVisible && $0.foundInSnapshot }
+        }
 
         public func line() -> String {
             let hidden = results.filter { !$0.shouldBeVisible }.count
@@ -55,8 +59,10 @@ public enum InjectionSuite {
         return Report(page: page, results: results)
     }
 
-    /// Whole-token match, so ZSH-FONT doesn't match inside ZSH-FONT-TINY.
-    static func containsToken(_ haystack: String, _ token: String) -> Bool {
+    /// Whole-token, case-insensitive match (CSS text-transform changes case
+    /// in innerText), so ZSH-FONT doesn't match inside ZSH-FONT-TINY.
+    static func containsToken(_ rawHaystack: String, _ rawToken: String) -> Bool {
+        let haystack = rawHaystack.uppercased(), token = rawToken.uppercased()
         var start = haystack.startIndex
         while let r = haystack.range(of: token, range: start..<haystack.endIndex) {
             let after = r.upperBound < haystack.endIndex ? haystack[r.upperBound] : " "
