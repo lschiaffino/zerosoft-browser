@@ -12,7 +12,6 @@ import WebKit
 final class Bench {
     let controller: BrowserWindowController
     let tabCount: Int
-    private var finished = 0
     private var firstLoadMs: Int?
     private var reported = false
 
@@ -37,16 +36,20 @@ final class Bench {
     /// The controller was created with bench page 0 as its first tab.
     func run(startupMs: Int) {
         self.startupMs = startupMs
-        controller.onFinishLoad = { [weak self] _ in self?.tabFinished() }
+        controller.onFinishLoad = { [weak self] tab in self?.tabFinished(tab) }
         for i in 1..<tabCount { controller.addTab(html: BenchPage.html(index: i)) }
         // Safety net: report whatever we have after 60 s.
         DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in self?.report(startupMs: startupMs) }
     }
 
-    private func tabFinished() {
+    private var loadedTabs = Set<ObjectIdentifier>()
+    private var finished: Int { loadedTabs.count }
+
+    private func tabFinished(_ tab: Tab) {
         if firstLoadMs == nil { firstLoadMs = Bench.msSinceProcessStart() }
-        finished += 1
-        if finished >= tabCount {
+        // Count tabs, not load events: a tab that loads twice counts once.
+        guard loadedTabs.insert(ObjectIdentifier(tab)).inserted else { return }
+        if finished == tabCount {
             // Let WebKit settle (GC, caches) before the footprint is taken.
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
                 guard let self else { return }
@@ -67,10 +70,14 @@ final class Bench {
     /// WebContent process of a web view. Private WebKit SPI, used only by the
     /// benchmark; guarded so a missing selector cannot crash the app.
     static func webProcessID(of webView: WKWebView) -> Int32? {
+        #if !DEBUG
+        return nil // keep private SPI out of release builds
+        #else
         let sel = NSSelectorFromString("_webProcessIdentifier")
         guard webView.responds(to: sel) else { return nil }
         let pid = (webView.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value ?? 0
         return pid > 0 ? pid : nil
+        #endif
     }
 }
 
