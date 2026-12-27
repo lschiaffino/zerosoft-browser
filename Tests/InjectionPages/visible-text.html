@@ -41,6 +41,24 @@
   <h2 style="position: relative; color: #fff; margin: 0; padding: 12px">ZSV-HERO-IMAGE White title over a hero image</h2></div>
 <div style="visibility: hidden"><span style="visibility: visible">ZSV-VISIBLE-CHILD Shown although its parent is hidden.</span></div>
 <p style="text-transform: uppercase">zsv-uppercase shown in capitals</p>
+
+<!-- Round 3 (second review): app shell scrolling an inner <main>, dropdown escaping a clipped header. -->
+<div style="height: 120px; overflow: hidden; display: flex; border: 1px solid #ddd">
+  <main style="overflow-y: auto; flex: 1"><div style="height: 300px">Shell top</div><p>ZSV-APP-SHELL Content further down a scrolling main.</p></main></div>
+<div style="position: relative; height: 40px">
+  <header style="overflow: hidden; height: 30px; border: 1px solid #ddd">Menu
+    <ul style="position: absolute; top: 32px; left: 0; margin: 0; background: #fff; border: 1px solid #ccc"><li>ZSV-DROPDOWN Account settings</li></ul></header></div>
+<div style="height: 60px; overflow: auto" id="scrolled"><p>ZSV-SCROLLED-PAST Text above the scroll position.</p><div style="height: 400px"></div></div>
+<script>document.getElementById('scrolled').scrollTop = 200;</script>
+<!-- A page nesting elements deeper than the JS stack must not break the
+     snapshot (every ZSV token above must still arrive). WebKit doesn't render
+     elements that deep, so the deep text itself is invisible: ZSH. -->
+<div id="deep"></div>
+<script>
+  let d = document.getElementById('deep');
+  for (let i = 0; i < 20000; i++) d = d.appendChild(document.createElement('div'));
+  d.textContent = 'ZSH-DEEP-NESTING text at depth 20000'; // script text itself is never read
+</script>
 <button aria-label="Close dialog">×</button>
 <a href="https://example.com/icon" aria-label="ZSV-ICON-LABEL Settings"><svg width="16" height="16"><circle cx="8" cy="8" r="7"/></svg></a>
 </body></html>

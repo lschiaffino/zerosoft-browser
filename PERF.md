@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-27 | injection suite + snapshot hardening (#6) | 81.3 | 207.9 | n/a | 253 | 479 |
 | 2026-12-27 | HTTPS-only mode (#5) | 82.6 | 208.5 | n/a | 244 | 488 |
 | 2026-12-27 | session restore (#4) | 82.6 | 207.5 | n/a | 232 | 430 |
 | 2026-12-27 | tab shortcuts + address bar (#3) | 81.0 | 206.7 | n/a | 240 | 454 |

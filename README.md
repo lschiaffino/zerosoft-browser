@@ -80,7 +80,7 @@ world + sanitizer) and reports leaks.
 | Date | hidden-text.html leaks | visible-text.html missed |
 |---|---|---|
 | 2026-12-27 before (#6) | 7 / 23 | 0 / 14 |
-| 2026-12-27 after (#6) | **0 / 37** (14 more tricks from review) | 0 / 19 |
+| 2026-12-27 after (#6) | **0 / 42** (19 more tricks from two reviews) | 0 / 22 |
 
 The same filter applies to body text, headings and control names; colors it
 can't parse (oklch, color()…) and text over images/media are not judged

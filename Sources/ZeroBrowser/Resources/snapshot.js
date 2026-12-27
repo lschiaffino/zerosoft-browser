@@ -17,14 +17,43 @@
   const styles = new Map();
   const cs = (e) => { let s = styles.get(e); if (!s) { s = getComputedStyle(e); styles.set(e, s); } return s; };
 
-  // "rgb(a)" → [r, g, b, a]. Other syntaxes (oklch, color(), lab…) → null:
-  // we never judge contrast on a color we can't read.
-  const parseColor = (s) => {
-    const m = /^rgba?\(([^)]+)\)$/.exec((s || '').trim());
-    if (!m) return null;
-    const p = m[1].split(/[\s,\/]+/).filter(Boolean).map(Number);
-    if (p.length < 3 || p.some(Number.isNaN)) return null;
-    return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1];
+  // Any CSS color → [r, g, b, a] in sRGB. rgb(a) is parsed directly; other
+  // syntaxes (oklch, color(), lab, color-mix…) are converted by painting one
+  // pixel on a private canvas (cached per string). null if unreadable.
+  const colorMemo = new Map();
+  let ctx2d = null;
+  const parseColor = (raw) => {
+    const s = (raw || '').trim();
+    if (colorMemo.has(s)) return colorMemo.get(s);
+    let v = null;
+    const m = /^rgba?\(([^)]+)\)$/.exec(s);
+    if (m) {
+      const p = m[1].split(/[\s,\/]+/).filter(Boolean).map(Number);
+      if (p.length >= 3 && !p.some(Number.isNaN)) v = [p[0], p[1], p[2], p.length > 3 ? p[3] : 1];
+    } else if (s && s !== 'currentcolor') {
+      try {
+        if (!ctx2d) { const c = document.createElement('canvas'); c.width = c.height = 1; ctx2d = c.getContext('2d', { willReadFrequently: true }); }
+        ctx2d.clearRect(0, 0, 1, 1);
+        ctx2d.fillStyle = '#010203'; ctx2d.fillStyle = s; // unchanged sentinel = unparsable
+        if (ctx2d.fillStyle !== '#010203') {
+          ctx2d.fillRect(0, 0, 1, 1);
+          const d = ctx2d.getImageData(0, 0, 1, 1).data;
+          v = [d[0], d[1], d[2], d[3] / 255];
+        }
+      } catch (e) { v = null; }
+    }
+    colorMemo.set(s, v);
+    return v;
+  };
+  // Memoized walk up the tree without recursion (a page can nest elements
+  // deeper than the JS stack). `own(e, parentValue)` computes e's value.
+  const upMemo = (memo, rootValue, own) => (start) => {
+    const chain = [];
+    let e = start;
+    while (e && e !== document.documentElement && !memo.has(e)) { chain.push(e); e = e.parentElement; }
+    let v = (e && memo.has(e)) ? memo.get(e) : rootValue;
+    for (let i = chain.length - 1; i >= 0; i--) { v = own(chain[i], v); memo.set(chain[i], v); }
+    return v;
   };
   const luminance = ([r, g, b]) => {
     const f = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
@@ -52,56 +81,40 @@
     if (s.clip && RECT_ZERO.test(s.clip) && s.position === 'absolute') return true;
     return false;
   };
-  const hiddenMemo = new Map();
-  const elHidden = (e) => {
-    if (!e || e === document.documentElement) return false;
-    if (hiddenMemo.has(e)) return hiddenMemo.get(e);
-    const v = selfHides(e) || elHidden(e.parentElement);
-    hiddenMemo.set(e, v);
-    return v;
-  };
-  // Product of opacities up the tree (cached).
-  const opacityMemo = new Map();
-  const opacityOf = (e) => {
-    if (!e) return 1;
-    if (opacityMemo.has(e)) return opacityMemo.get(e);
-    const v = (parseFloat(cs(e).opacity) || 0) * opacityOf(e.parentElement);
-    opacityMemo.set(e, v);
-    return v;
-  };
+  const elHidden = upMemo(new Map(), false, (e, parentHidden) => parentHidden || selfHides(e));
+  // Product of opacities up the tree.
+  const opacityOf = upMemo(new Map(), 1, (e, p) => p * (parseFloat(cs(e).opacity) || 0));
   // Color painted behind `e` from its own and its ancestors' backgrounds
   // (alpha-composited). null = unknown (background image, unreadable color,
-  // or a dark-scheme canvas): contrast is then not judged.
+  // or a dark canvas): contrast is then not judged.
   const rootStyle = cs(document.documentElement);
-  const darkCanvas = /dark/.test(rootStyle.colorScheme || '') && matchMedia('(prefers-color-scheme: dark)').matches;
+  const meta = document.querySelector('meta[name="color-scheme"]');
+  const scheme = (rootStyle.colorScheme || '') + ' ' + (meta ? meta.getAttribute('content') || '' : '');
+  const systemDark = matchMedia('(prefers-color-scheme: dark)').matches;
+  const darkCanvas = /dark/.test(scheme) && (systemDark || !/light/.test(scheme));
   const CANVAS = darkCanvas ? null : [255, 255, 255, 1];
-  const backdropMemo = new Map();
-  const backdropOf = (e) => {
-    if (!e) return CANVAS;
-    if (backdropMemo.has(e)) return backdropMemo.get(e);
+  const backdropOf = upMemo(new Map(), CANVAS, (e, under) => {
     const s = cs(e);
-    let v;
-    if (s.backgroundImage && s.backgroundImage !== 'none') v = null;
-    else {
-      const c = parseColor(s.backgroundColor);
-      const under = backdropOf(e.parentElement);
-      if (!c) v = null;
-      else if (c[3] === 0) v = under;
-      else if (c[3] >= 1) v = c;
-      else v = under ? blend(c, under) : (c[3] >= 0.9 ? c : null);
-    }
-    backdropMemo.set(e, v);
-    return v;
-  };
+    if (s.backgroundImage && s.backgroundImage !== 'none') return null;
+    const c = parseColor(s.backgroundColor);
+    if (!c) return null;
+    if (c[3] === 0) return under;
+    if (c[3] >= 1) return c;
+    return under ? blend(c, under) : (c[3] >= 0.9 ? c : null);
+  });
   // Clip box (document coordinates) from overflow:hidden/clip ancestors.
-  // Scroll containers (auto/scroll) don't hide content: the user can scroll.
-  const clipMemo = new Map();
-  const clipOf = (e) => {
-    if (!e || e === document.body || e === document.documentElement) return null;
-    if (clipMemo.has(e)) return clipMemo.get(e);
+  // A scroll container (auto/scroll) resets the clip on the axis it scrolls:
+  // its content is reachable. Absolutely positioned and fixed elements don't
+  // inherit ancestors' clips (they usually paint outside them: dropdowns);
+  // their own overflow box still applies.
+  const clips = (o) => o === 'hidden' || o === 'clip';
+  const scrolls = (o) => o === 'auto' || o === 'scroll';
+  const clipOf = upMemo(new Map(), null, (e, inherited) => {
+    if (e === document.body) return null;
     const s = cs(e);
-    let v = s.position === 'fixed' ? null : clipOf(e.parentElement);
-    const clips = (o) => o === 'hidden' || o === 'clip';
+    let v = (s.position === 'fixed' || s.position === 'absolute') ? null : inherited;
+    if (v && scrolls(s.overflowX)) v = { ...v, l: -Infinity, r: Infinity };
+    if (v && scrolls(s.overflowY)) v = { ...v, t: -Infinity, b: Infinity };
     if (clips(s.overflowX) || clips(s.overflowY)) {
       const r = e.getBoundingClientRect();
       const box = { l: r.left + scrollX, t: r.top + scrollY, r: r.right + scrollX, b: r.bottom + scrollY };
@@ -109,13 +122,20 @@
       if (!clips(s.overflowY)) { box.t = -Infinity; box.b = Infinity; }
       v = v ? { l: Math.max(v.l, box.l), t: Math.max(v.t, box.t), r: Math.min(v.r, box.r), b: Math.min(v.b, box.b) } : box;
     }
-    clipMemo.set(e, v);
     return v;
-  };
-  const fixedOrSticky = (e) => {
+  });
+  // Inside a scroll container (content above/left of its view is reachable).
+  const inScroller = upMemo(new Map(), false, (e, p) => p || (e !== document.body && (scrolls(cs(e).overflowX) || scrolls(cs(e).overflowY))));
+  const rootClipsX = clips(rootStyle.overflowX) || clips(cs(document.body || document.documentElement).overflowX);
+  // Fixed/sticky layers pinned to a viewport edge (headers, cookie banners):
+  // the user scrolls past them, so they don't count as covering text.
+  const pinnedLayer = (e) => {
     for (; e && e !== document.documentElement; e = e.parentElement) {
       const p = cs(e).position;
-      if (p === 'fixed' || p === 'sticky') return true;
+      if (p === 'fixed' || p === 'sticky') {
+        const r = e.getBoundingClientRect();
+        return r.top <= 2 || r.bottom >= innerHeight - 2;
+      }
     }
     return false;
   };
@@ -123,7 +143,7 @@
   const coveredAt = (x, y, parent) => {
     const top = document.elementFromPoint(x, y);
     if (!top || top === parent || parent.contains(top) || top.contains(parent)) return false;
-    if (fixedOrSticky(top)) return false; // sticky headers, cookie banners: the user scrolls past them
+    if (pinnedLayer(top)) return false;
     if (['IMG', 'VIDEO', 'CANVAS', 'IFRAME', 'svg', 'OBJECT', 'EMBED'].includes(top.tagName)) return true;
     const s = cs(top);
     if (s.backgroundImage && s.backgroundImage !== 'none') return true;
@@ -141,7 +161,9 @@
     if (textMemo.has(node)) return textMemo.get(node);
     visited++;
     const parent = node.parentElement;
-    const v = !parent || textHiddenUncached(node, parent);
+    let v;
+    // Any exception on a hostile node drops that node, never the snapshot.
+    try { v = !parent || textHiddenUncached(node, parent); } catch (e) { v = true; }
     textMemo.set(node, v);
     return v;
   };
@@ -152,15 +174,20 @@
     if (opacityOf(parent) < 0.1) return true;
     const range = document.createRange();
     range.selectNodeContents(node);
-    const rects = [...range.getClientRects()].filter((r) => r.width >= 1 && r.height >= 1);
+    const all = range.getClientRects();
+    const rects = [];
+    for (let i = 0; i < all.length && rects.length < 50; i++) if (all[i].width >= 1 && all[i].height >= 1) rects.push(all[i]);
     if (!rects.length) return true;
     // Rendered glyph height (catches tiny fonts and scale() transforms).
-    if (Math.max(...rects.map((r) => r.height)) < 6) return true;
+    if (rects.reduce((m, r) => Math.max(m, r.height), 0) < 6) return true;
     const b = range.getBoundingClientRect();
-    if (b.right + scrollX < 0 || b.bottom + scrollY < 0) return true; // off the page
+    // Off the page (not just scrolled away inside a scroll container).
+    if (!inScroller(parent) && (b.right + scrollX < 0 || b.bottom + scrollY < 0)) return true;
+    if (rootClipsX && b.left + scrollX >= innerWidth) return true; // page can't scroll there
+    // Clipped by overflow:hidden ancestors: a readable part (≥ 4×4 px) must show.
     const clip = clipOf(parent);
-    if (clip && !rects.some((r) => r.right + scrollX > clip.l && r.left + scrollX < clip.r &&
-                                   r.bottom + scrollY > clip.t && r.top + scrollY < clip.b)) return true;
+    if (clip && !rects.some((r) => Math.min(r.right + scrollX, clip.r) - Math.max(r.left + scrollX, clip.l) >= 4 &&
+                                   Math.min(r.bottom + scrollY, clip.b) - Math.max(r.top + scrollY, clip.t) >= 4)) return true;
     // Points to sample: centers of up to 3 line boxes inside the viewport.
     const pts = rects.slice(0, 3).map((r) => [Math.max(0, r.left) + Math.min(r.width, 40) / 2, r.top + r.height / 2])
       .filter(([x, y]) => x >= 0 && y >= 0 && x < innerWidth && y < innerHeight);
