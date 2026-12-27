@@ -13,7 +13,13 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-27 | tab suspension (#2) | 81.9 | 208.4 | **85.9** | 217 | 430 |
 | 2026-12-27 | baseline: bench harness (#1) | 81.7 | 207.2 | n/a | 221 | 436 |
+
+Tab suspension: a sleeping tab costs ≈ 1 MB ((85.9 − 81.9) / 4) instead of
+≈ 31.6 MB live, so 5 tabs with 4 asleep use 59% less than 5 live tabs. Measured
+with `scripts/bench.sh 3 5 --suspend` (same path as a macOS memory-pressure
+warning). No change with all tabs live.
 
 Per extra live tab: ≈ 31 MB (bench page with 400-row table, 200 cards and a
 50k-object JS array).

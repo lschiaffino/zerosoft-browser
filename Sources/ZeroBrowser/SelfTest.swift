@@ -31,16 +31,20 @@ final class SelfTest {
         }
     }
 
-    private func capture() {
-        guard !done, let content = controller.window?.contentView, let wv = controller.current?.webView else { return }
-        done = true
-        print("selftest: capturing")
+    /// Writes a PNG of the window (chrome + current web view) to `output`.
+    /// Works where `screencapture` is not allowed.
+    static func writeWindowPNG(of controller: BrowserWindowController, to output: URL, completion: @escaping (Error?) -> Void) {
+        guard let content = controller.window?.contentView, let wv = controller.current?.liveWebView else {
+            completion(NSError(domain: "zerosoft", code: 2, userInfo: [NSLocalizedDescriptionKey: "no window or web view"])); return
+        }
         content.layoutSubtreeIfNeeded()
-        guard let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { print("selftest: no bitmap rep"); finish(1); return }
+        guard let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
+            completion(NSError(domain: "zerosoft", code: 3, userInfo: [NSLocalizedDescriptionKey: "no bitmap rep"])); return
+        }
         content.cacheDisplay(in: content.bounds, to: rep)
         let webRect = wv.convert(wv.bounds, to: content)
-        wv.takeSnapshot(with: nil) { [weak self] image, error in
-            guard let self else { return }
+        wv.takeSnapshot(with: nil) { image, error in
+            if let error { print("selftest: web snapshot error \(error)") }
             let size = content.bounds.size
             let final = NSImage(size: size)
             final.lockFocus()
@@ -50,12 +54,24 @@ final class SelfTest {
             image?.draw(in: webRect)
             final.unlockFocus()
             guard let tiff = final.tiffRepresentation, let bmp = NSBitmapImageRep(data: tiff),
-                  let png = bmp.representation(using: .png, properties: [:]) else { print("selftest: PNG encoding failed (web snapshot error: \(String(describing: error)))"); self.finish(1); return }
-            do { try png.write(to: self.output); print("selftest: wrote \(self.output.path)") } catch { print("selftest: write failed \(error)"); self.finish(1); return }
+                  let png = bmp.representation(using: .png, properties: [:]) else {
+                completion(NSError(domain: "zerosoft", code: 4, userInfo: [NSLocalizedDescriptionKey: "PNG encoding failed"])); return
+            }
+            do { try png.write(to: output); completion(nil) } catch { completion(error) }
+        }
+    }
+
+    private func capture() {
+        guard !done, controller.current != nil else { return }
+        done = true
+        print("selftest: capturing")
+        Self.writeWindowPNG(of: controller, to: output) { [weak self] error in
+            guard let self else { return }
+            if let error { print("selftest: capture failed \(error.localizedDescription)"); self.finish(1); return }
+            print("selftest: wrote \(self.output.path)")
             if let s = self.controller.sidebar.lastSnapshot {
                 print("selftest: snapshot title=\(s.title) elements=\(s.elements.count) hiddenDropped=\(s.hiddenTextDropped) blocker=\(ContentBlocker.shared.ruleList != nil) rules=\(ContentBlocker.shared.ruleCount) err=\(ContentBlocker.shared.lastError ?? "none")")
             }
-            if let error { print("selftest: web snapshot error \(error)") }
             self.finish(0)
         }
     }

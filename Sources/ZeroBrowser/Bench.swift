@@ -15,9 +15,13 @@ final class Bench {
     private var firstLoadMs: Int?
     private var reported = false
 
-    init(controller: BrowserWindowController, tabs: Int) {
+    /// `--suspend`: after loading, sleep every background tab, then measure.
+    let suspendAfterLoad: Bool
+
+    init(controller: BrowserWindowController, tabs: Int, suspendAfterLoad: Bool = false) {
         self.controller = controller
         self.tabCount = max(1, tabs)
+        self.suspendAfterLoad = suspendAfterLoad
     }
 
     /// Milliseconds since the kernel started this process.
@@ -37,7 +41,14 @@ final class Bench {
     func run(startupMs: Int) {
         self.startupMs = startupMs
         controller.onFinishLoad = { [weak self] tab in self?.tabFinished(tab) }
-        for i in 1..<tabCount { controller.addTab(html: BenchPage.html(index: i)) }
+        for i in 1..<tabCount {
+            if let base = baseURL, var c = URLComponents(url: base, resolvingAgainstBaseURL: false) {
+                c.queryItems = [URLQueryItem(name: "tab", value: String(i))]
+                controller.addTab(url: c.url)
+            } else {
+                controller.addTab(html: BenchPage.html(index: i))
+            }
+        }
         // Safety net: report whatever we have after 60 s.
         DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in self?.report(startupMs: startupMs) }
     }
@@ -53,7 +64,14 @@ final class Bench {
             // Let WebKit settle (GC, caches) before the footprint is taken.
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
                 guard let self else { return }
-                self.report(startupMs: self.startupMs)
+                guard self.suspendAfterLoad else { self.report(startupMs: self.startupMs); return }
+                // Same path as a macOS memory-pressure warning.
+                self.controller.suspendBackgroundTabs(.memoryPressure, policy: .default) { [weak self] _ in
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                        guard let self else { return }
+                        self.report(startupMs: self.startupMs)
+                    }
+                }
             }
         }
     }
@@ -61,10 +79,39 @@ final class Bench {
     private func report(startupMs: Int) {
         guard !reported else { return }
         reported = true
-        let pids = controller.tabs.compactMap { Bench.webProcessID(of: $0.webView) }
-        let report = BenchReport(tabs: controller.tabs.count, loaded: finished, startupMs: startupMs,
+        // liveWebView: reading pids must not wake suspended tabs.
+        let pids = controller.tabs.compactMap { $0.liveWebView.flatMap(Bench.webProcessID(of:)) }
+        let report = BenchReport(tabs: controller.tabs.count, loaded: finished,
+                                 suspended: controller.tabs.filter(\.isSuspended).count, startupMs: startupMs,
                                  firstLoadMs: firstLoadMs ?? -1, appPid: getpid(), webPids: pids)
         print(report.line())
+        if let shot { screenshots(to: shot) }
+    }
+
+    /// `--shot out.png` (manual check, not used by bench.sh): window after the
+    /// run, then again after clicking the first background tab (resume).
+    var shot: URL?
+    /// `--bench-url http://127.0.0.1:port/page.html` (manual check): tabs 1…N-1
+    /// load real URLs, so resume goes through the back/forward-state path.
+    var baseURL: URL?
+
+    private func screenshots(to url: URL) {
+        SelfTest.writeWindowPNG(of: controller, to: url) { [weak self] error in
+            print("bench: shot \(error == nil ? "wrote \(url.path)" : "failed \(error!.localizedDescription)")")
+            guard let self else { return }
+            let tabs = self.controller.tabs
+            let web = tabs.first { $0.isSuspended && ["http", "https"].contains($0.url?.scheme ?? "") }
+            guard let first = web ?? tabs.first, first !== self.controller.current else { return }
+            self.controller.select(first)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+                guard let self else { return }
+                let resumed = url.deletingPathExtension().appendingPathExtension("resumed.png")
+                SelfTest.writeWindowPNG(of: self.controller, to: resumed) { error in
+                    let sleeping = self.controller.tabs.filter(\.isSuspended).count
+                    print("bench: shot \(error == nil ? "wrote \(resumed.path)" : "failed") sleeping=\(sleeping)")
+                }
+            }
+        }
     }
 
     /// WebContent process of a web view. Private WebKit SPI, used only by the

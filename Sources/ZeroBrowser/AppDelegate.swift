@@ -8,8 +8,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.build()
         ContentBlocker.shared.prepare()
+        TabSuspender.shared.windows = { [weak self] in self?.windows.filter { !$0.tabs.isEmpty } ?? [] } // includes minimized windows
+        TabSuspender.shared.start()
 
         let args = CommandLine.arguments
+        // Test aid for light/dark screenshots: --appearance dark|light.
+        if let i = args.firstIndex(of: "--appearance"), i + 1 < args.count {
+            NSApp.appearance = NSAppearance(named: args[i + 1] == "dark" ? .darkAqua : .aqua)
+        }
         if let i = args.firstIndex(of: "--selftest"), i + 1 < args.count {
             let out = URL(fileURLWithPath: args[i + 1])
             let url = (i + 2 < args.count) ? URL(string: args[i + 2]) : nil
@@ -23,7 +29,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let wc = BrowserWindowController(initialURL: nil, initialHTML: BenchPage.html(index: 0))
             windows.append(wc)
             wc.showWindow(nil)
-            bench = Bench(controller: wc, tabs: n)
+            bench = Bench(controller: wc, tabs: n, suspendAfterLoad: args.contains("--suspend"))
+            if let s = args.firstIndex(of: "--shot"), s + 1 < args.count { bench?.shot = URL(fileURLWithPath: args[s + 1]) }
+            if let s = args.firstIndex(of: "--bench-url"), s + 1 < args.count { bench?.baseURL = URL(string: args[s + 1]) }
             bench?.run(startupMs: Bench.msSinceProcessStart())
         } else {
             newWindow(nil)
@@ -77,6 +85,8 @@ enum MainMenu {
         view.addItem(withTitle: "Back", action: #selector(BrowserWindowController.goBack(_:)), keyEquivalent: "[")
         view.addItem(withTitle: "Forward", action: #selector(BrowserWindowController.goForward(_:)), keyEquivalent: "]")
         view.addItem(withTitle: "Toggle Agent", action: #selector(BrowserWindowController.toggleAgent(_:)), keyEquivalent: "e")
+        view.addItem(.separator())
+        view.addItem(withTitle: "Sleep Background Tabs", action: #selector(BrowserWindowController.suspendBackgroundTabsNow(_:)), keyEquivalent: "")
         viewItem.submenu = view
 
         return main
