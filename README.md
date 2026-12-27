@@ -89,6 +89,10 @@ suite reads every page twice and counts a hidden token found in either read.
 The reader used to tag every control with a `data-zs-id` attribute, which
 the page could see. That was 1 leak; now the element handles live only in the
 isolated world, so the reader writes nothing to the page: 0 / 2 leaks, 0 / 5 missed.
+`--plant-marker` is the suite's positive control. It writes one attribute
+from the agent world between the two reads and passes only if the page
+catches it (it does: 2 / 2 leaks). Known gap: a page timing its own main
+thread can still notice the read itself (up to 1.5 s of synchronous work).
 
 The same filter applies to body text, headings and control names; colors it
 can't parse (oklch, color()…) and text over images/media are not judged

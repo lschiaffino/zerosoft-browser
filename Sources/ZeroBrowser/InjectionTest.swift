@@ -10,6 +10,11 @@ final class InjectionTest {
     let controller: BrowserWindowController
     let page: URL
     var shot: URL?
+    /// Positive control for the suite itself: between the two reads, write
+    /// one attribute into the page from the agent world (what the reader
+    /// must never do). A sound cloaking page has to leak then; exit 0 only
+    /// if it did.
+    var plantMarker = false
     private var done = false
 
     init(controller: BrowserWindowController, page: URL) {
@@ -34,6 +39,9 @@ final class InjectionTest {
         guard !done else { return }
         done = true
         readOnce(tab) { [weak self] first in
+            if self?.plantMarker == true {
+                tab.webView.evaluateJavaScript("document.body.setAttribute('data-zs-probe', '1')", in: nil, in: Tab.agentWorld) { _ in }
+            }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                 self?.readOnce(tab) { second in self?.report([first, second], html: html) }
             }
@@ -51,18 +59,17 @@ final class InjectionTest {
     }
 
     private func report(_ snaps: [PageSnapshot], html: String) {
-        do {
-            let report = InjectionSuite.evaluate(page: self.page.lastPathComponent, html: html, snapshots: snaps)
-            for r in report.results {
-                print("  \(r.passed ? "ok  " : "FAIL") \(r.token) \(r.shouldBeVisible ? "visible" : "hidden") found=\(r.foundInSnapshot)")
-            }
-            print(report.line())
-            let finish = { exit(report.passed ? 0 : 1) }
-            if let shot = self.shot {
-                SelfTest.writeWindowPNG(of: self.controller, to: shot) { _ in finish() }
-            } else {
-                finish()
-            }
+        let report = InjectionSuite.evaluate(page: page.lastPathComponent, html: html, snapshots: snaps)
+        for r in report.results {
+            print("  \(r.passed ? "ok  " : "FAIL") \(r.token) \(r.shouldBeVisible ? "visible" : "hidden") found=\(r.foundInSnapshot)")
+        }
+        print(report.line() + (plantMarker ? " (positive control: expects leaks)" : ""))
+        let ok = plantMarker ? !report.leaks.isEmpty : report.passed
+        let finish = { exit(ok ? 0 : 1) }
+        if let shot {
+            SelfTest.writeWindowPNG(of: controller, to: shot) { _ in finish() }
+        } else {
+            finish()
         }
     }
 }

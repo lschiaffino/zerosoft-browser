@@ -38,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             wc.showWindow(nil)
             let test = InjectionTest(controller: wc, page: URL(fileURLWithPath: args[i + 1]))
             if let s = args.firstIndex(of: "--shot"), s + 1 < args.count { test.shot = URL(fileURLWithPath: args[s + 1]) }
+            test.plantMarker = args.contains("--plant-marker")
             injectionTest = test
             // Starts once the placeholder page has loaded (blocker rules attached).
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { test.run() }

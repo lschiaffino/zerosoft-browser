@@ -254,9 +254,10 @@
 
   // Element handles live only in this isolated world's globals: nothing is
   // written to the page's DOM, so the page can't tell it is being read
-  // (agent-aware cloaking) or move an id onto another element (click
-  // hijacking). Replaced on every snapshot; ids from an older read resolve
-  // to nothing.
+  // (agent-aware cloaking), and a future click-by-id can't be redirected
+  // by copying an attribute onto another element. Replaced on every
+  // snapshot. Whoever resolves an id must run in this same world and frame
+  // and check deref() is an element that is still isConnected.
   const handles = new Map();
   globalThis.__zsHandles = handles;
   const elements = [];
