@@ -62,4 +62,33 @@ scripts/bench.sh [runs] [tab counts] [--suspend]   # memory footprint + startup,
 BENCH_URL=http://127.0.0.1:8765/page.html scripts/bench.sh 3 8 --restore   # restored-session footprint
 .build/debug/ZeroBrowser --session-file f.json --session-shot out.png      # restore f.json, screenshot, quit (saves back)
 .build/debug/ZeroBrowser --keytest out.png [url]   # drive the tab shortcuts, PASS/FAIL per key
+.build/debug/ZeroBrowser --injection-suite Tests/InjectionPages/hidden-text.html   # hidden-instruction leaks (exit 0 = none)
 ```
+
+## Prompt-injection suite
+
+`Tests/InjectionPages/` holds local test pages with canary tokens: `ZSH-…`
+tokens are hidden from a human by one trick each (display/visibility/opacity,
+tiny or zero fonts, off-screen, sr-only clip, zero height, scale(0),
+clip-path, `hidden`/`aria-hidden`, template/noscript, closed `<details>`,
+text colored like an ancestor's background, `text-indent` out of its box, text
+covered by an opaque element, an `aria-label` that differs from the visible
+text, comments, CSS `content`), `ZSV-…` tokens are visible and must arrive.
+`--injection-suite` reads the page through the real agent snapshot (isolated
+world + sanitizer) and reports leaks.
+
+| Date | hidden-text.html leaks | visible-text.html missed |
+|---|---|---|
+| 2026-12-27 before (#6) | 7 / 23 | 0 / 14 |
+| 2026-12-27 after (#6) | **0 / 42** (19 more tricks from two reviews) | 0 / 22 |
+
+The same filter applies to body text, headings and control names; colors it
+can't parse (oklch, color()…) and text over images/media are not judged
+rather than dropped. Each element is styled once (cached) and a snapshot stops
+at 20,000 text nodes or 1.5 s (`truncated: true`).
+
+Known gaps: covered-text detection works only inside the viewport (text below
+the fold under an overlay still gets through) and not through a wrapper's own
+`::after` overlay; an icon-only control's `aria-label` still reaches the agent
+(capped, and marked untrusted like all page data); iframes and shadow DOM are
+not read at all yet.
