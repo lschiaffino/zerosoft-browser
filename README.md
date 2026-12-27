@@ -122,6 +122,24 @@ Swift + AppKit + WKWebView. Private repo, not released.
   looping. A page that was the result of a form is never reloaded by itself
   (that would send the form again); its Reload loads the address without the
   form. The tab keeps the page's title and address while the panel shows.
+- Pop-ups. A page (or an ad frame in it) can open a new tab only from a
+  click: `window.open` on load, from a timer or from a script `click()` is
+  blocked, and one click opens one popup (a handler calling `window.open`
+  three times gets one tab). Blocked popups show a button next to the
+  address bar. Its menu lists the last five addresses, naming the frame
+  that asked when it isn't the page, with invisible and bidi characters
+  removed. Pick one to open it in a plain tab, with no opener. "Always
+  Allow Pop-ups from site" lasts until quit; such a site's click-less
+  popups open in the background, so a page can't pull you to another tab.
+  Even then, at most 10 popups per 10 seconds per window, and one click
+  opens one popup in the whole window. Allowed popups keep
+  `window.opener`, so "Sign in with…" and 3-D Secure popups can report
+  back. Many WebKit apps break that by returning no window. A popup's
+  `window.close()` closes its tab and returns to the opener only if the
+  opener still shows the same site (a popup that sent its opener to a
+  phishing page doesn't get it put in front); a tab you opened, or typed an
+  address in, can't be closed by its page. An opener and its open popup are not
+  put to sleep.
 - Built-in tracker/ad blocking: a starter list compiled to `WKContentRuleList`
   (runs inside WebKit; first page load waits for the rules)
 - Agent sidebar (⌘E): reads a snapshot of the current tab from an isolated
@@ -154,6 +172,8 @@ BENCH_URL=http://127.0.0.1:8765/page.html scripts/bench.sh 3 8 --restore   # res
 .build/debug/ZeroBrowser --history-file /tmp/h.json --history-test out.png   # address bar suggestions, PASS/FAIL per check (throwaway history)
 python3 -m http.server 8766 --bind 127.0.0.1 --directory Tests/DownloadPages   # in another terminal
 .build/debug/ZeroBrowser --downloads-dir /tmp/dl --download-test out.png http://127.0.0.1:8766/index.html   # downloads: consent, names, quarantine, hostless frames
+python3 -m http.server 8771 --bind :: --directory Tests/PopupPages   # in another terminal (:: so localhost reaches it too)
+.build/debug/ZeroBrowser --popup-test out.png http://127.0.0.1:8771/index.html   # pop-ups: blocking, one per click, opener, window.close, allow-site, tab bomb
 ```
 
 ## Prompt-injection suite

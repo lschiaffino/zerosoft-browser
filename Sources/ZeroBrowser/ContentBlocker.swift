@@ -9,6 +9,8 @@ final class ContentBlocker {
     private(set) var lastError: String?
     private var pending: [(WKUserContentController, () -> Void)] = []
     private var finished = false
+    /// The rules are compiled (or failed): `attach` runs its closure at once.
+    var isReady: Bool { finished }
 
     func prepare() {
         guard let url = Bundle.module.url(forResource: "blocklist", withExtension: "json"),

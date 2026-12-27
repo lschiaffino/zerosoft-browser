@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-27 | pop-up blocker (#16), median of 5 | 78.1 | 202.3 | n/a | 255 (5-tab runs: 257) | 466 |
 | 2026-12-27 | crash recovery (#14) | 77.9 | 202.6 | n/a | 251 (5-tab runs: 255) | 424 |
 | 2026-12-27 | page dialogs + file uploads (#12) | 76.9 | 203.5 | n/a | 251 (5-tab runs: 258) | 457 |
 | 2026-12-27 | find on page (#11) | 83.5 | 209.1 | n/a | 245 (5-tab runs: 246) | 458 |
@@ -48,6 +49,14 @@ queries (`HistoryTests.suggestionsAreFastWithFullHistory`; was 57 ms before
 caching each entry's parsed URL and matching with `memmem`). Requests sent
 while typing: 0 (no network code in that path; `--history-test` checks the
 tab loads nothing while typing).
+
+Pop-ups (#16): nothing runs on the page-load path (the gate runs only
+when a page asks for a popup), so footprint and startup are flat.
+firstLoadMs 466 is within the 424–490 spread of earlier runs. What it
+saves: on the test page, 5 popups opened without a click (on load, timer,
+script click, ad frame, sandboxed frame) would have been 5 live tabs,
+≈ 31 MB each; now 0. A 40-popup tab bomb on an allowed site stops at 10
+per 10 s per window.
 
 Per extra live tab: ≈ 31 MB (bench page with 400-row table, 200 cards and a
 50k-object JS array).

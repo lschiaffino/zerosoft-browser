@@ -35,6 +35,27 @@ final class Tab: NSObject {
     /// Called for every web view this tab creates (first one and after a resume).
     private let configure: (WKWebView) -> Void
     private let dataStore: WKWebsiteDataStore
+    /// Pop-ups this tab's pages asked for: blocked list and click budget.
+    var popupGate = PopupGate()
+    /// The page opened this tab (window.open, target=_blank): only such a
+    /// tab may be closed by its page's window.close().
+    var openedByPage = false
+    /// The tab whose page opened this one, while it exists.
+    weak var opener: Tab?
+    /// window.close() was called; the tab goes in a moment.
+    var closing = false
+    /// The opener's site when it opened this tab (window.close() returns
+    /// there only if it still shows that site).
+    var openerSiteAtOpen = ""
+    /// A window.open popup and its opener stay awake until then.
+    var linkedUntil: Date?
+    static let popupLinkLifetime: TimeInterval = 15 * 60
+    /// Live tabs this tab's pages opened (an OAuth popup posts its result
+    /// back to the opener, so neither side is put to sleep meanwhile).
+    let popups = NSHashTable<Tab>.weakObjects()
+    /// WebKit's configuration for a popup this tab returns to the page
+    /// (keeps window.opener); used for the first web view only.
+    private var popupConfiguration: WKWebViewConfiguration?
 
     /// The live web view, or nil while suspended. Use this from code that must
     /// not wake the tab up (tab strip, delegate lookups, benchmarks).
@@ -49,9 +70,12 @@ final class Tab: NSObject {
 
     /// `restoring`: start asleep as a copy of a closed or saved tab (no web
     /// view, no WebContent process, no network) until it is selected.
-    init(dataStore: WKWebsiteDataStore, restoring: Closed? = nil, configure: @escaping (WKWebView) -> Void) {
+    /// `popup`: the configuration WebKit passed to `createWebViewWith`.
+    init(dataStore: WKWebsiteDataStore, restoring: Closed? = nil, popup: WKWebViewConfiguration? = nil,
+         configure: @escaping (WKWebView) -> Void) {
         self.dataStore = dataStore
         self.configure = configure
+        self.popupConfiguration = popup
         super.init()
         if let restoring {
             savedURL = restoring.url
@@ -63,8 +87,18 @@ final class Tab: NSObject {
     }
 
     private func makeWebView() -> WKWebView {
-        let config = WKWebViewConfiguration()
+        // A popup must use WebKit's configuration (it ties the new page to
+        // its opener) but never the opener's content controller, which holds
+        // handlers bound to the opener tab: it gets its own, with the rules.
+        let config = popupConfiguration ?? WKWebViewConfiguration()
+        let isPopup = popupConfiguration != nil
+        popupConfiguration = nil
+        if isPopup {
+            config.userContentController = WKUserContentController()
+            ContentBlocker.shared.attach(to: config.userContentController) {}
+        }
         config.websiteDataStore = dataStore
+        config.preferences.javaScriptCanOpenWindowsAutomatically = PopupBlocker.letsWebKitAsk
         config.preferences.isFraudulentWebsiteWarningEnabled = true
         config.defaultWebpagePreferences.preferredContentMode = .desktop
         config.upgradeKnownHostsToHTTPS = true
@@ -123,6 +157,7 @@ final class Tab: NSObject {
         pendingURL = nil
         crashNotice = nil
         reloadOnSelect = false
+        popupGate.pageChanged()
     }
 
     /// The process died: WebKit forgets the URL and title of the dead page,
@@ -190,8 +225,12 @@ final class Tab: NSObject {
     func activity(id: Int, isCurrent: Bool) -> TabActivity {
         let wv = liveWebView
         let capturing = wv.map { $0.cameraCaptureState != .none || $0.microphoneCaptureState != .none } ?? false
+        // Opener and popup talk to each other (OAuth): both stay awake.
+        let now = Date()
+        func live(_ t: Tab) -> Bool { t.liveWebView != nil && (t.linkedUntil.map { $0 > now } ?? false) }
+        let linked = popups.allObjects.contains(where: live) || (live(self) && opener?.liveWebView != nil)
         return TabActivity(id: id, isCurrent: isCurrent, isSuspended: wv == nil,
-                           isLoading: wv?.isLoading ?? false, isPlayingMedia: capturing, isPostResult: lastNavigationWasPost,
+                           isLoading: wv?.isLoading ?? false, isPlayingMedia: capturing || linked, isPostResult: lastNavigationWasPost,
                            lastActive: lastActive)
     }
 

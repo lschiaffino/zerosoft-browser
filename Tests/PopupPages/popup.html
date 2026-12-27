@@ -1,0 +1,11 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Sign in popup</title></head>
+<body style="font:15px -apple-system,sans-serif">
+<p>Sign-in popup. It reports back to its opener, like an OAuth popup.</p>
+<script>
+  window.__hasOpener = !!window.opener;
+  if (window.opener) window.opener.postMessage('token-from-popup', '*');
+  // A popup opening another one on load, without a click: blocked.
+  window.open('/target.html?from-popup');
+</script>
+</body></html>
