@@ -12,7 +12,7 @@ Swift + AppKit + WKWebView. Private repo, not released.
 - Tab sleeping (Safari has none): a background tab idle for 10 minutes, or
   every background tab when macOS reports memory pressure, drops its WebKit
   process and keeps only URL, title and back/forward state; clicking it
-  reloads it. A sleeping tab costs ~1.4 MB instead of ~30 MB (see PERF.md).
+  reloads it. A sleeping tab costs ~1 MB instead of ~30 MB (see PERF.md).
   View → Sleep Background Tabs does it now;
   `defaults write ZeroBrowser tabSuspendMinutes -int 0` turns the timer off.
 - Built-in tracker/ad blocking: a starter list compiled to `WKContentRuleList`
