@@ -131,6 +131,18 @@ Swift + AppKit + WKWebView. Private repo, not released.
   looping. A page that was the result of a form is never reloaded by itself
   (that would send the form again); its Reload loads the address without the
   form. The tab keeps the page's title and address while the panel shows.
+- Pages that stop responding. When a page's script is stuck in a loop
+  (`for (;;) {}`, or a scam page that freezes the tab on purpose), WebKit
+  notices within about 3 seconds of a click or key press going unanswered,
+  and a native bar over the top of the tab says "site isn't responding" with
+  Wait and Stop Page. The page can't draw over it. Wait hides the bar for 10
+  seconds; it comes back if the page is still frozen, and goes by itself
+  when the page answers. Stop Page ends the page's process and shows "You
+  stopped this page" with Reload; it never reloads by itself, so a page that
+  freezes on load can't freeze again, and it doesn't count as a crash. If
+  other tabs share that process (a popup and its opener), the bar says how
+  many will stop too. ⌘R on a frozen page stops it and loads it again in a
+  new process; in plain WebKit that reload never finishes.
 - Pop-ups. A page (or an ad frame in it) can open a new tab only from a
   click: `window.open` on load, from a timer or from a script `click()` is
   blocked, and one click opens one popup (a handler calling `window.open`
@@ -183,6 +195,8 @@ python3 -m http.server 8766 --bind 127.0.0.1 --directory Tests/DownloadPages   #
 .build/debug/ZeroBrowser --downloads-dir /tmp/dl --download-test out.png http://127.0.0.1:8766/index.html   # downloads: consent, names, quarantine, hostless frames
 python3 -m http.server 8771 --bind :: --directory Tests/PopupPages   # in another terminal (:: so localhost reaches it too)
 .build/debug/ZeroBrowser --popup-test out.png http://127.0.0.1:8771/index.html   # pop-ups: blocking, one per click, opener, window.close, allow-site, tab bomb
+python3 -m http.server 8791 --bind 127.0.0.1 --directory Tests/HangPages   # in another terminal
+.build/debug/ZeroBrowser --hang-test out.png http://127.0.0.1:8791/index.html   # frozen pages: bar, Wait, Stop Page, ⌘R, shared popup process
 ```
 
 ## Prompt-injection suite

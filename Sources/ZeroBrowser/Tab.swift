@@ -54,12 +54,16 @@ final class Tab: NSObject {
     /// an answer and the next request nothing waits), ends its WebContent
     /// process. Observed: a closed page's script keeps running in its
     /// process, which WebKit may then hand to the next tab opened.
+    /// A page WebKit reported unresponsive (`for (;;) {}`) is ended the same way.
     /// `otherTabPIDs`: processes of every other live tab, all windows.
     func closeOutDialogs(otherTabPIDs: Set<Int32>) {
         let looping = !pendingSuppressed.isEmpty || dialogThrottle.isPacing(now: ProcessInfo.processInfo.systemUptime)
+            || unresponsive.isUnresponsive
         flushSuppressedDialogs()
         guard let wv = liveWebView else { return }
-        let related = popups.allObjects.contains { $0.liveWebView != nil } || (openedByPage && opener?.liveWebView != nil)
+        // A related tab whose process already ended (crashed, stopped) can't share this one.
+        func running(_ t: Tab?) -> Bool { t?.liveWebView != nil && t?.crashNotice == nil }
+        let related = popups.allObjects.contains(where: running) || (openedByPage && running(opener))
         let pid = Self.processID(of: wv)
         guard HungPagePolicy.shouldEndProcess(looping: looping, pid: pid, otherTabPIDs: otherTabPIDs, hasRelatedTabs: related),
               let pid else { return }
@@ -98,6 +102,14 @@ final class Tab: NSObject {
     var crashRecovery = CrashRecovery()
     /// Set when a crashed page was not reloaded: the tab shows the crash panel.
     var crashNotice: CrashRecovery.Reason?
+    /// The page stopped responding (WebKit SPI report); see UnresponsiveState.
+    var unresponsive = UnresponsiveState()
+    /// The user chose Stop Page: its process ending is not a crash.
+    var stoppedByUser = false
+    /// The stopped panel is up for the current stop (shown once per stop).
+    var stopShown = false
+    /// ⌘R on a hung page: load it again once its process has ended.
+    var reloadAfterStop = false
     /// A background tab whose process died: reloads when selected.
     var reloadOnSelect = false
     /// Find-in-page highlights reported by find.js: current match, other
@@ -232,6 +244,12 @@ final class Tab: NSObject {
         crashNotice = nil
         reloadOnSelect = false
         popupGate.pageChanged()
+        // The new page's process answers (it may be a new process, from which
+        // WebKit never reports "responsive again" for the old hang).
+        unresponsive.becameResponsive()
+        stoppedByUser = false
+        stopShown = false
+        reloadAfterStop = false
     }
 
     /// The process died: WebKit forgets the URL and title of the dead page,
@@ -354,6 +372,7 @@ final class Tab: NSObject {
         wv.removeFromSuperview()
         liveWebView = nil
         committedURL = nil
+        unresponsive.becameResponsive()
         onChange?()
         completion?(true)
     }

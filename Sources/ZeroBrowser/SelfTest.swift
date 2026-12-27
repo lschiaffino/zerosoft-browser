@@ -65,6 +65,15 @@ final class SelfTest {
             NSRect(origin: .zero, size: size).fill()
             if let cg = rep.cgImage { NSImage(cgImage: cg, size: size).draw(in: NSRect(origin: .zero, size: size)) }
             image?.draw(in: webRect)
+            // Native views over the page (crash panel, "isn't responding" bar)
+            // go back on top of the page image.
+            if let container = wv.superview, let i = container.subviews.firstIndex(of: wv) {
+                for v in container.subviews[(i + 1)...] where v !== controller.findOverlay && !v.isHidden {
+                    guard let vrep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { continue }
+                    v.cacheDisplay(in: v.bounds, to: vrep)
+                    vrep.draw(in: v.convert(v.bounds, to: content))
+                }
+            }
             // Find highlights are a native overlay over the web view.
             let overlay = controller.findOverlay
             if overlay.superview != nil { overlay.paintForCapture(at: overlay.convert(overlay.bounds, to: content)) }

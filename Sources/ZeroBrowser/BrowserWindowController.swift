@@ -12,6 +12,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     private let backButton = BrowserWindowController.iconButton("chevron.left", "Back")
     private let forwardButton = BrowserWindowController.iconButton("chevron.right", "Forward")
     private let reloadButton = BrowserWindowController.iconButton("arrow.clockwise", "Reload")
+    /// Test aid (--hang-test): the toolbar's reload/stop button as sender.
+    var reloadButtonForTest: NSButton { reloadButton }
     private let agentButton = BrowserWindowController.iconButton("sparkles", "Agent (⌘E)")
     /// Shown once there is a download; opens the downloads list (⌥⌘L).
     private let downloadsButton = BrowserWindowController.iconButton("arrow.down.circle", "Downloads (⌥⌘L)")
@@ -38,7 +40,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     }
     private let shieldLabel = NSTextField(labelWithString: "")
     private let tabStrip = NSStackView()
-    private let webContainer = NSView()
+    let webContainer = NSView()
     private let split = NSSplitView()
     let sidebar = AgentSidebar()
     private var address = AddressBarState()
@@ -62,6 +64,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     var pageDialog: PageDialogState?
     /// Over the current tab when its page crashed and wasn't reloaded.
     let crashPanel = CrashPanel()
+    /// Over the top of the current tab while its page isn't responding.
+    let unresponsiveBar = UnresponsiveBar()
 
     /// `restoring`: a window from the saved session; its tabs come back asleep
     /// and only the selected one loads.
@@ -287,6 +291,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             tab.recoverAfterCrash()
         }
         syncCrashPanel()
+        syncUnresponsiveBar()
         // Another tab: count its matches but don't scroll it.
         if isFindOpen { runFind(findBar.field.stringValue, reveal: false) }
         address.reset(to: Self.addressText(for: tab))
@@ -331,7 +336,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         SessionManager.shared.scheduleSave()
     }
 
-    private func syncChrome() {
+    func syncChrome() {
         guard let tab = current else { return }
         let wv = tab.webView
         // Follows the page unless the user is typing (a focused but untouched
@@ -435,6 +440,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         // ⌘R on a crashed page goes through the panel's Reload (a form
         // result is never re-posted).
         if current?.crashNotice != nil { reloadCrashedPage(sender); return }
+        // A hung page never finishes a reload (WebKit waits on its process).
+        // The toolbar button showing X (page frozen while loading) means
+        // stop: it stops the page and does not load it again.
+        if let tab = current, tab.unresponsive.isUnresponsive {
+            if (sender as AnyObject?) === reloadButton, tab.liveWebView?.isLoading == true { stopUnresponsivePage(sender) } else { reloadUnresponsivePage(tab) }
+            return
+        }
         guard let wv = current?.webView else { return }
         current?.flushSuppressedDialogs()
         if wv.isLoading { wv.stopLoading() } else { wv.reload() }
@@ -876,6 +888,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         let hadPanel = tab.crashNotice != nil
         tab.pageCommitted()
         if hadPanel, tab === current { syncCrashPanel() }
+        if tab === current { syncUnresponsiveBar() } // a commit means the process answers
         // A dialog from the old page never stays over the new one (a
         // cross-site load commits in a new process while the old one waits).
         dismissPageDialog(for: tab)
@@ -952,6 +965,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// the crash panel (crashed again, or a form result).
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard let tab = tabs.first(where: { $0.liveWebView === webView }) else { return }
+        tab.unresponsive.becameResponsive()
+        // The user stopped it (hung page): a panel, never an automatic reload,
+        // however late this report comes (the flag lasts until a new page commits).
+        if tab.stoppedByUser {
+            tab.httpsAttempts = [:]
+            showStopped(tab)
+            return
+        }
         dismissPageDialog(for: tab)
         tab.httpsAttempts = [:]
         tab.rememberCrashedPage()
@@ -970,6 +991,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             tab.reloadOnSelect = false
         }
         syncCrashPanel()
+        syncUnresponsiveBar()
         syncChrome()
     }
 
@@ -1013,8 +1035,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     @objc func reloadCrashedPage(_ sender: Any?) {
         guard let tab = current, let reason = tab.crashNotice else { return }
         tab.crashNotice = nil
+        // The stopped process's end was already handled (report or backstop):
+        // from here an ended process is a new crash, recovered as usual.
+        if reason == .stopped { tab.stoppedByUser = false; tab.stopShown = false }
         syncCrashPanel()
-        if reason == .postResult || tab.committedURL == nil, let url = tab.committedURL ?? tab.url {
+        if reason == .postResult || (reason == .stopped && tab.committedWasPost) || tab.committedURL == nil, let url = tab.committedURL ?? tab.url {
             tab.nextNavigationCountable = true
             tab.webView.load(URLRequest(url: url))
         } else {

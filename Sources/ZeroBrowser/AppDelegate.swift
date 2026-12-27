@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var dialogTest: DialogTest?
     var crashTest: CrashTest?
     var popupTest: PopupTest?
+    var hangTest: HangTest?
 
     /// Back from ⌘H: front tabs whose process died meanwhile reload now.
     func applicationDidUnhide(_ notification: Notification) {
@@ -27,7 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         TabSuspender.shared.start()
 
         let args = CommandLine.arguments
-        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test"].contains { args.contains($0) }
+        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test"].contains { args.contains($0) }
         // Partial files left by a crash or force-quit are never resumed: drop them.
         DownloadManager.cleanPartialFolder()
         if let d = args.firstIndex(of: "--downloads-dir"), d + 1 < args.count {
@@ -87,7 +88,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             wc.showWindow(nil)
             popupTest = PopupTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.popupTest?.run() }
-        } else if let i = args.firstIndex(of: "--dialog-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
+        } else if let i = args.firstIndex(of: "--hang-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
+            let wc = BrowserWindowController(initialURL: nil)
+            windows.append(wc)
+            wc.showWindow(nil)
+            hangTest = HangTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.hangTest?.run() }
+        } else if let i = args.firstIndex(of: "--dialog-test"),i + 2 < args.count, let page = URL(string: args[i + 2]) {
             let wc = BrowserWindowController(initialURL: nil)
             windows.append(wc)
             wc.showWindow(nil)

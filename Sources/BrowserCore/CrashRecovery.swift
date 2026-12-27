@@ -16,6 +16,8 @@ public struct CrashRecovery: Sendable {
         case repeated
         /// The page was the result of a form submission.
         case postResult
+        /// The user stopped a page that wasn't responding (never reloaded by itself).
+        case stopped
     }
 
     public enum Action: Equatable, Sendable {
@@ -50,6 +52,7 @@ public struct CrashRecovery: Sendable {
         switch reason {
         case .repeated: return "This page keeps crashing"
         case .postResult: return "This page crashed"
+        case .stopped: return "You stopped this page"
         }
     }
 
@@ -60,6 +63,8 @@ public struct CrashRecovery: Sendable {
             return "\(site) stopped working again soon after a reload, so it wasn't reloaded by itself. The rest of the browser is fine."
         case .postResult:
             return "\(site) stopped working. It was the result of a form you sent, so it wasn't reloaded by itself: that would send the form again. Reload opens the address without the form."
+        case .stopped:
+            return "\(site) wasn\u{2019}t responding, so it was stopped. The rest of the browser is fine. Reload to try it again."
         }
     }
 }
