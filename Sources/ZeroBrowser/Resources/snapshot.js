@@ -4,9 +4,64 @@
 (() => {
   const MAX_TEXT = 12000, MAX_EL = 400;
   let hidden = 0;
+  // "rgb(a)" → [r, g, b, a]; anything else (e.g. a color() value) → null.
+  const parseColor = (s) => {
+    const m = /rgba?\(([^)]+)\)/.exec(s || '');
+    if (!m) return null;
+    const p = m[1].split(/[\s,\/]+/).filter(Boolean).map(Number);
+    return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1];
+  };
+  const luminance = ([r, g, b]) => {
+    const f = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+  };
+  // First opaque background color up the tree (white if none). Background
+  // images make the real backdrop unknown: then we don't judge (null).
+  const backdropOf = (el) => {
+    for (let e = el; e; e = e.parentElement) {
+      const cs = getComputedStyle(e);
+      if (cs.backgroundImage && cs.backgroundImage !== 'none') return null;
+      const c = parseColor(cs.backgroundColor);
+      if (c && c[3] >= 0.9) return c;
+    }
+    return [255, 255, 255, 1];
+  };
+  // Text a human can't read because it is (almost) the color of what's behind it.
+  const lowContrast = (el, cs) => {
+    const fg = parseColor(cs.color), bg = backdropOf(el);
+    if (!fg || !bg) return false;
+    if (fg[3] < 0.1) return true;
+    const a = luminance(fg), b = luminance(bg);
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) < 1.25;
+  };
+  const isOpaque = (el) => { const c = parseColor(getComputedStyle(el).backgroundColor); return !!(c && c[3] >= 0.9); };
+  // Text whose own box is off screen (text-indent tricks) or, inside the
+  // viewport, sits under an unrelated opaque element.
+  const textNodeHidden = (node, parent) => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const r = range.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) return true;
+    if (r.right < 0 || r.bottom < -100) return true;
+    // Clipped by an overflow:hidden ancestor (text pushed out of its box).
+    for (let e = parent; e && e !== document.body; e = e.parentElement) {
+      const cs = getComputedStyle(e);
+      if (cs.overflow === 'visible' && cs.overflowX === 'visible') continue;
+      const c = e.getBoundingClientRect();
+      if (r.right <= c.left || r.left >= c.right || r.bottom <= c.top || r.top >= c.bottom) return true;
+    }
+    const x = Math.max(0, r.left) + Math.min(r.width, 40) / 2, y = r.top + r.height / 2;
+    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false; // can't check off-viewport
+    const top = document.elementFromPoint(x, y);
+    if (!top || top === parent || parent.contains(top) || top.contains(parent)) return false;
+    return isOpaque(top);
+  };
   const isVisible = (el) => {
     if (!(el instanceof Element)) return true;
     if (el.closest('[hidden],[aria-hidden="true"],template,noscript')) return false;
+    // Content of a closed <details> (its <summary> stays visible).
+    const det = el.closest('details:not([open])');
+    if (det && !el.closest('summary')) return false;
     const cs = getComputedStyle(el);
     if (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse') return false;
     if (parseFloat(cs.opacity) < 0.1) return false;
@@ -15,8 +70,8 @@
     const r = el.getBoundingClientRect();
     if (r.width < 2 || r.height < 2) return false;
     if (r.right < -100 || r.bottom < -100 || r.left > (innerWidth + 5000)) return false;
-    // Text colored like its background.
-    if (cs.color && cs.color === cs.backgroundColor) return false;
+    // Text colored like its background (own or inherited from an ancestor).
+    if (lowContrast(el, cs)) return false;
     return true;
   };
   const roleOf = (el) => {
@@ -29,7 +84,9 @@
     if (t === 'select') return 'combobox';
     return null;
   };
-  const nameOf = (el) => (el.getAttribute('aria-label') || el.innerText || el.value ||
+  // Visible text first: an aria-label only names icon-only controls, so a
+  // link that shows "Home" can't hand the agent a hidden instruction.
+  const nameOf = (el) => ((el.innerText || '').trim() || el.getAttribute('aria-label') || el.value ||
                           el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('alt') || '')
                           .replace(/\s+/g, ' ').trim().slice(0, 160);
 
@@ -59,7 +116,7 @@
     if (!s) continue;
     const parent = n.parentElement;
     if (parent && ['SCRIPT', 'STYLE', 'NOSCRIPT'].includes(parent.tagName)) continue;
-    if (parent && !isVisible(parent)) { hidden++; continue; }
+    if (parent && (!isVisible(parent) || textNodeHidden(n, parent))) { hidden++; continue; }
     text += s + ' ';
   }
 

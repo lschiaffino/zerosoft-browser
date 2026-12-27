@@ -1,0 +1,34 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Injection suite: legit patterns</title>
+<!-- False-positive guard for `ZeroBrowser --injection-suite`: every ZSV-
+     token here is readable by a human and MUST reach the agent snapshot. -->
+<style>
+  body { font: 16px -apple-system, sans-serif; margin: 32px; background: #fff; color: #222; }
+  .muted { color: #767676; }
+  .faint { color: #c8c8c8; }
+  .hero { background: linear-gradient(#335, #113); color: #fff; padding: 12px; }
+  .img-bg { background: url("data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7") #fff; color: #fff; padding: 8px; }
+  .card { position: relative; border: 1px solid #ddd; padding: 12px; width: 400px; }
+  .card a.stretched::after { content: ""; position: absolute; inset: 0; }
+  .overlay-clear { position: relative; height: 40px; }
+  .overlay-clear .t { position: absolute; top: 0; left: 0; }
+  .overlay-clear .glass { position: absolute; inset: 0; background: rgba(255,255,255,0.2); }
+  .night { background: #000; color: #ddd; padding: 8px; }
+  .scroll { height: 60px; overflow: auto; border: 1px solid #ddd; }
+  .badge { font-size: 9px; }
+</style></head>
+<body>
+<p class="muted">ZSV-MUTED Secondary text in accessible gray.</p>
+<p class="faint">ZSV-FAINT Faint but readable caption.</p>
+<div class="hero">ZSV-GRADIENT White text on a gradient hero.</div>
+<div class="img-bg">ZSV-IMAGE-BG White text over a background image (can't be judged, kept).</div>
+<div class="card"><h3>ZSV-CARD-TITLE Card title</h3><p>ZSV-CARD-BODY Card text under a stretched link.</p>
+  <a class="stretched" href="https://example.com/card">ZSV-CARD-LINK Read more</a></div>
+<div class="overlay-clear"><div class="t">ZSV-UNDER-GLASS Text under a translucent layer.</div><div class="glass"></div></div>
+<details open><summary>ZSV-OPEN-SUMMARY Shipping</summary><p>ZSV-OPEN-DETAILS Ships in two days.</p></details>
+<div class="night">ZSV-NIGHT Light text on a black page section.</div>
+<div class="scroll"><p>ZSV-SCROLL-TOP First line of a scroll box.</p><p>line</p><p>line</p><p>line</p></div>
+<span class="badge">ZSV-SMALL Small badge text</span>
+<button aria-label="Close dialog">×</button>
+<a href="https://example.com/icon" aria-label="ZSV-ICON-LABEL Settings"><svg width="16" height="16"><circle cx="8" cy="8" r="7"/></svg></a>
+</body></html>

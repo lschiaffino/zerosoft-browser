@@ -6,6 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var selfTest: SelfTest?
     var bench: Bench?
     var keyTest: KeyTest?
+    var injectionTest: InjectionTest?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.build()
@@ -15,7 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         TabSuspender.shared.start()
 
         let args = CommandLine.arguments
-        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot"].contains { args.contains($0) }
+        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite"].contains { args.contains($0) }
         let sessionFile = args.firstIndex(of: "--session-file").flatMap { $0 + 1 < args.count ? URL(fileURLWithPath: args[$0 + 1]) : nil }
         SessionManager.shared.windows = { [weak self] in self?.windows ?? [] }
         SessionManager.shared.configure(testMode: testMode, customFile: sessionFile)
@@ -31,6 +32,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             wc.showWindow(nil)
             selfTest = SelfTest(controller: wc, output: out)
             selfTest?.run()
+        } else if let i = args.firstIndex(of: "--injection-suite"), i + 1 < args.count {
+            let wc = BrowserWindowController(initialURL: nil, initialHTML: "<html></html>")
+            windows.append(wc)
+            wc.showWindow(nil)
+            let test = InjectionTest(controller: wc, page: URL(fileURLWithPath: args[i + 1]))
+            if let s = args.firstIndex(of: "--shot"), s + 1 < args.count { test.shot = URL(fileURLWithPath: args[s + 1]) }
+            injectionTest = test
+            // Starts once the placeholder page has loaded (blocker rules attached).
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { test.run() }
         } else if let i = args.firstIndex(of: "--keytest"), i + 1 < args.count {
             let wc = BrowserWindowController(initialURL: nil, initialHTML: BenchPage.html(index: 0))
             windows.append(wc)
