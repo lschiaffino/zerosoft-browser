@@ -54,6 +54,7 @@ final class Tab: NSObject {
             wv.observe(\.title) { [weak self] _, _ in DispatchQueue.main.async { self?.onChange?() } },
             wv.observe(\.url) { [weak self] _, _ in DispatchQueue.main.async { self?.onChange?() } },
             wv.observe(\.isLoading) { [weak self] _, _ in DispatchQueue.main.async { self?.onChange?() } },
+            wv.observe(\.hasOnlySecureContent) { [weak self] _, _ in DispatchQueue.main.async { self?.onChange?() } },
         ]
         configure(wv)
         return wv

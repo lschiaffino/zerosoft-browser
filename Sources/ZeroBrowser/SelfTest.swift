@@ -7,6 +7,8 @@ import WebKit
 final class SelfTest {
     let controller: BrowserWindowController
     let output: URL
+    /// `--site-info`: open the address bar's site info popover instead of the agent.
+    var siteInfo = false
     private var done = false
 
     init(controller: BrowserWindowController, output: URL) {
@@ -25,6 +27,11 @@ final class SelfTest {
         guard !done else { return }
         print("selftest: page loaded")
         controller.onFinishLoad = nil
+        if siteInfo {
+            controller.showSiteInfo(nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.capture() }
+            return
+        }
         controller.showAgent()
         controller.sidebar.run(instruction: nil) { [weak self] in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self?.capture() }
@@ -65,6 +72,23 @@ final class SelfTest {
                     NSColor.windowBackgroundColor.setFill(); r.fill()
                     srep.draw(in: r)
                     NSColor.separatorColor.setStroke(); NSBezierPath(rect: r).stroke()
+                }
+            }
+            // The site info popover is its own window too: drawn under its button.
+            if let (pop, anchor) = controller.siteInfoForCapture,
+               let prep = pop.bitmapImageRepForCachingDisplay(in: pop.bounds) {
+                pop.cacheDisplay(in: pop.bounds, to: prep)
+                let a = anchor.convert(anchor.bounds, to: content)
+                let s = pop.bounds.size
+                let r = NSRect(x: max(8, a.midX - s.width / 2), y: a.minY - s.height - 8, width: s.width, height: s.height)
+                // Popovers are vibrant: semantic colors don't resolve offscreen.
+                let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+                pop.effectiveAppearance.performAsCurrentDrawingAppearance {
+                    NSColor(white: dark ? 0.17 : 1, alpha: 1).setFill()
+                    let path = NSBezierPath(roundedRect: r, xRadius: 10, yRadius: 10)
+                    path.fill()
+                    prep.draw(in: r)
+                    NSColor.separatorColor.setStroke(); path.stroke()
                 }
             }
             final.unlockFocus()

@@ -1,0 +1,99 @@
+import AppKit
+import BrowserCore
+import SecurityInterface
+import WebKit
+
+/// The lock / "Not Secure" button at the start of the address bar and the
+/// popover it opens (connection, certificate, HTTPS-only exception).
+enum SiteInfo {
+    static func security(of tab: Tab) -> SiteSecurity {
+        if tab.showsStartPage { return .none }
+        let live = tab.liveWebView
+        return SiteSecurity.classify(url: tab.url, hasOnlySecureContent: live.map(\.hasOnlySecureContent),
+                                     httpExceptions: HTTPSOnly.shared.policy.exceptions)
+    }
+
+    static func configure(_ button: NSButton, for state: SiteSecurity) {
+        guard let symbol = state.symbol else { button.isHidden = true; return }
+        button.isHidden = false
+        let img = NSImage(systemSymbolName: symbol, accessibilityDescription: state.badge ?? "Site information")
+        button.image = img
+        button.title = state.badge ?? ""
+        button.imagePosition = state.badge == nil ? .imageOnly : .imageLeading
+        button.contentTintColor = state.isWarning ? .systemRed : .secondaryLabelColor
+        button.toolTip = state.badge ?? "Site information"
+        button.setAccessibilityLabel(state.badge ?? "Site information")
+    }
+
+    /// Popover content. `onRevoke` is offered only for an HTTPS-only exception.
+    static func popover(for tab: Tab, onRevoke: @escaping (String) -> Void) -> NSPopover {
+        let state = security(of: tab)
+        let host = tab.url?.host ?? ""
+        let vc = NSViewController()
+
+        let icon = NSImageView()
+        if let s = state.symbol { icon.image = NSImage(systemSymbolName: s, accessibilityDescription: nil) }
+        icon.contentTintColor = state.isWarning ? .systemRed : .secondaryLabelColor
+        icon.symbolConfiguration = .init(pointSize: 18, weight: .regular)
+        let headline = NSTextField(wrappingLabelWithString: state.headline(host: host))
+        headline.font = .boldSystemFont(ofSize: 13)
+        headline.preferredMaxLayoutWidth = 270
+        let top = NSStackView(views: [icon, headline])
+        top.spacing = 8
+
+        let detail = NSTextField(wrappingLabelWithString: state.detail(host: host))
+        detail.textColor = .secondaryLabelColor
+        detail.font = .systemFont(ofSize: 12)
+        detail.preferredMaxLayoutWidth = 300
+
+        var rows: [NSView] = [top, detail]
+        if case .secure = state, let trust = tab.liveWebView?.serverTrust {
+            let chain = (SecTrustCopyCertificateChain(trust) as? [SecCertificate]) ?? []
+            if let leaf = chain.first {
+                let subject = SecCertificateCopySubjectSummary(leaf) as String? ?? host
+                let issuer = chain.count > 1 ? (SecCertificateCopySubjectSummary(chain[1]) as String? ?? "") : ""
+                let cert = NSTextField(wrappingLabelWithString: issuer.isEmpty ? "Certificate: \(subject)" : "Certificate: \(subject), issued by \(issuer)")
+                cert.font = .systemFont(ofSize: 11)
+                cert.textColor = .secondaryLabelColor
+                cert.preferredMaxLayoutWidth = 300
+                rows.append(cert)
+                let show = ActionButton(title: "Show Certificate") { [weak vc] in
+                    guard let window = vc?.view.window else { return }
+                    SFCertificateTrustPanel.shared().beginSheet(for: window, modalDelegate: nil, didEnd: nil,
+                                                                 contextInfo: nil, trust: trust, message: host)
+                }
+                rows.append(show)
+            }
+        }
+        if case .notSecure(true) = state {
+            rows.append(ActionButton(title: "Stop Allowing HTTP for This Site") { onRevoke(host) })
+        }
+
+        let stack = NSStackView(views: rows)
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        stack.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 14, right: 14)
+        stack.widthAnchor.constraint(equalToConstant: 328).isActive = true
+        vc.view = stack
+
+        let pop = NSPopover()
+        pop.behavior = .transient
+        pop.contentViewController = vc
+        return pop
+    }
+}
+
+/// NSButton with a closure action.
+final class ActionButton: NSButton {
+    private var handler: () -> Void = {}
+    convenience init(title: String, handler: @escaping () -> Void) {
+        self.init(title: title, target: nil, action: nil)
+        self.handler = handler
+        target = self
+        action = #selector(fire)
+        bezelStyle = .rounded
+        controlSize = .small
+    }
+    @objc private func fire() { handler() }
+}
