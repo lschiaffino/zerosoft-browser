@@ -15,6 +15,7 @@
   document.addEventListener('selectionchange', () => findLog.selection.push(String(getSelection())));
   addEventListener('focus', () => findLog.focus.push('focus'));
   addEventListener('blur', () => findLog.focus.push('blur'));
+  document.addEventListener('focusout', () => findLog.focus.push('focusout'), true);
   document.addEventListener('scroll', () => findLog.scrolls++, true);
   document.addEventListener('beforematch', () => findLog.beforematch++, true);
   addEventListener('DOMContentLoaded', () => {
@@ -27,7 +28,10 @@
     highlights: (window.CSS && CSS.highlights) ? CSS.highlights.size : -1,
     sheets: document.styleSheets.length,
     adopted: document.adoptedStyleSheets ? document.adoptedStyleSheets.length : -1,
-    untilFoundStillHidden: document.getElementById('uf').hidden !== false && document.getElementById('uf').getAttribute('hidden') === 'until-found',
+    untilFoundStillHidden: document.getElementById('uf').getAttribute('hidden') === 'until-found',
+    // The find world's handler and functions must not exist in the page world.
+    handler: typeof (window.webkit && webkit.messageHandlers && webkit.messageHandlers.zsFind),
+    findApi: typeof window.zsFind,
   });
 </script>
 </head><body>

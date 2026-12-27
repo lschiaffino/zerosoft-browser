@@ -12,8 +12,9 @@ final class Tab: NSObject {
 
     var onChange: (() -> Void)?
     /// Find-in-page highlights reported by find.js: current match, other
-    /// matches on screen, and the page's viewport width in CSS pixels.
-    var onFindRects: (([FindGeometry.Rect], [FindGeometry.Rect], Double) -> Void)?
+    /// matches on screen, the page's viewport width in CSS pixels, and the
+    /// search generation they belong to.
+    var onFindRects: (([FindGeometry.Rect], [FindGeometry.Rect], Double, Int) -> Void)?
     /// Called for every web view this tab creates (first one and after a resume).
     private let configure: (WKWebView) -> Void
     private let dataStore: WKWebsiteDataStore

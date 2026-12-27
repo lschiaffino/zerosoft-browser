@@ -8,7 +8,8 @@ public struct FindSession: Equatable, Sendable {
     /// Matches beyond this are not counted or highlighted (keeps a huge page
     /// responsive; the label then says "1000+").
     public static let maxMatches = 1000
-    /// Longest query sent to the page script.
+    /// Longest query sent to the page script, in UTF-16 units (what the
+    /// script counts), never splitting a character.
     public static let maxQueryLength = 256
 
     public private(set) var query = ""
@@ -23,8 +24,14 @@ public struct FindSession: Equatable, Sendable {
     /// the query is capped. Leading/trailing spaces are kept (Safari and
     /// Chrome search for "an " as typed). Nil means "nothing to search".
     public static func normalized(_ raw: String) -> String? {
-        var s = String(raw.map { $0.isNewline || $0 == "\t" ? " " : $0 })
-        if s.count > maxQueryLength { s = String(s.prefix(maxQueryLength)) }
+        var s = ""
+        var units = 0
+        for ch in raw {
+            let c: Character = ch.isNewline || ch == "\t" ? " " : ch
+            units += c.utf16.count
+            if units > maxQueryLength { break }
+            s.append(c)
+        }
         return s.allSatisfy({ $0 == " " }) ? nil : s
     }
 

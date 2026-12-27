@@ -14,6 +14,16 @@ import Testing
         #expect(FindSession.normalized(String(repeating: "x", count: 5000))?.count == FindSession.maxQueryLength)
     }
 
+    @Test func capCountsUTF16AndNeverSplitsACharacter() {
+        // Emoji are 2 UTF-16 units each: 128 fit, none is cut in half (the
+        // page script slices at 256 units and must not get a lone surrogate).
+        let q = FindSession.normalized(String(repeating: "😀", count: 300))
+        #expect(q?.utf16.count == 256)
+        #expect(q?.count == 128)
+        let mixed = FindSession.normalized(String(repeating: "a", count: 255) + "😀")
+        #expect(mixed == String(repeating: "a", count: 255), "a pair that would cross the cap is dropped whole")
+    }
+
     @Test func labelAndStepping() {
         var s = FindSession()
         #expect(s.label == "")

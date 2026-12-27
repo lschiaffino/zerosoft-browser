@@ -137,7 +137,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // ⌘F, ⌘G, ⇧⌘G: handled here, before the web view, so the page never
         // gets a keydown telling it you opened find or stepped through it.
         // (Through the menu alone, WKWebView would deliver it to the page first.)
-        let key = event.charactersIgnoringModifiers?.lowercased() // layout-aware, like the menu
+        // Layout-aware like the menu; on non-Latin layouts (Russian, Greek,
+        // Hebrew) AppKit falls back to the QWERTY key, so do we.
+        var key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        if !key.isEmpty, !key.unicodeScalars.allSatisfy(\.isASCII) {
+            key = event.keyCode == 3 ? "f" : event.keyCode == 5 ? "g" : key
+        }
         if key == "f", mods == .command { wc.showFind(nil); return true }
         if key == "g", mods == .command || mods == [.command, .shift] {
             mods.contains(.shift) ? wc.findPrevious(nil) : wc.findNext(nil); return true

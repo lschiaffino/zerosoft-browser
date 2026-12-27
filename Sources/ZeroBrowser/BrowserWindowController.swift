@@ -230,8 +230,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                 HistoryManager.shared.updateTitle(tab.committedURL, title: wv.title)
             }
         }
-        tab.onFindRects = { [weak self, weak tab] current, others, viewportWidth in
-            guard let self, let tab, tab === self.current, self.isFindOpen, let wv = tab.liveWebView else { return }
+        tab.onFindRects = { [weak self, weak tab] current, others, viewportWidth, generation in
+            // Reports from an older search (a page back from the back/forward
+            // cache, a superseded query) are dropped.
+            guard let self, let tab, tab === self.current, self.isFindOpen, generation == self.findGeneration,
+                  let wv = tab.liveWebView else { return }
             let size = wv.bounds.size
             func view(_ r: [FindGeometry.Rect]) -> [NSRect] {
                 FindGeometry.toView(r, viewportWidth: viewportWidth, viewWidth: size.width, viewHeight: size.height)
@@ -450,9 +453,20 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         findStep(forward: forward)
     }
 
-    func findTextChanged(_ text: String) { runFind(text) }
+    /// Typing waits 120 ms for the next key, so a fast typist runs one search,
+    /// not one per letter (less jank, and a page timing its own main thread
+    /// can't count keystrokes from the search work).
+    func findTextChanged(_ text: String) {
+        findDebounce?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.runFind(text) }
+        findDebounce = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+    }
+    private var findDebounce: DispatchWorkItem?
 
     func findStep(forward: Bool) {
+        // Return right after typing: search the new text first.
+        if let pending = findDebounce, !pending.isCancelled { pending.cancel(); runFind(findBar.field.stringValue); return }
         guard let tab = current, let i = find.step(forward: forward) else { NSSound.beep(); return }
         findBar.show(find)
         tab.findCall("return zsFind.show(i);", ["i": i]) { _ in }
@@ -462,6 +476,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// `reveal`: scroll the first match into view (typing); a page that just
     /// loaded or a tab switched to only gets its count and highlights.
     func runFind(_ text: String, reveal: Bool = true) {
+        findDebounce?.cancel(); findDebounce = nil
         findGeneration += 1
         let generation = findGeneration
         guard let tab = current, let q = FindSession.normalized(text) else {
@@ -471,7 +486,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             current?.findCall("return zsFind.stop();") { _ in }
             return
         }
-        tab.findCall("return zsFind.search(q);", ["q": q]) { [weak self, weak tab] value in
+        tab.findCall("return zsFind.search(q, g);", ["q": q, "g": generation]) { [weak self, weak tab] value in
             guard let self, let tab, generation == self.findGeneration, tab === self.current, self.isFindOpen else { return }
             let result = value as? [String: Any]
             let count = (result?["count"] as? NSNumber)?.intValue ?? 0
@@ -490,6 +505,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// match is not turned into a page selection, so the page can't read it.
     @objc func closeFind() {
         guard isFindOpen else { return }
+        findDebounce?.cancel(); findDebounce = nil
         findGeneration += 1
         current?.findCall("return zsFind.stop();") { _ in }
         findOverlay.current = []; findOverlay.others = []

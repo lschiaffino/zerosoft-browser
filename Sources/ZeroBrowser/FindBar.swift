@@ -139,7 +139,8 @@ final class FindMessageHandler: NSObject, WKScriptMessageHandler {
         guard message.frameInfo.isMainFrame, let tab, let wv = message.webView, wv === tab.liveWebView,
               let body = message.body as? [String: Any] else { return }
         let width = (body["viewportWidth"] as? NSNumber)?.doubleValue ?? 0
-        tab.onFindRects?(FindGeometry.parse(body["current"], limit: 64), FindGeometry.parse(body["others"]), width)
+        let generation = (body["generation"] as? NSNumber)?.intValue ?? -1
+        tab.onFindRects?(FindGeometry.parse(body["current"], limit: 64), FindGeometry.parse(body["others"]), width, generation)
     }
 }
 

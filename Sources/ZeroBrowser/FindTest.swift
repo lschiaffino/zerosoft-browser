@@ -17,6 +17,7 @@ final class FindTest {
     let page: URL
     private var failures = 0
     private var started = false
+    private var hasFocusWhileOpen: Bool?
 
     init(controller: BrowserWindowController, output: URL, page: URL) {
         self.controller = controller; self.output = output; self.page = page
@@ -29,14 +30,19 @@ final class FindTest {
 
     private var wv: WKWebView? { controller.current?.liveWebView }
 
-    /// Through the app's key monitor, like a real keypress (headless runs
-    /// have no key window, so posting to the queue would go nowhere).
-    private func key(_ chars: String, _ mods: NSEvent.ModifierFlags) {
+    /// Like a real keypress: the app's key monitor first; if it doesn't take
+    /// the key, the window dispatches it (key equivalents through the view
+    /// tree, so the web view and the page get it, then keyDown). Headless
+    /// runs have no key window, so posting to the event queue would go
+    /// nowhere; this is the same order AppKit uses.
+    private func key(_ chars: String, _ mods: NSEvent.ModifierFlags, keyCode: UInt16? = nil) {
         guard let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods, timestamp: ProcessInfo.processInfo.systemUptime,
                                        windowNumber: controller.window?.windowNumber ?? 0, context: nil,
                                        characters: chars, charactersIgnoringModifiers: chars, isARepeat: false,
-                                       keyCode: chars.lowercased() == "f" ? 3 : 5) else { return }
-        if !AppDelegate.handleTabKey(e, in: controller) { print("find-test: key not handled by the monitor") }
+                                       keyCode: keyCode ?? (chars.lowercased() == "f" ? 3 : 5)) else { return }
+        if AppDelegate.handleTabKey(e, in: controller) { return }
+        print("find-test: key \(chars) not taken by the monitor; dispatching to the window")
+        if controller.window?.performKeyEquivalent(with: e) != true { controller.window?.firstResponder?.keyDown(with: e) }
     }
 
     private func after(_ s: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + s, execute: f) }
@@ -67,10 +73,15 @@ final class FindTest {
             check(controller.find.count == 6, "6 visible matches; hidden, template, script, title and across-block text skipped (got \(controller.find.count))")
             check(controller.findBar.countLabel.stringValue == "1 of 6", "label 1 of 6 (got \(controller.findBar.countLabel.stringValue))")
             check(!controller.findOverlay.current.isEmpty, "current match highlighted")
-            check(controller.findOverlay.others.count >= 3, "other matches on screen highlighted (\(controller.findOverlay.others.count))")
-            let bounds = controller.findOverlay.bounds
-            check(controller.findOverlay.current.allSatisfy { bounds.contains($0) }, "highlight inside the page view")
-            steps()
+            // 3 others on screen, drawn as 4 rects (nee<b>dle</b> is two
+            // pieces). The one scrolled out of sight inside the box (was a
+            // 5th rect drawn over the box's other text) and the one far below
+            // get none.
+            check(controller.findOverlay.others.count == 4, "other visible matches highlighted, clipped ones not (\(controller.findOverlay.others.count) rects, expected 4)")
+            wv?.evaluateJavaScript("document.hasFocus()") { [self] v, _ in
+                hasFocusWhileOpen = v as? Bool
+                steps()
+            }
         }
     }
 
@@ -130,7 +141,13 @@ final class FindTest {
             check((r["untilFoundStillHidden"] as? Bool) == true, "hidden=until-found content stayed hidden")
             check((r["highlights"] as? Int).map { $0 <= 0 } ?? false, "nothing in the page's CSS highlight registry")
             check((r["sheets"] as? Int) == 1 && (r["adopted"] as? Int).map { $0 <= 0 } ?? false, "no style sheet added")
-            print("find-test: info page scroll events \(r["scrolls"] ?? "?") (expected: matches brought into view), focus events \(r["focus"] ?? "?")")
+            check((r["handler"] as? String) == "undefined" && (r["findApi"] as? String) == "undefined",
+                  "the find handler and functions don't exist in the page world")
+            // Visible by design, reported so the docs stay honest: the scroll
+            // that brings a match into view, and focus leaving the page while
+            // you type in the bar (as with ⌘L).
+            let focus = (r["focus"] as? [String])?.joined(separator: ",") ?? "?"
+            print("find-test: info page scroll events \(r["scrolls"] ?? "?"), focus events [\(focus)], document.hasFocus() while the bar is open: \(hasFocusWhileOpen.map(String.init) ?? "?")")
             controls()
         }
     }
@@ -163,10 +180,84 @@ final class FindTest {
             after(0.5) { [self] in
                 wv.evaluateJavaScript("JSON.stringify(findLog.keys)") { [self] value, _ in
                     print("find-test: control ⌘F sent to the web view: page saw \(value as? String ?? "?")")
-                    perf()
+                    scriptCases()
                 }
             }
         }
+    }
+
+    /// Scripts, Unicode and layouts (Tests/FindPages/scripts.html, next to the main page).
+    private func scriptCases() {
+        let url = page.deletingLastPathComponent().appendingPathComponent("scripts.html")
+        guard let html = try? String(contentsOf: url, encoding: .utf8) else { check(false, "read scripts.html"); return perf() }
+        controller.onFinishLoad = { [weak self] _ in
+            guard let self else { return }
+            self.controller.onFinishLoad = nil
+            self.after(0.8) { self.runCases() }
+        }
+        controller.current?.load(html: html)
+    }
+
+    private let cases: [(String, Int, String)] = [
+        ("한국", 2, "Korean: 한국 matches 한국 and 한국어, not 하고 or 합격"),
+        ("हिंदी", 2, "Hindi with vowel signs"),
+        ("ไทย", 2, "Thai with vowel marks"),
+        ("née", 2, "decomposed ne\u{301}e and precomposed née"),
+        ("alpha omega", 1, "<br> reads as a space"),
+        ("alphaomega", 0, "<br> doesn't glue words"),
+        ("conversation", 1, "soft hyphen inside a word"),
+        ("zerowidth", 1, "zero-width space inside a word"),
+        ("shadowword", 1, "text inside an open shadow root"),
+        ("anchorword", 1, "anchor for alignment"),
+    ]
+
+    private func runCases(_ i: Int = 0) {
+        // A Russian layout: ⌘ + the key labeled F types "а".
+        if i == 0 {
+            controller.closeFind()
+            key("а", .command, keyCode: 3)
+            check(controller.isFindOpen, "⌘F on a Russian layout still opens find before the page sees it")
+        }
+        guard i < cases.count else { return alignment() }
+        let (q, n, name) = cases[i]
+        controller.onFindResult = { [self] s in
+            controller.onFindResult = nil
+            check(s.count == n, "\(name) (\(q) → \(s.count), expected \(n))")
+            after(0.2) { self.runCases(i + 1) }
+        }
+        controller.runFind(q)
+    }
+
+    /// The highlight sits on the word even with a 60 px page-styled
+    /// scrollbar (scaled by the viewport including the scrollbar).
+    private func alignment() {
+        after(0.4) { [self] in
+            wv?.evaluateJavaScript("anchorRect()") { [self] v, _ in
+                let a = (v as? [NSNumber])?.map(\.doubleValue) ?? []
+                let h = controller.findOverlay.current.first
+                if a.count == 4, let h {
+                    let off = max(abs(h.minX - a[0]), abs(h.minY - a[1]), abs(h.width - a[2]))
+                    check(off < 2, "highlight aligned with the word despite a styled scrollbar (off by \(String(format: "%.1f", off)) pt)")
+                } else {
+                    check(false, "highlight aligned with the word (no rect)")
+                }
+                deepMatch()
+            }
+        }
+    }
+
+    /// A match at the end of a long <pre> inside a short scroll box.
+    private func deepMatch() {
+        controller.onFindResult = { [self] s in
+            controller.onFindResult = nil
+            after(0.5) { [self] in
+                let bounds = controller.findOverlay.bounds
+                let inside = controller.findOverlay.current.contains { $0.minY >= 0 && $0.maxY <= bounds.height }
+                check(s.count == 1 && inside, "match deep inside a tall element in a scroll box brought into view")
+                perf()
+            }
+        }
+        controller.runFind("deepmatch")
     }
 
     /// Search time on the heavy bench page, worst case (a letter, capped at 1000).

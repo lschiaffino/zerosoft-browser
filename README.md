@@ -80,6 +80,23 @@ Swift + AppKit + WKWebView. Private repo, not released.
   quarantine database, so downloads leave no history outside the browser.
   View → Show Downloads (⌥⌘L) or the toolbar arrow: progress, cancel, Show
   in Finder. The list is memory-only.
+- Find on page (⌘F, ⌘G / ⇧⌘G or Return / ⇧Return, Escape or Done) that the
+  page can't read. With WebKit's own find (what Safari uses) the match becomes
+  the page's selection, so a script listening for `selectionchange` reads
+  your search letter by letter. And a ⌘F that reaches the web view arrives
+  as a keydown. Here the search runs in its own isolated content world and
+  the highlights are drawn by the browser over the page, so the page sees no
+  selection, no DOM or CSS change, no keydown for the shortcuts (also on
+  Russian/Greek layouts) and no `beforematch`. Hidden text, including
+  `hidden=until-found`, is never matched or revealed. What a page can still
+  notice: the scroll that brings an off-screen match into view (every
+  browser does that), and focus leaving the page while you type in the bar
+  (as with ⌘L). Case- and accent-insensitive, with Korean, Hindi and Thai
+  kept intact. It matches across inline markup, soft hyphens and zero-width
+  spaces, finds text in open shadow roots, centers matches inside scroll
+  boxes, and stops at 1000 matches ("1 of 1000+"). Typing waits 120 ms
+  between keys before it searches. Searches are not saved. Not yet: text
+  inside iframes and in form fields.
 - Built-in tracker/ad blocking: a starter list compiled to `WKContentRuleList`
   (runs inside WebKit; first page load waits for the rules)
 - Agent sidebar (⌘E): reads a snapshot of the current tab from an isolated
@@ -108,6 +125,7 @@ BENCH_URL=http://127.0.0.1:8765/page.html scripts/bench.sh 3 8 --restore   # res
 .build/debug/ZeroBrowser --session-file f.json --session-shot out.png      # restore f.json, screenshot, quit (saves back)
 .build/debug/ZeroBrowser --keytest out.png [url]   # drive the tab shortcuts, PASS/FAIL per key
 .build/debug/ZeroBrowser --injection-suite Tests/InjectionPages/hidden-text.html   # hidden-instruction leaks (exit 0 = none)
+.build/debug/ZeroBrowser --find-test out.png Tests/FindPages/find.html   # find on page: counts, scripts, what the page could observe (+ two controls)
 .build/debug/ZeroBrowser --history-file /tmp/h.json --history-test out.png   # address bar suggestions, PASS/FAIL per check (throwaway history)
 python3 -m http.server 8766 --bind 127.0.0.1 --directory Tests/DownloadPages   # in another terminal
 .build/debug/ZeroBrowser --downloads-dir /tmp/dl --download-test out.png http://127.0.0.1:8766/index.html   # downloads: consent, names, quarantine, hostless frames
