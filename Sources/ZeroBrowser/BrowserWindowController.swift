@@ -593,10 +593,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         suggestions.close()
         typedPrefix = ""
         guard let tab = current else { return }
-        tab.typedNavigation = typed
         let navigation = tab.webView.load(URLRequest(url: url))
-        tab.dialogResetNavigation = typed ? navigation : nil
-        tab.dialogResetURL = typed ? url : nil
+        tab.typedLoad = typed ? navigation : nil
+        // The next main-frame policy decision is this load's own.
+        tab.typedAwaitingPolicy = typed
         window?.makeFirstResponder(tab.webView)
         // Show what the web view actually has, not what was typed.
         address.reset(to: Self.addressText(for: tab))
@@ -681,11 +681,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             // The result is bound to the navigation in didStartProvisional;
             // server redirects keep the navigation, so they keep its value.
             let userStarted: Set<WKNavigationType> = [.linkActivated, .backForward, .formSubmitted]
-            let countable = userStarted.contains(navigationAction.navigationType) || tab.typedNavigation
-                || tab.nextNavigationCountable
-            tab.nextNavigationCountable = false
             // KVC: WebKit can hand us a nil sourceFrame despite the non-optional type.
             let source = navigationAction.value(forKey: "sourceFrame") as? WKFrameInfo
+            // The typed load's own decision: the first main-frame one after
+            // open() that no page frame started (a page's script navigation
+            // already queued can't take it). Used up here, also by a typed
+            // #fragment that never starts a load, so nothing later inherits it.
+            let typedRequest = tab.typedAwaitingPolicy && tab.typedLoad != nil && source == nil
+            if typedRequest { tab.typedAwaitingPolicy = false }
+            let countable = userStarted.contains(navigationAction.navigationType) || typedRequest
+                || tab.nextNavigationCountable
+            tab.nextNavigationCountable = false
             tab.navigationInitiator = (source == nil || source!.isMainFrame) ? nil : source!.securityOrigin.host
             // <a download>: becomes a download (consent + quarantine); the
             // page stays. Checked before the https retry, which would
@@ -711,11 +717,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                     var secureRequest = request
                     secureRequest.url = secure
                     let retry = webView.load(secureRequest)
-                    // A typed address keeps its "typed" standing over https (only
-                    // that exact address: a stale flag can't bless a page's own hop).
-                    if tab.dialogResetNavigation != nil, request.url == tab.dialogResetURL {
-                        tab.dialogResetNavigation = retry
-                        tab.dialogResetURL = secure
+                    // A typed address keeps its "typed" standing over https.
+                    if typedRequest {
+                        tab.typedLoad = retry
+                        tab.typedAwaitingPolicy = true
                     }
                     return
                 case .ask:
@@ -814,11 +819,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         guard let tab = tabs.first(where: { $0.liveWebView === webView }), let navigation else { return }
         let pending = tab.pendingVisit
-        tab.visitNavigation = (navigation, pending?.countable ?? false, pending?.post ?? false, tab.typedNavigation)
+        let typed = tab.typedLoad != nil && tab.typedLoad === navigation
+        // Any other load starting supersedes the typed one.
+        if !typed { tab.typedLoad = nil }
+        tab.typedAwaitingPolicy = false
+        tab.visitNavigation = (navigation, (pending?.countable ?? false) || typed, pending?.post ?? false, typed)
         tab.pendingURL = webView.url
         dismissPageDialog(for: tab) // the page is leaving
         tab.pendingVisit = nil
-        tab.typedNavigation = false
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
@@ -837,10 +845,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         // keeps the conservative POST flag.
         let visit = tab.visitNavigation.flatMap { $0.navigation === navigation ? $0 : nil }
         // Only an address the user typed resets the dialog count and silence.
-        if let typed = tab.dialogResetNavigation, typed === navigation {
+        if let typed = tab.typedLoad, typed === navigation {
             tab.dialogGate.userNavigated()
             tab.crashRecovery.reset()
-            tab.dialogResetNavigation = nil
+            tab.typedLoad = nil
         }
         // Only an address the user typed refills the tab's download-question
         // budget (a page reloading itself can't).
@@ -882,6 +890,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         // load reports its failure after a newer one has started).
         if let tab = tabs.first(where: { $0.liveWebView === webView }), tab.visitNavigation?.navigation === navigation {
             tab.visitNavigation = nil
+        }
+        // A typed load that failed is over (its https retry, if any, is a new load).
+        if let tab = tabs.first(where: { $0.liveWebView === webView }), let typed = tab.typedLoad, typed === navigation {
+            tab.typedLoad = nil
         }
         if let tab = tabs.first(where: { $0.liveWebView === webView }),
            let failed = (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL,
@@ -993,7 +1005,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     func askHTTP(_ request: URLRequest, in tab: Tab, httpsFailed: Bool) {
         guard let window, let url = request.url, let host = url.host?.lowercased() else { return }
         guard tab.httpPromptGate.shouldAsk(host: host) else { // declined before: stays blocked
-            tab.typedNavigation = false // so a later page-started load can't inherit it
+            tab.typedLoad = nil // this typed load ends here
             return
         }
         guard tab === current, window.attachedSheet == nil else { tab.pendingHTTPPrompt = request; return }
@@ -1020,7 +1032,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                 tab.webView.load(request)
             } else {
                 tab.httpPromptGate.declined(host: host)
-                tab.typedNavigation = false
+                tab.typedLoad = nil
                 tab.nextNavigationCountable = false
                 if tab.url == nil { tab.load(nil) } // nothing to go back to: start page
             }
