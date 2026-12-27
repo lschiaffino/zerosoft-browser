@@ -188,6 +188,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         address.reset(to: Self.addressText(for: tab))
         renderTabs()
         syncChrome()
+        if let request = tab.pendingHTTPPrompt {
+            askHTTP(request, in: tab, httpsFailed: HTTPSOnlyPolicy.canUpgradeSilently(method: request.httpMethod))
+        }
     }
 
     /// Only our own start page shows an empty bar (like Safari). Any other
@@ -341,20 +344,77 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         if navigationAction.targetFrame?.isMainFrame == true,
            let tab = tabs.first(where: { $0.liveWebView === webView }) {
-            tab.lastNavigationWasPost = navigationAction.request.httpMethod?.uppercased() == "POST"
-            if navigationAction.request.url?.scheme?.lowercased() != "about" { tab.showsStartPage = false }
+            tab.pendingHTTPPrompt = nil // a newer navigation supersedes a queued question
+            let request = navigationAction.request
+            if let url = request.url, let host = url.host?.lowercased() {
+                switch HTTPSOnly.shared.policy.decide(url, upgrading: Set(tab.httpsAttempts.keys)) {
+                case .allow: break
+                case .upgrade(let secure):
+                    decisionHandler(.cancel)
+                    // A form POST is never re-sent behind the user's back.
+                    guard HTTPSOnlyPolicy.canUpgradeSilently(method: request.httpMethod) else {
+                        askHTTP(request, in: tab, httpsFailed: false)
+                        return
+                    }
+                    // Retry over https before anything is sent in the clear.
+                    tab.httpsAttempts[host] = request
+                    var secureRequest = request
+                    secureRequest.url = secure
+                    webView.load(secureRequest)
+                    return
+                case .ask:
+                    // https bounced back to http (downgrade redirect).
+                    decisionHandler(.cancel)
+                    let original = tab.httpsAttempts.removeValue(forKey: host) ?? request
+                    askHTTP(original, in: tab, httpsFailed: true)
+                    return
+                }
+            }
+            tab.lastNavigationWasPost = request.httpMethod?.uppercased() == "POST"
+            if request.url?.scheme?.lowercased() != "about" { tab.showsStartPage = false }
+        }
+        decisionHandler(.allow)
+    }
+
+    /// An https attempt we made in place of http answered with a status that
+    /// means its HTTPS is broken (421, 525, 526): treat it as a failed attempt.
+    /// Ordinary errors (404, 401, 503…) are shown as the site sent them.
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        if navigationResponse.isForMainFrame,
+           let http = navigationResponse.response as? HTTPURLResponse, HTTPSOnlyPolicy.isBrokenHTTPSStatus(http.statusCode),
+           let url = http.url, url.scheme?.lowercased() == "https", let host = url.host?.lowercased(),
+           let tab = tabs.first(where: { $0.liveWebView === webView }),
+           let original = tab.httpsAttempts.removeValue(forKey: host) {
+            decisionHandler(.cancel)
+            askHTTP(original, in: tab, httpsFailed: true)
+            return
         }
         decisionHandler(.allow)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        tabs.first(where: { $0.liveWebView === webView })?.httpsAttempts = [:]
         syncChrome()
         if let tab = tabs.first(where: { $0.liveWebView === webView }) { onFinishLoad?(tab) }
     }
 
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { syncChrome() }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        tabs.first(where: { $0.liveWebView === webView })?.httpsAttempts = [:]
+        syncChrome()
+    }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        // An https attempt we made in place of http ended. Always forget it
+        // (also on Stop/cancel, so a later click tries https again); ask
+        // before falling back only if plain http could plausibly work.
+        if let tab = tabs.first(where: { $0.liveWebView === webView }),
+           let failed = (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL,
+           failed.scheme?.lowercased() == "https", let host = failed.host?.lowercased(),
+           let original = tab.httpsAttempts.removeValue(forKey: host),
+           HTTPSOnly.shouldOfferHTTP(after: error) {
+            askHTTP(original, in: tab, httpsFailed: true)
+        }
         syncChrome()
         if let tab = tabs.first(where: { $0.liveWebView === webView }) { onFinishLoad?(tab) }
     }
@@ -366,6 +426,43 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             addTab(url: url)
         }
         return nil
+    }
+
+    // MARK: HTTPS-only
+
+    /// Native sheet (a page can't draw or click it) before anything goes out
+    /// over plain http. "Go Back" is the default; "Continue" re-sends the
+    /// original request and allows http for that host until the app quits.
+    /// `HTTPPromptGate` keeps a page from re-triggering it in a loop.
+    func askHTTP(_ request: URLRequest, in tab: Tab, httpsFailed: Bool) {
+        guard let window, let url = request.url, let host = url.host?.lowercased() else { return }
+        guard tab.httpPromptGate.shouldAsk(host: host) else { return } // declined before: stays blocked
+        guard tab === current, window.attachedSheet == nil else { tab.pendingHTTPPrompt = request; return }
+        tab.pendingHTTPPrompt = nil
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        let risk = "Over HTTP, anyone on the network can read or change what you see and send, including passwords and forms."
+        if httpsFailed {
+            alert.messageText = "\(host) doesn't support a secure connection"
+            alert.informativeText = "zerosoft browser tried HTTPS and it failed. \(risk)\n\n\(url.absoluteString)"
+        } else {
+            alert.messageText = "Send this form to \(host) without encryption?"
+            alert.informativeText = "The page wants to submit a form over HTTP. \(risk)\n\n\(url.absoluteString)"
+        }
+        alert.addButton(withTitle: "Go Back")
+        alert.addButton(withTitle: httpsFailed ? "Continue to HTTP Site" : "Send Unencrypted")
+        alert.buttons[1].hasDestructiveAction = true
+        alert.beginSheetModal(for: window) { [weak self, weak tab] response in
+            guard let self, let tab, self.tabs.contains(where: { $0 === tab }) else { return }
+            if response == .alertSecondButtonReturn {
+                HTTPSOnly.shared.policy.allowHTTP(for: host)
+                tab.httpsAttempts = [:]
+                tab.webView.load(request)
+            } else {
+                tab.httpPromptGate.declined(host: host)
+                if tab.url == nil { tab.load(nil) } // nothing to go back to: start page
+            }
+        }
     }
 
     /// Set by the app delegate to release this controller once it closes.

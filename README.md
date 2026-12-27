@@ -24,6 +24,17 @@ Swift + AppKit + WKWebView. Private repo, not released.
   credentials stripped, in a 0600 file in `~/Library/Application Support/ZeroBrowser`;
   back/forward history is not written to disk.
   `defaults write ZeroBrowser restoreSession -bool false` turns it off and deletes the file.
+- HTTPS-only: every top-level http:// page on a public host is tried over
+  https first. If that fails (no TLS, bad certificate, 421/525/526, or a
+  redirect back to http) a native sheet asks before the page is loaded in the
+  clear; form POSTs to http are never re-sent without asking. "Go Back" is the
+  default and "Continue" allows that one host until quit (memory only). A
+  host declined once is not asked again in that tab, and a tab stops asking
+  after 3 declines, so a page can't nag you into Continue. Local hosts
+  (localhost, private IPs, .local, intranet names) are exempt. Subframes and
+  subresources of an allowed http page are not covered yet (WebKit still
+  blocks active mixed content on https pages).
+  `defaults write ZeroBrowser httpsOnly -bool false` turns it off.
 - Built-in tracker/ad blocking: a starter list compiled to `WKContentRuleList`
   (runs inside WebKit; first page load waits for the rules)
 - Agent sidebar (⌘E): reads a snapshot of the current tab from an isolated
