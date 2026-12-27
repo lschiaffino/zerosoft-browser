@@ -1,0 +1,263 @@
+import AppKit
+import WebKit
+
+final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTextFieldDelegate, WKNavigationDelegate, WKUIDelegate {
+    private(set) var tabs: [Tab] = []
+    private(set) var current: Tab?
+
+    /// Normal browsing profile. The agent profile (v1) gets its own store.
+    let dataStore = WKWebsiteDataStore.default()
+
+    private let backButton = BrowserWindowController.iconButton("chevron.left", "Back")
+    private let forwardButton = BrowserWindowController.iconButton("chevron.right", "Forward")
+    private let reloadButton = BrowserWindowController.iconButton("arrow.clockwise", "Reload")
+    private let agentButton = BrowserWindowController.iconButton("sparkles", "Agent (⌘E)")
+    private let addressField = NSTextField()
+    private let shieldLabel = NSTextField(labelWithString: "")
+    private let tabStrip = NSStackView()
+    private let webContainer = NSView()
+    private let split = NSSplitView()
+    let sidebar = AgentSidebar()
+
+    init(initialURL: URL?) {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.minSize = NSSize(width: 640, height: 420)
+        window.center()
+        super.init(window: window)
+        window.delegate = self
+        buildUI()
+        sidebar.provider = { [weak self] in self?.current }
+        addTab(url: initialURL)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    // MARK: UI
+
+    static func iconButton(_ symbol: String, _ tip: String) -> NSButton {
+        let b = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: tip)!, target: nil, action: nil)
+        b.bezelStyle = .texturedRounded
+        b.isBordered = false
+        b.toolTip = tip
+        b.setContentHuggingPriority(.required, for: .horizontal)
+        return b
+    }
+
+    private func buildUI() {
+        guard let content = window?.contentView else { return }
+
+        backButton.target = self; backButton.action = #selector(goBack(_:))
+        forwardButton.target = self; forwardButton.action = #selector(goForward(_:))
+        reloadButton.target = self; reloadButton.action = #selector(reload(_:))
+        agentButton.target = self; agentButton.action = #selector(toggleAgent(_:))
+
+        addressField.placeholderString = "Search or enter address"
+        addressField.delegate = self
+        addressField.bezelStyle = .roundedBezel
+        addressField.font = .systemFont(ofSize: 13)
+        addressField.lineBreakMode = .byTruncatingTail
+        addressField.cell?.usesSingleLineMode = true
+
+        shieldLabel.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        shieldLabel.textColor = .secondaryLabelColor
+        shieldLabel.toolTip = "Built-in tracker blocking"
+
+        let newTabButton = BrowserWindowController.iconButton("plus", "New Tab (⌘T)")
+        newTabButton.target = self; newTabButton.action = #selector(newTab(_:))
+
+        tabStrip.orientation = .horizontal
+        tabStrip.spacing = 4
+        tabStrip.distribution = .fillProportionally
+
+        let tabRow = NSStackView(views: [tabStrip, newTabButton])
+        tabRow.orientation = .horizontal
+        tabRow.spacing = 6
+        tabRow.edgeInsets = NSEdgeInsets(top: 0, left: 78, bottom: 0, right: 10)
+
+        let toolbar = NSStackView(views: [backButton, forwardButton, reloadButton, addressField, shieldLabel, agentButton])
+        toolbar.orientation = .horizontal
+        toolbar.spacing = 8
+        toolbar.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
+
+        split.isVertical = true
+        split.dividerStyle = .thin
+        split.addArrangedSubview(webContainer)
+        split.addArrangedSubview(sidebar.view)
+        sidebar.view.isHidden = true
+        split.setHoldingPriority(.defaultLow, forSubviewAt: 0)
+        split.setHoldingPriority(.defaultLow + 10, forSubviewAt: 1)
+
+        for v in [tabRow, toolbar, split] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            content.addSubview(v)
+        }
+        let line = NSBox(); line.boxType = .separator
+        line.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(line)
+
+        NSLayoutConstraint.activate([
+            tabRow.topAnchor.constraint(equalTo: content.topAnchor, constant: 4),
+            tabRow.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            tabRow.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            tabRow.heightAnchor.constraint(equalToConstant: 26),
+            toolbar.topAnchor.constraint(equalTo: tabRow.bottomAnchor, constant: 6),
+            toolbar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            toolbar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            toolbar.heightAnchor.constraint(equalToConstant: 30),
+            line.topAnchor.constraint(equalTo: toolbar.bottomAnchor, constant: 6),
+            line.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            line.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            split.topAnchor.constraint(equalTo: line.bottomAnchor),
+            split.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            split.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            split.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            sidebar.view.widthAnchor.constraint(greaterThanOrEqualToConstant: 300),
+        ])
+    }
+
+    // MARK: Tabs
+
+    @discardableResult
+    func addTab(url: URL?) -> Tab {
+        let tab = Tab(dataStore: dataStore)
+        tab.webView.navigationDelegate = self
+        tab.webView.uiDelegate = self
+        tab.onChange = { [weak self, weak tab] in
+            guard let self, let tab else { return }
+            self.renderTabs()
+            if tab === self.current { self.syncChrome() }
+        }
+        tabs.append(tab)
+        select(tab)
+        tab.load(url)
+        if url == nil { window?.makeFirstResponder(addressField) }
+        return tab
+    }
+
+    func select(_ tab: Tab) {
+        current?.webView.removeFromSuperview()
+        current = tab
+        let wv = tab.webView
+        wv.translatesAutoresizingMaskIntoConstraints = false
+        webContainer.addSubview(wv)
+        NSLayoutConstraint.activate([
+            wv.topAnchor.constraint(equalTo: webContainer.topAnchor),
+            wv.bottomAnchor.constraint(equalTo: webContainer.bottomAnchor),
+            wv.leadingAnchor.constraint(equalTo: webContainer.leadingAnchor),
+            wv.trailingAnchor.constraint(equalTo: webContainer.trailingAnchor),
+        ])
+        renderTabs()
+        syncChrome()
+    }
+
+    private func renderTabs() {
+        tabStrip.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for (i, tab) in tabs.enumerated() {
+            let b = NSButton(title: String(tab.displayTitle.prefix(28)), target: self, action: #selector(tabClicked(_:)))
+            b.tag = i
+            b.bezelStyle = .recessed
+            b.setButtonType(.pushOnPushOff)
+            b.state = tab === current ? .on : .off
+            b.font = .systemFont(ofSize: 12, weight: tab === current ? .semibold : .regular)
+            b.lineBreakMode = .byTruncatingTail
+            b.toolTip = tab.webView.url?.absoluteString
+            b.widthAnchor.constraint(lessThanOrEqualToConstant: 220).isActive = true
+            tabStrip.addArrangedSubview(b)
+        }
+    }
+
+    private func syncChrome() {
+        guard let tab = current else { return }
+        let wv = tab.webView
+        if addressField.currentEditor() == nil {
+            addressField.stringValue = wv.url?.absoluteString ?? ""
+        }
+        backButton.isEnabled = wv.canGoBack
+        forwardButton.isEnabled = wv.canGoForward
+        reloadButton.image = NSImage(systemSymbolName: wv.isLoading ? "xmark" : "arrow.clockwise", accessibilityDescription: nil)
+        window?.title = tab.displayTitle
+        let blocker = ContentBlocker.shared
+        shieldLabel.stringValue = blocker.ruleList != nil ? "shield \(blocker.ruleCount)" : "shield off"
+    }
+
+    @objc private func tabClicked(_ sender: NSButton) {
+        guard tabs.indices.contains(sender.tag) else { return }
+        select(tabs[sender.tag])
+    }
+
+    // MARK: Actions
+
+    @objc func newTab(_ sender: Any?) { addTab(url: nil) }
+
+    @objc func closeTab(_ sender: Any?) {
+        guard let tab = current, let i = tabs.firstIndex(where: { $0 === tab }) else { return }
+        tab.webView.removeFromSuperview()
+        tabs.remove(at: i)
+        if tabs.isEmpty { current = nil; window?.close(); return }
+        select(tabs[min(i, tabs.count - 1)])
+    }
+
+    @objc func focusAddressBar(_ sender: Any?) { window?.makeFirstResponder(addressField) }
+    @objc func goBack(_ sender: Any?) { current?.webView.goBack() }
+    @objc func goForward(_ sender: Any?) { current?.webView.goForward() }
+    @objc func reload(_ sender: Any?) {
+        guard let wv = current?.webView else { return }
+        if wv.isLoading { wv.stopLoading() } else { wv.reload() }
+    }
+
+    @objc func toggleAgent(_ sender: Any?) {
+        sidebar.view.isHidden.toggle()
+        if !sidebar.view.isHidden {
+            window?.contentView?.layoutSubtreeIfNeeded()
+            split.setPosition(max(320, split.bounds.width - 380), ofDividerAt: 0)
+            sidebar.focus()
+        }
+    }
+
+    func showAgent() { if sidebar.view.isHidden { toggleAgent(nil) } }
+
+    // MARK: NSTextFieldDelegate
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard control === addressField, selector == #selector(NSResponder.insertNewline(_:)) else { return false }
+        if let url = Omnibox.url(for: addressField.stringValue) {
+            current?.webView.load(URLRequest(url: url))
+            window?.makeFirstResponder(current?.webView)
+        }
+        return true
+    }
+
+    // MARK: WKNavigationDelegate / WKUIDelegate
+
+    var onFinishLoad: ((Tab) -> Void)?
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        syncChrome()
+        if let tab = tabs.first(where: { $0.webView === webView }) { onFinishLoad?(tab) }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { syncChrome() }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        syncChrome()
+        if let tab = tabs.first(where: { $0.webView === webView }) { onFinishLoad?(tab) }
+    }
+
+    /// target=_blank and window.open open a new tab instead of a popup window.
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
+            addTab(url: url)
+        }
+        return nil
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        tabs.forEach { $0.webView.removeFromSuperview() }
+        tabs.removeAll()
+    }
+}

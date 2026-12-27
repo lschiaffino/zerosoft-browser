@@ -1,0 +1,35 @@
+# zerosoft browser (v0 prototype)
+
+A native macOS browser with an agent that assumes every web page is hostile.
+Swift + AppKit + WKWebView. Private repo, not released.
+
+- Design, positioning, roadmap and open decisions: [DESIGN.md](DESIGN.md)
+- Research and sources: [research/](research/)
+
+## What v0 does
+
+- Tabs (⌘T / ⌘W), address bar with private search (DuckDuckGo), back/forward/reload
+- Built-in tracker/ad blocking: a starter list compiled to `WKContentRuleList`
+  (runs inside WebKit; first page load waits for the rules)
+- Agent sidebar (⌘E): reads a snapshot of the current tab from an isolated
+  `WKContentWorld`, drops text a human can't see (hidden, transparent, tiny,
+  off-screen), strips invisible/bidi/tag characters, and shows it as
+  untrusted DATA. A mock planner (no model, nothing leaves the Mac) shows
+  which steps the policy would allow, confirm or block.
+- `AgentCore`: provenance-tracked values, the action policy (unnamed site →
+  confirm, writes → confirm, cross-site data flow → confirm, non-HTTPS and
+  local schemes → deny) and a prompt builder that keeps page content out of
+  the instruction channel. Covered by tests.
+
+![v0 on Wikipedia](docs/screenshots/v0-wikipedia.png)
+
+## Build and run
+
+Needs only the Xcode Command Line Tools (Swift 6), macOS 14+.
+
+```sh
+swift build
+.build/debug/ZeroBrowser                     # run
+./scripts/test.sh                            # AgentCore tests (Swift Testing, no Xcode)
+.build/debug/ZeroBrowser --selftest out.png [url]   # load, read snapshot, screenshot, quit
+```
