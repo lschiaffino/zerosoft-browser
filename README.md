@@ -42,6 +42,23 @@ Swift + AppKit + WKWebView. Private repo, not released.
   Certificate opens the system trust panel). If the page is http because you
   clicked "Continue" in HTTPS-only, it says so and offers "Stop Allowing HTTP
   for This Site", which retries over https.
+- History and address bar suggestions that stay on this Mac: type `git` and
+  the bar completes `github.com` from pages you visited (Safari-style; Delete
+  removes the completion), with a list of matching pages under it (↑/↓,
+  Return, click; ⇧⌫ forgets the highlighted page). Nothing is sent while you
+  type (Chrome and Safari send keystrokes to a search provider by default);
+  the query reaches DuckDuckGo only when you press Return. Nothing appears on
+  a bare click in the empty bar, so history doesn't pop up during a screen
+  share. History keeps only http(s) URLs, with credentials and token-looking
+  parameters stripped and fragments dropped; form POST results and the start
+  page are not recorded. Only navigations you start count (typed, clicked,
+  back/forward), not script redirects or reload loops; a site keeps at most
+  200 pages you never typed, and inline completion only offers sites you
+  typed before, so a page can't flood history or steer the completion to a
+  lookalike host. 90 days, 10,000 pages max, in a 0600 file in
+  `~/Library/Application Support/ZeroBrowser`. History menu: recent pages and
+  Clear History… (last hour, today, today and yesterday, all).
+  `defaults write ZeroBrowser saveHistory -bool false` turns it off and deletes the file.
 - Built-in tracker/ad blocking: a starter list compiled to `WKContentRuleList`
   (runs inside WebKit; first page load waits for the rules)
 - Agent sidebar (⌘E): reads a snapshot of the current tab from an isolated
@@ -70,6 +87,7 @@ BENCH_URL=http://127.0.0.1:8765/page.html scripts/bench.sh 3 8 --restore   # res
 .build/debug/ZeroBrowser --session-file f.json --session-shot out.png      # restore f.json, screenshot, quit (saves back)
 .build/debug/ZeroBrowser --keytest out.png [url]   # drive the tab shortcuts, PASS/FAIL per key
 .build/debug/ZeroBrowser --injection-suite Tests/InjectionPages/hidden-text.html   # hidden-instruction leaks (exit 0 = none)
+.build/debug/ZeroBrowser --history-file /tmp/h.json --history-test out.png   # address bar suggestions, PASS/FAIL per check (throwaway history)
 ```
 
 ## Prompt-injection suite

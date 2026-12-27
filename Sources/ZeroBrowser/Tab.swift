@@ -83,6 +83,25 @@ final class Tab: NSObject {
     /// Set by the navigation delegate. A page that is the result of a form
     /// POST is never put to sleep: restoring it could re-send the form.
     var lastNavigationWasPost = false
+    /// The next commit was started from the address bar or History menu
+    /// (counts as "typed" in history ranking). Cleared when it fails.
+    var typedNavigation = false
+    /// Set when a main-frame navigation is allowed, applied at its commit:
+    /// whether it counts as a history visit (started by the user, not a
+    /// script/meta-refresh/reload loop a page can run on its own) and
+    /// whether it was a POST.
+    var pendingVisit: (countable: Bool, post: Bool)?
+    /// `pendingVisit` and the typed mark, bound to the WKNavigation that
+    /// carries them when it starts (redirects keep the same navigation; a
+    /// cancelled older load can't wipe a newer one's state).
+    var visitNavigation: (navigation: WKNavigation, countable: Bool, post: Bool, typed: Bool)?
+    /// The page on screen is the result of a POST (set at commit, unlike
+    /// `lastNavigationWasPost`, which flips when the next navigation starts).
+    var committedWasPost = false
+    /// The next navigation counts as a visit even though WebKit reports it as
+    /// .other: a new tab opened by a link click, our https retry of a
+    /// countable navigation, "Continue to HTTP Site".
+    var nextNavigationCountable = false
 
     /// HTTPS-only: hosts this tab is trying over https right now, mapped to
     /// the http URL to offer if the secure attempt fails.

@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-27 | history + address bar suggestions (#9) | 81.3 | 209.0 | n/a | 247 | 464 |
 | 2026-12-27 | address bar security indicator (#8) | 82.5 | 208.6 | n/a | 237 | 463 |
 | 2026-12-27 | agent reader leaves no DOM trace (#7) | 82.7 | 207.8 | n/a | 286 (5-tab runs: 248) | 556 |
 | 2026-12-27 | injection suite + snapshot hardening (#6) | 81.3 | 207.9 | n/a | 253 | 479 |
@@ -34,6 +35,15 @@ tabs **65.5 MB** (≈ 0.4 MB per restored tab, 1 WebContent process, 1 request
 to the server). The same 8 URLs opened live: 165.1 MB, 11 processes (tab 0 is
 the heavy bench page there, so it overstates live by ~20 MB; still ≥ 2.2×).
 Chrome's "Continue where you left off" loads every restored tab.
+
+History (#9): the bench runs with history off (test mode), so the table shows
+no change. The history file is parsed off the main thread after launch.
+Suggestions run on the main thread on every keystroke: with a full history
+(10,000 pages) 21 ms per keystroke in a debug build, worst case over 6
+queries (`HistoryTests.suggestionsAreFastWithFullHistory`; was 57 ms before
+caching each entry's parsed URL and matching with `memmem`). Requests sent
+while typing: 0 (no network code in that path; `--history-test` checks the
+tab loads nothing while typing).
 
 Per extra live tab: ≈ 31 MB (bench page with 400-row table, 200 cards and a
 50k-object JS array).
