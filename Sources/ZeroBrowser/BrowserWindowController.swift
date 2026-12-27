@@ -56,6 +56,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     var isFindOpen: Bool { !findBar.isHidden }
     /// The page's alert/confirm/prompt or file chooser on screen (PageDialogs.swift).
     var pageDialog: PageDialogState?
+    /// Over the current tab when its page crashed and wasn't reloaded.
+    let crashPanel = CrashPanel()
 
     /// `restoring`: a window from the saved session; its tabs come back asleep
     /// and only the selected one loads.
@@ -270,6 +272,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             wv.trailingAnchor.constraint(equalTo: webContainer.trailingAnchor),
         ])
         placeFindOverlay(above: wv)
+        // Its process died while in the background: reload now that it's seen.
+        if tab.reloadOnSelect, tab.crashNotice == nil {
+            tab.reloadOnSelect = false
+            tab.recoverAfterCrash()
+        }
+        syncCrashPanel()
         // Another tab: count its matches but don't scroll it.
         if isFindOpen { runFind(findBar.field.stringValue, reveal: false) }
         address.reset(to: Self.addressText(for: tab))
@@ -393,6 +401,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     @objc func goBack(_ sender: Any?) { current?.webView.goBack() }
     @objc func goForward(_ sender: Any?) { current?.webView.goForward() }
     @objc func reload(_ sender: Any?) {
+        // ⌘R on a crashed page goes through the panel's Reload (a form
+        // result is never re-posted).
+        if current?.crashNotice != nil { reloadCrashedPage(sender); return }
         guard let wv = current?.webView else { return }
         if wv.isLoading { wv.stopLoading() } else { wv.reload() }
     }
@@ -804,6 +815,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         guard let tab = tabs.first(where: { $0.liveWebView === webView }), let navigation else { return }
         let pending = tab.pendingVisit
         tab.visitNavigation = (navigation, pending?.countable ?? false, pending?.post ?? false, tab.typedNavigation)
+        tab.pendingURL = webView.url
         dismissPageDialog(for: tab) // the page is leaving
         tab.pendingVisit = nil
         tab.typedNavigation = false
@@ -812,6 +824,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard let tab = tabs.first(where: { $0.liveWebView === webView }) else { return }
         tab.committedURL = webView.url
+        // A new page is up: crash panel, pending reload and fallbacks go.
+        let hadPanel = tab.crashNotice != nil
+        tab.pageCommitted()
+        if hadPanel, tab === current { syncCrashPanel() }
         // A dialog from the old page never stays over the new one (a
         // cross-site load commits in a new process while the old one waits).
         dismissPageDialog(for: tab)
@@ -823,6 +839,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         // Only an address the user typed resets the dialog count and silence.
         if let typed = tab.dialogResetNavigation, typed === navigation {
             tab.dialogGate.userNavigated()
+            tab.crashRecovery.reset()
             tab.dialogResetNavigation = nil
         }
         // Only an address the user typed refills the tab's download-question
@@ -877,9 +894,80 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         if let tab = tabs.first(where: { $0.liveWebView === webView }) { onFinishLoad?(tab) }
     }
 
-    /// A crashed page can't answer its dialog: never leave it on screen.
+    /// The page's WebContent process died (crash, or macOS reclaiming memory).
+    /// A crashed page can't answer its dialog: that goes first. Then
+    /// `CrashRecovery` decides: reload once, reload when selected, or show
+    /// the crash panel (crashed again, or a form result).
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        if let tab = tabs.first(where: { $0.liveWebView === webView }) { dismissPageDialog(for: tab) }
+        guard let tab = tabs.first(where: { $0.liveWebView === webView }) else { return }
+        dismissPageDialog(for: tab)
+        tab.httpsAttempts = [:]
+        tab.rememberCrashedPage()
+        // "In front" = actually on screen: a minimized or hidden window's tab
+        // waits (after a memory kill, reloading every window at once would
+        // bring the pressure straight back).
+        let onScreen = tab === current && isOnScreen
+        let action = tab.crashRecovery.crashed(at: Date(), isFrontTab: onScreen, isPostResult: tab.committedWasPost)
+        if CommandLine.arguments.contains("--crash-test") { print("crash-test: process ended -> \(action)") }
+        switch action {
+        case .reload:
+            tab.recoverAfterCrash()
+        case .sleep: tab.reloadOnSelect = true
+        case .showPanel(let reason):
+            tab.crashNotice = reason
+            tab.reloadOnSelect = false
+        }
+        syncCrashPanel()
+        syncChrome()
+    }
+
+    /// Shown, not minimized, app not hidden. (Not occlusion: a window behind
+    /// another one, or on a sleeping display, still counts.)
+    var isOnScreen: Bool {
+        guard let window else { return false }
+        return window.isVisible && !window.isMiniaturized && !NSApp.isHidden
+    }
+
+    /// The window is back from the Dock: a front tab whose process died meanwhile reloads now.
+    func windowDidDeminiaturize(_ notification: Notification) { reloadCurrentIfCrashedWhileAway() }
+
+    func reloadCurrentIfCrashedWhileAway() {
+        guard isOnScreen, let tab = current, tab.reloadOnSelect, tab.crashNotice == nil else { return }
+        tab.reloadOnSelect = false
+        tab.recoverAfterCrash()
+    }
+
+    func syncCrashPanel() {
+        // Always re-placed: selecting a tab puts its web view on top.
+        crashPanel.removeFromSuperview()
+        guard let tab = current, let reason = tab.crashNotice, let wv = tab.liveWebView else { return }
+        crashPanel.show(reason, host: tab.committedURL?.host ?? tab.url?.host ?? "")
+        crashPanel.reloadButton.target = self
+        crashPanel.reloadButton.action = #selector(reloadCrashedPage(_:))
+        do {
+            crashPanel.translatesAutoresizingMaskIntoConstraints = false
+            webContainer.addSubview(crashPanel, positioned: .above, relativeTo: wv)
+            NSLayoutConstraint.activate([
+                crashPanel.topAnchor.constraint(equalTo: webContainer.topAnchor),
+                crashPanel.bottomAnchor.constraint(equalTo: webContainer.bottomAnchor),
+                crashPanel.leadingAnchor.constraint(equalTo: webContainer.leadingAnchor),
+                crashPanel.trailingAnchor.constraint(equalTo: webContainer.trailingAnchor),
+            ])
+        }
+    }
+
+    /// The crash panel's Reload. A form result is loaded again without the
+    /// form (a plain GET of its address), never re-posted.
+    @objc func reloadCrashedPage(_ sender: Any?) {
+        guard let tab = current, let reason = tab.crashNotice else { return }
+        tab.crashNotice = nil
+        syncCrashPanel()
+        if reason == .postResult || tab.committedURL == nil, let url = tab.committedURL ?? tab.url {
+            tab.nextNavigationCountable = true
+            tab.webView.load(URLRequest(url: url))
+        } else {
+            tab.webView.reload()
+        }
     }
 
     /// target=_blank and window.open open a new tab instead of a popup window.

@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-27 | crash recovery (#14) | 77.9 | 202.6 | n/a | 251 (5-tab runs: 255) | 424 |
 | 2026-12-27 | page dialogs + file uploads (#12) | 76.9 | 203.5 | n/a | 251 (5-tab runs: 258) | 457 |
 | 2026-12-27 | find on page (#11) | 83.5 | 209.1 | n/a | 245 (5-tab runs: 246) | 458 |
 | 2026-12-27 | downloads (#10) | 83.0 | 209.2 | n/a | 270 (5-tab runs: 224) | 490 |

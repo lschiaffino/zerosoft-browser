@@ -115,6 +115,13 @@ Swift + AppKit + WKWebView. Private repo, not released.
   system open panel as a sheet that names the site asking. A folder upload
   (`webkitdirectory`) first asks "Upload N files to site?", with Cancel as the
   default.
+- Crash recovery. When a tab's page process dies (a crash, or macOS
+  reclaiming memory, common on 8 GB Macs), the tab in front reloads once. A
+  background tab reloads only when you select it. If the page crashes again
+  within a minute, a native panel says so and offers Reload instead of
+  looping. A page that was the result of a form is never reloaded by itself
+  (that would send the form again); its Reload loads the address without the
+  form. The tab keeps the page's title and address while the panel shows.
 - Built-in tracker/ad blocking: a starter list compiled to `WKContentRuleList`
   (runs inside WebKit; first page load waits for the rules)
 - Agent sidebar (⌘E): reads a snapshot of the current tab from an isolated
