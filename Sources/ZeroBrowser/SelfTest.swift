@@ -59,6 +59,9 @@ final class SelfTest {
             NSRect(origin: .zero, size: size).fill()
             if let cg = rep.cgImage { NSImage(cgImage: cg, size: size).draw(in: NSRect(origin: .zero, size: size)) }
             image?.draw(in: webRect)
+            // Find highlights are a native overlay over the web view.
+            let overlay = controller.findOverlay
+            if overlay.superview != nil { overlay.paintForCapture(at: overlay.convert(overlay.bounds, to: content)) }
             // A sheet (e.g. the HTTPS-only question) is its own window: draw it
             // where AppKit shows it, top center.
             if let sheet = controller.window?.attachedSheet?.contentView,

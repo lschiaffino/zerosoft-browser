@@ -46,6 +46,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// What the user typed, without the inline completion after it.
     private(set) var typedPrefix = ""
     private var closedTabs = ClosedTabStack<Tab.Closed>()
+    /// Find in page (⌘F): bar under the toolbar, native highlights over the page.
+    let findBar = FindBar()
+    let findOverlay = FindOverlay()
+    private var findBarHeight: NSLayoutConstraint?
+    private(set) var find = FindSession()
+    /// Bumped on every search so a late answer for an older query is ignored.
+    private var findGeneration = 0
+    var isFindOpen: Bool { !findBar.isHidden }
 
     /// `restoring`: a window from the saved session; its tabs come back asleep
     /// and only the selected one loads.
@@ -151,7 +159,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         split.setHoldingPriority(.defaultLow, forSubviewAt: 0)
         split.setHoldingPriority(.defaultLow + 10, forSubviewAt: 1)
 
-        for v in [tabRow, toolbar, split] as [NSView] {
+        findBar.onChange = { [weak self] text in self?.findTextChanged(text) }
+        findBar.onStep = { [weak self] forward in self?.findStep(forward: forward) }
+        findBar.onClose = { [weak self] in self?.closeFind() }
+        findBar.isHidden = true
+        findBarHeight = findBar.heightAnchor.constraint(equalToConstant: 0)
+
+        for v in [tabRow, toolbar, findBar, split] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(v)
         }
@@ -171,7 +185,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             line.topAnchor.constraint(equalTo: toolbar.bottomAnchor, constant: 6),
             line.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             line.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            split.topAnchor.constraint(equalTo: line.bottomAnchor),
+            findBar.topAnchor.constraint(equalTo: line.bottomAnchor),
+            findBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            findBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            findBarHeight!,
+            split.topAnchor.constraint(equalTo: findBar.bottomAnchor),
             split.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             split.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             split.bottomAnchor.constraint(equalTo: content.bottomAnchor),
@@ -212,6 +230,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                 HistoryManager.shared.updateTitle(tab.committedURL, title: wv.title)
             }
         }
+        tab.onFindRects = { [weak self, weak tab] current, others, viewportWidth in
+            guard let self, let tab, tab === self.current, self.isFindOpen, let wv = tab.liveWebView else { return }
+            let size = wv.bounds.size
+            func view(_ r: [FindGeometry.Rect]) -> [NSRect] {
+                FindGeometry.toView(r, viewportWidth: viewportWidth, viewWidth: size.width, viewHeight: size.height)
+                    .map { NSRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height) }
+            }
+            self.findOverlay.current = view(current)
+            self.findOverlay.others = view(others)
+        }
         if let index { tabs.insert(tab, at: min(max(0, index), tabs.count)) } else { tabs.append(tab) }
         if selecting { select(tab) }
         return tab
@@ -220,6 +248,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     func select(_ tab: Tab) {
         siteInfoPopover?.close()
         suggestions.close()
+        if isFindOpen, current !== tab { current?.findCall("return zsFind.stop();") { _ in } }
         current?.liveWebView?.removeFromSuperview()
         current?.markActive()
         current = tab
@@ -233,6 +262,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             wv.leadingAnchor.constraint(equalTo: webContainer.leadingAnchor),
             wv.trailingAnchor.constraint(equalTo: webContainer.trailingAnchor),
         ])
+        placeFindOverlay(above: wv)
+        // Another tab: count its matches but don't scroll it.
+        if isFindOpen { runFind(findBar.field.stringValue, reveal: false) }
         address.reset(to: Self.addressText(for: tab))
         renderTabs()
         syncChrome()
@@ -379,6 +411,95 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     }
 
     func showAgent() { if sidebar.view.isHidden { toggleAgent(nil) } }
+
+    // MARK: Find in page
+
+    private func placeFindOverlay(above wv: WKWebView) {
+        findOverlay.current = []; findOverlay.others = []
+        findOverlay.translatesAutoresizingMaskIntoConstraints = false
+        webContainer.addSubview(findOverlay, positioned: .above, relativeTo: wv)
+        NSLayoutConstraint.activate([
+            findOverlay.topAnchor.constraint(equalTo: wv.topAnchor),
+            findOverlay.bottomAnchor.constraint(equalTo: wv.bottomAnchor),
+            findOverlay.leadingAnchor.constraint(equalTo: wv.leadingAnchor),
+            findOverlay.trailingAnchor.constraint(equalTo: wv.trailingAnchor),
+        ])
+    }
+
+    /// ⌘F: opens the find bar (or focuses it) with its text selected.
+    @objc func showFind(_ sender: Any?) {
+        if !isFindOpen {
+            findBar.isHidden = false
+            findBarHeight?.constant = 34
+            window?.contentView?.layoutSubtreeIfNeeded()
+            if !findBar.field.stringValue.isEmpty { runFind(findBar.field.stringValue) }
+        }
+        window?.makeFirstResponder(findBar.field)
+        findBar.field.currentEditor()?.selectAll(nil)
+    }
+
+    /// ⌘G / ⇧⌘G: next or previous match; opens the bar if it was closed.
+    @objc func findNext(_ sender: Any?) { findStepOrOpen(forward: true) }
+    @objc func findPrevious(_ sender: Any?) { findStepOrOpen(forward: false) }
+
+    private func findStepOrOpen(forward: Bool) {
+        if !isFindOpen {
+            showFind(nil)
+            return // reopening searches again and shows the first match
+        }
+        findStep(forward: forward)
+    }
+
+    func findTextChanged(_ text: String) { runFind(text) }
+
+    func findStep(forward: Bool) {
+        guard let tab = current, let i = find.step(forward: forward) else { NSSound.beep(); return }
+        findBar.show(find)
+        tab.findCall("return zsFind.show(i);", ["i": i]) { _ in }
+    }
+
+    /// Searches the current page for `text` in the isolated find world.
+    /// `reveal`: scroll the first match into view (typing); a page that just
+    /// loaded or a tab switched to only gets its count and highlights.
+    func runFind(_ text: String, reveal: Bool = true) {
+        findGeneration += 1
+        let generation = findGeneration
+        guard let tab = current, let q = FindSession.normalized(text) else {
+            find.clear()
+            findBar.show(find)
+            findOverlay.current = []; findOverlay.others = []
+            current?.findCall("return zsFind.stop();") { _ in }
+            return
+        }
+        tab.findCall("return zsFind.search(q);", ["q": q]) { [weak self, weak tab] value in
+            guard let self, let tab, generation == self.findGeneration, tab === self.current, self.isFindOpen else { return }
+            let result = value as? [String: Any]
+            let count = (result?["count"] as? NSNumber)?.intValue ?? 0
+            let capped = (result?["capped"] as? NSNumber)?.boolValue ?? false
+            self.find.setResults(query: q, count: count, capped: capped)
+            self.findBar.show(self.find)
+            tab.findCall(reveal ? "return zsFind.show(0);" : "zsFind.report(); return true;") { _ in }
+            self.onFindResult?(self.find)
+        }
+    }
+
+    /// Test aid: called after every search with the new state.
+    var onFindResult: ((FindSession) -> Void)?
+
+    /// Done / Escape: hides the bar and the highlights. Unlike Safari, the
+    /// match is not turned into a page selection, so the page can't read it.
+    @objc func closeFind() {
+        guard isFindOpen else { return }
+        findGeneration += 1
+        current?.findCall("return zsFind.stop();") { _ in }
+        findOverlay.current = []; findOverlay.others = []
+        let hadFocus = window?.firstResponder === findBar.field.currentEditor()
+        findBar.isHidden = true
+        findBarHeight?.constant = 0
+        find.clear()
+        findBar.show(find)
+        if hadFocus || window?.firstResponder == nil { window?.makeFirstResponder(current?.liveWebView) }
+    }
 
     // MARK: NSTextFieldDelegate
 
@@ -664,13 +785,22 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         if let visit, visit.countable, !visit.post, !tab.showsStartPage {
             HistoryManager.shared.recordVisit(webView.url, title: webView.title, typed: visit.typed)
         }
-        if tab === current { siteInfoPopover?.close() }
+        if tab === current {
+            siteInfoPopover?.close()
+            // New document: old highlights and counts no longer apply.
+            if isFindOpen {
+                findGeneration += 1
+                findOverlay.current = []; findOverlay.others = []
+                find.clear(); findBar.show(find)
+            }
+        }
         syncChrome()
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         tabs.first(where: { $0.liveWebView === webView })?.httpsAttempts = [:]
         syncChrome()
+        if isFindOpen, current?.liveWebView === webView { runFind(findBar.field.stringValue, reveal: false) }
         if let tab = tabs.first(where: { $0.liveWebView === webView }) { onFinishLoad?(tab) }
     }
 
