@@ -444,7 +444,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         // The toolbar button showing X (page frozen while loading) means
         // stop: it stops the page and does not load it again.
         if let tab = current, tab.unresponsive.isUnresponsive {
-            if (sender as AnyObject?) === reloadButton, tab.liveWebView?.isLoading == true { stopUnresponsivePage(sender) } else { reloadUnresponsivePage(tab) }
+            if (sender as AnyObject?) === reloadButton, tab.liveWebView?.isLoading == true {
+                stopUnresponsivePage(sender, askIfShared: true)
+            } else {
+                reloadUnresponsivePage(tab)
+            }
             return
         }
         guard let wv = current?.webView else { return }
@@ -967,10 +971,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         guard let tab = tabs.first(where: { $0.liveWebView === webView }) else { return }
         tab.unresponsive.becameResponsive()
         // The user stopped it (hung page): a panel, never an automatic reload,
-        // however late this report comes (the flag lasts until a new page commits).
-        if tab.stoppedByUser {
+        // however late this report comes — even after the panel's Reload
+        // (stopEndPending lasts until this report or a new page commits).
+        if tab.stoppedByUser || tab.stopEndPending {
+            tab.stopEndPending = false
             tab.httpsAttempts = [:]
-            showStopped(tab)
+            showStopped(tab) // no-op if already shown, or after Reload
             return
         }
         dismissPageDialog(for: tab)

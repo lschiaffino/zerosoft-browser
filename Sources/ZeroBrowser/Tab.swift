@@ -108,6 +108,9 @@ final class Tab: NSObject {
     var stoppedByUser = false
     /// The stopped panel is up for the current stop (shown once per stop).
     var stopShown = false
+    /// WebKit hasn't reported the stopped process's end yet: that report is
+    /// never a crash, even if it comes after the panel's Reload.
+    var stopEndPending = false
     /// ⌘R on a hung page: load it again once its process has ended.
     var reloadAfterStop = false
     /// A background tab whose process died: reloads when selected.
@@ -249,6 +252,7 @@ final class Tab: NSObject {
         unresponsive.becameResponsive()
         stoppedByUser = false
         stopShown = false
+        stopEndPending = false
         reloadAfterStop = false
     }
 

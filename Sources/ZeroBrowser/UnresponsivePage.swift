@@ -162,22 +162,28 @@ extension BrowserWindowController {
     /// new process — unless that would stop other tabs too: then the bar
     /// comes back to say which, and the user decides.
     func reloadUnresponsivePage(_ tab: Tab) {
-        if !sharingTabs(of: tab).isEmpty {
-            tab.unresponsive.showAgain()
-            syncUnresponsiveBar()
-            NSSound.beep()
-            return
-        }
         tab.reloadAfterStop = true
-        stopUnresponsivePage(nil)
+        stopUnresponsivePage(nil, askIfShared: true)
     }
+
+    /// Only the bar's Stop Page button stops other tabs: it has named them.
+    @objc func stopUnresponsivePage(_ sender: Any?) { stopUnresponsivePage(sender, askIfShared: false) }
 
     /// Ends the hung page's WebContent process. Every tab in that process
     /// (the bar named them) shows "You stopped this page" with Reload;
     /// none reloads by itself, so a page that hangs on load can't come back
     /// and hang again.
-    @objc func stopUnresponsivePage(_ sender: Any?) {
+    /// `askIfShared`: ⌘R and the toolbar X. If other tabs would stop too,
+    /// the bar comes back to name them instead, and the user decides.
+    func stopUnresponsivePage(_ sender: Any?, askIfShared: Bool) {
         guard let tab = current, tab.unresponsive.isUnresponsive, let wv = tab.liveWebView else { current?.reloadAfterStop = false; return }
+        if askIfShared, !sharingTabs(of: tab).isEmpty {
+            tab.reloadAfterStop = false
+            tab.unresponsive.showAgain()
+            syncUnresponsiveBar()
+            NSSound.beep()
+            return
+        }
         let pid = Tab.processID(of: wv)
         let killSPI = NSSelectorFromString("_killWebContentProcessAndResetState")
         guard pid != nil || wv.responds(to: killSPI) else { NSSound.beep(); tab.reloadAfterStop = false; return }
@@ -190,6 +196,7 @@ extension BrowserWindowController {
         for t in stopped {
             t.stoppedByUser = true
             t.stopShown = false
+            t.stopEndPending = true
             t.unresponsive.becameResponsive()
         }
         // Every page in the process reports its end
@@ -199,7 +206,7 @@ extension BrowserWindowController {
         if !killed {
             guard wv.responds(to: killSPI) else {
                 // Nothing was stopped: the bar stays, nothing claims otherwise.
-                for (t, u) in zip(stopped, saved) { t.stoppedByUser = false; t.unresponsive = u }
+                for (t, u) in zip(stopped, saved) { t.stoppedByUser = false; t.stopEndPending = false; t.unresponsive = u }
                 tab.reloadAfterStop = false
                 NSSound.beep()
                 syncUnresponsiveBar()
