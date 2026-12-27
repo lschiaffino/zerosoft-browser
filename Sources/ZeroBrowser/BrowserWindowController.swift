@@ -257,6 +257,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     var onFinishLoad: ((Tab) -> Void)?
 
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if navigationAction.targetFrame?.isMainFrame == true,
+           let tab = tabs.first(where: { $0.liveWebView === webView }) {
+            tab.lastNavigationWasPost = navigationAction.request.httpMethod?.uppercased() == "POST"
+        }
+        decisionHandler(.allow)
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         syncChrome()
         if let tab = tabs.first(where: { $0.liveWebView === webView }) { onFinishLoad?(tab) }
@@ -294,9 +303,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         guard !targets.isEmpty else { completion?(0); return }
         var pending = targets.count, done = 0
         for tab in targets {
-            tab.suspend { [weak self, weak tab] ok in
-                // The user may have switched to it meanwhile; never sleep the current tab.
-                if ok, let tab, tab === self?.current { _ = tab.webView }
+            // Re-checked after the async media/input checks: never sleep the current tab.
+            tab.suspend(canSleep: { [weak self, weak tab] in
+                guard let self, let tab else { return false }
+                return tab !== self.current && self.tabs.contains { $0 === tab }
+            }) { ok in
                 if ok { done += 1 }
                 pending -= 1
                 if pending == 0 { completion?(done) }

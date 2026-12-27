@@ -10,13 +10,16 @@ public struct TabActivity: Equatable, Sendable {
     /// Audio/video playing or capturing camera/mic: suspending would cut it off.
     public var isPlayingMedia: Bool
     public var isPinned: Bool
+    /// The page is the result of a form POST: restoring it could re-send the form.
+    public var isPostResult: Bool
     /// Last time the user looked at this tab.
     public var lastActive: Date
 
     public init(id: Int, isCurrent: Bool = false, isSuspended: Bool = false, isLoading: Bool = false,
-                isPlayingMedia: Bool = false, isPinned: Bool = false, lastActive: Date) {
+                isPlayingMedia: Bool = false, isPinned: Bool = false, isPostResult: Bool = false, lastActive: Date) {
         self.id = id; self.isCurrent = isCurrent; self.isSuspended = isSuspended; self.isLoading = isLoading
-        self.isPlayingMedia = isPlayingMedia; self.isPinned = isPinned; self.lastActive = lastActive
+        self.isPlayingMedia = isPlayingMedia; self.isPinned = isPinned
+        self.isPostResult = isPostResult; self.lastActive = lastActive
     }
 }
 
@@ -45,7 +48,7 @@ public struct SuspensionPolicy: Equatable, Sendable {
 
     /// Whether a tab may be suspended at all, regardless of timing.
     public static func isEligible(_ t: TabActivity) -> Bool {
-        !t.isCurrent && !t.isSuspended && !t.isLoading && !t.isPlayingMedia && !t.isPinned
+        !t.isCurrent && !t.isSuspended && !t.isLoading && !t.isPlayingMedia && !t.isPinned && !t.isPostResult
     }
 
     /// Ids of tabs to suspend now, least recently used first.

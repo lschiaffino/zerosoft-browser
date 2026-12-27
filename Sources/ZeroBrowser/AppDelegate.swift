@@ -8,10 +8,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.build()
         ContentBlocker.shared.prepare()
-        TabSuspender.shared.windows = { [weak self] in self?.windows.filter { $0.window?.isVisible == true } ?? [] }
+        TabSuspender.shared.windows = { [weak self] in self?.windows.filter { !$0.tabs.isEmpty } ?? [] } // includes minimized windows
         TabSuspender.shared.start()
 
         let args = CommandLine.arguments
+        // Test aid for light/dark screenshots: --appearance dark|light.
+        if let i = args.firstIndex(of: "--appearance"), i + 1 < args.count {
+            NSApp.appearance = NSAppearance(named: args[i + 1] == "dark" ? .darkAqua : .aqua)
+        }
         if let i = args.firstIndex(of: "--selftest"), i + 1 < args.count {
             let out = URL(fileURLWithPath: args[i + 1])
             let url = (i + 2 < args.count) ? URL(string: args[i + 2]) : nil

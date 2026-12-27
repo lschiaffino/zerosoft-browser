@@ -69,41 +69,74 @@ final class Tab: NSObject {
 
     func markActive() { lastActive = Date() }
 
+    /// Set by the navigation delegate. A page that is the result of a form
+    /// POST is never put to sleep: restoring it could re-send the form.
+    var lastNavigationWasPost = false
+
     /// Snapshot for `SuspensionPolicy`. Camera/mic capture counts as media.
     func activity(id: Int, isCurrent: Bool) -> TabActivity {
         let wv = liveWebView
         let capturing = wv.map { $0.cameraCaptureState != .none || $0.microphoneCaptureState != .none } ?? false
         return TabActivity(id: id, isCurrent: isCurrent, isSuspended: wv == nil,
-                           isLoading: wv?.isLoading ?? false, isPlayingMedia: capturing,
+                           isLoading: wv?.isLoading ?? false, isPlayingMedia: capturing, isPostResult: lastNavigationWasPost,
                            lastActive: lastActive)
     }
 
     /// Tears the web view down, keeping URL, title and back/forward state.
-    /// Skips tabs that are playing media (checked asynchronously with WebKit).
-    func suspend(completion: ((Bool) -> Void)? = nil) {
-        guard let wv = liveWebView else { completion?(false); return }
+    /// Skips tabs playing media or holding unsent input (checked asynchronously).
+    /// `canSleep` is re-checked right before teardown: the user may have
+    /// switched to this tab while the async checks ran.
+    func suspend(canSleep: @escaping () -> Bool, completion: ((Bool) -> Void)? = nil) {
+        guard let wv = liveWebView, !lastNavigationWasPost else { completion?(false); return }
         wv.requestMediaPlaybackState { [weak self] state in
-            guard let self, self.liveWebView === wv, state != .playing, !wv.isLoading else { completion?(false); return }
-            self.savedURL = wv.url
-            self.savedTitle = wv.title
-            self.savedState = wv.interactionState
-            self.observations = []
-            wv.stopLoading()
-            wv.navigationDelegate = nil
-            wv.uiDelegate = nil
-            wv.removeFromSuperview()
-            self.liveWebView = nil
-            self.onChange?()
-            completion?(true)
+            guard let self, self.liveWebView === wv, state != .playing, canSleep() else { completion?(false); return }
+            // Typed-but-unsent input would be lost: keep those tabs awake.
+            // Runs in the isolated agent world; a page can only make itself
+            // look "dirty" (stays awake), never force a suspension.
+            wv.evaluateJavaScript(Self.hasUnsavedInputJS, in: nil, in: Tab.agentWorld) { [weak self] result in
+                let dirty = (try? result.get()) as? Bool ?? true
+                guard let self, !dirty, canSleep() else { completion?(false); return }
+                self.tearDown(wv, completion: completion)
+            }
         }
+    }
+
+    static let hasUnsavedInputJS = """
+    (() => {
+      const skip = new Set(['hidden', 'submit', 'button', 'reset', 'image', 'file']);
+      for (const e of document.querySelectorAll('input, textarea')) {
+        if (e.tagName === 'INPUT' && skip.has(e.type)) continue;
+        if (e.type === 'checkbox' || e.type === 'radio') { if (e.checked !== e.defaultChecked) return true; continue; }
+        if (e.value !== e.defaultValue) return true;
+      }
+      const a = document.activeElement;
+      return !!(a && a.isContentEditable);
+    })()
+    """
+
+    private func tearDown(_ wv: WKWebView, completion: ((Bool) -> Void)?) {
+        guard liveWebView === wv, !wv.isLoading else { completion?(false); return }
+        savedURL = wv.url
+        savedTitle = wv.title
+        savedState = wv.interactionState
+        observations = []
+        wv.stopLoading()
+        wv.navigationDelegate = nil
+        wv.uiDelegate = nil
+        wv.removeFromSuperview()
+        liveWebView = nil
+        onChange?()
+        completion?(true)
     }
 
     @discardableResult
     private func resume() -> WKWebView {
         let wv = makeWebView()
         liveWebView = wv
+        // savedURL/savedTitle stay as fallbacks for the strip and address bar
+        // until the restored page reports its own.
         let state = savedState, url = savedURL
-        savedState = nil; savedURL = nil; savedTitle = nil
+        savedState = nil
         // Local HTML (start page) has no URL to come back to: show the start page.
         let isWebPage = url.map { ["http", "https"].contains($0.scheme?.lowercased() ?? "") } ?? false
         ContentBlocker.shared.attach(to: wv.configuration.userContentController) { [weak self, weak wv] in

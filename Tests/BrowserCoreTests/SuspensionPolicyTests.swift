@@ -24,6 +24,7 @@ import Testing
             TabActivity(id: 3, isPlayingMedia: true, lastActive: old),
             TabActivity(id: 4, isPinned: true, lastActive: old),
             TabActivity(id: 5, isSuspended: true, lastActive: old),
+            TabActivity(id: 6, isPostResult: true, lastActive: old),
         ]
         for trigger in [SuspensionPolicy.Trigger.timer, .memoryPressure] {
             #expect(SuspensionPolicy.default.tabsToSuspend(tabs, now: now, trigger: trigger).isEmpty)
