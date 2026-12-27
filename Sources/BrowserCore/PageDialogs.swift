@@ -57,6 +57,57 @@ public struct PageDialogGate: Sendable {
     }
 }
 
+/// Pace for dialogs the browser answers without showing them (background
+/// tab, silenced page, cap reached). An instant answer lets
+/// `while (true) confirm()` make thousands of round trips per second through
+/// the browser's main thread; instead, after `freeBurst` in a row each answer
+/// waits twice as long as the previous one (25 ms, 50 ms … up to `maxDelay`).
+/// A pause of `resetAfter` between two requests starts over.
+public struct DialogThrottle: Sendable {
+    public static let freeBurst = 3
+    public static let firstDelay: TimeInterval = 0.025
+    public static let maxDelay: TimeInterval = 1
+    public static let resetAfter: TimeInterval = 2
+
+    private var streak = 0
+    private var last: TimeInterval?
+
+    public init() {}
+
+    /// Seconds to wait before answering the suppressed dialog requested at `now`.
+    public mutating func delay(now: TimeInterval) -> TimeInterval {
+        if let last, now >= last, now - last < Self.resetAfter { streak += 1 } else { streak = 1 }
+        last = now
+        guard streak > Self.freeBurst else { return 0 }
+        let exponent = Double(min(streak - Self.freeBurst - 1, 30))
+        return min(Self.maxDelay, Self.firstDelay * pow(2, exponent))
+    }
+
+    /// The page is in a dialog loop: past the free burst, and its last
+    /// request is recent enough to continue the streak.
+    public func isPacing(now: TimeInterval) -> Bool {
+        guard let last, streak > Self.freeBurst else { return false }
+        return now >= last && now - last < Self.resetAfter
+    }
+
+    /// The user acted (typed an address): a fresh start.
+    public mutating func reset() {
+        streak = 0
+        last = nil
+    }
+}
+
+/// Ending the process of a page closed while looping on dialogs (its script
+/// would keep running in a process WebKit may reuse). Never when the process
+/// is shared with another live tab (a window.open popup shares its opener's)
+/// or unknown: that would crash a page the user still has open.
+public enum HungPagePolicy {
+    public static func shouldEndProcess(looping: Bool, pid: Int32?, otherTabPIDs: Set<Int32>, hasRelatedTabs: Bool) -> Bool {
+        guard looping, !hasRelatedTabs, let pid, pid > 0 else { return false }
+        return !otherTabPIDs.contains(pid)
+    }
+}
+
 /// What a dialog shows. The title is written by the browser from the frame's
 /// security origin, never by the page; the page's message is shown as plain,
 /// capped text under it.

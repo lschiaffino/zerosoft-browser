@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-27 | dialog answer pacing (#17), median of 5 | 78.1 | 202.2 | n/a | 251 (5-tab runs: 253) | 425 |
 | 2026-12-27 | pop-up blocker (#16), median of 5 | 78.1 | 202.3 | n/a | 255 (5-tab runs: 257) | 466 |
 | 2026-12-27 | crash recovery (#14) | 77.9 | 202.6 | n/a | 251 (5-tab runs: 255) | 424 |
 | 2026-12-27 | page dialogs + file uploads (#12) | 76.9 | 203.5 | n/a | 251 (5-tab runs: 258) | 457 |
@@ -57,6 +58,10 @@ saves: on the test page, 5 popups opened without a click (on load, timer,
 script click, ad frame, sandboxed frame) would have been 5 live tabs,
 ≈ 31 MB each; now 0. A 40-popup tab bomb on an allowed site stops at 10
 per 10 s per window.
+
+Dialog pacing (#17): an endless `confirm()` loop in a background tab made
+30,793 round trips through the browser's main thread in 2 s before (each
+suppressed dialog answered at once); now 10 (`--dialog-test`).
 
 Per extra live tab: ≈ 31 MB (bench page with 400-row table, 200 cards and a
 50k-object JS array).

@@ -111,6 +111,15 @@ Swift + AppKit + WKWebView. Private repo, not released.
   address (reloads, redirects and hops to other subdomains stay silent), and
   that site for the rest of the tab's life. After 20 dialogs without a typed
   address the rest are cancelled anyway. Tech-support scam loops end there.
+  Dialogs that aren't shown are still answered (cancelled), but after three
+  in a row each answer waits twice as long, up to a second, so an endless
+  `confirm()` loop in a background tab makes 10 round trips in 2 seconds
+  instead of about 30,000. Waiting answers are sent at once when you select,
+  reload, go back in or close the tab, or type an address. A page stuck in
+  such a loop can't be navigated away from (WebKit waits for its script,
+  paced or not); ⌘W closes it. Closing such a tab also ends its page
+  process when no other tab uses it, because WebKit keeps running a closed
+  page's script in a process it can hand to the next tab.
   ⌘W and the tab shortcuts work under a dialog. `<input type=file>` opens the
   system open panel as a sheet that names the site asking. A folder upload
   (`webkitdirectory`) first asks "Upload N files to site?", with Cancel as the

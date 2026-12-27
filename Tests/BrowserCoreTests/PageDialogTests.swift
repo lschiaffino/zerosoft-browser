@@ -133,3 +133,68 @@ import Testing
                 == "Choose a folder to share with an embedded page")
     }
 }
+
+@Suite struct DialogThrottleTests {
+    @Test func aFewSuppressedDialogsAreAnsweredAtOnce() {
+        var t = DialogThrottle()
+        for i in 0..<DialogThrottle.freeBurst { #expect(t.delay(now: 100 + Double(i) * 0.001) == 0) }
+    }
+
+    @Test func aLoopBacksOffExponentiallyUpToTheCap() {
+        var t = DialogThrottle()
+        var now = 100.0
+        var delays: [TimeInterval] = []
+        for _ in 0..<20 {
+            let d = t.delay(now: now)
+            delays.append(d)
+            now += d + 0.0001 // the page asks again as soon as it gets its answer
+        }
+        #expect(delays[3] == DialogThrottle.firstDelay)
+        #expect(delays[4] == DialogThrottle.firstDelay * 2)
+        #expect(delays.last == DialogThrottle.maxDelay)
+        // A 2-second `while (true) confirm()` gets about a dozen answers, not thousands.
+        var t2 = DialogThrottle()
+        var clock = 0.0, answers = 0
+        while clock < 2 { clock += t2.delay(now: clock) + 0.0001; answers += 1 }
+        #expect(answers < 15)
+    }
+
+    @Test func aPauseOrAUserActionStartsOver() {
+        var t = DialogThrottle()
+        for i in 0..<10 { _ = t.delay(now: 100 + Double(i) * 0.01) }
+        #expect(t.delay(now: 100.2) > 0)
+        #expect(t.delay(now: 100.2 + DialogThrottle.resetAfter + 0.1) == 0)
+        for i in 0..<10 { _ = t.delay(now: 200 + Double(i) * 0.01) }
+        t.reset()
+        #expect(t.delay(now: 200.2) == 0)
+    }
+
+    @Test func aHungPagesProcessEndsOnlyWhenItIsItsOwn() {
+        #expect(HungPagePolicy.shouldEndProcess(looping: true, pid: 42, otherTabPIDs: [7, 8], hasRelatedTabs: false))
+        #expect(!HungPagePolicy.shouldEndProcess(looping: false, pid: 42, otherTabPIDs: [], hasRelatedTabs: false))
+        // Shared with another tab (e.g. its popup or opener): never.
+        #expect(!HungPagePolicy.shouldEndProcess(looping: true, pid: 42, otherTabPIDs: [42], hasRelatedTabs: false))
+        #expect(!HungPagePolicy.shouldEndProcess(looping: true, pid: 42, otherTabPIDs: [], hasRelatedTabs: true))
+        // Unknown process: never.
+        #expect(!HungPagePolicy.shouldEndProcess(looping: true, pid: nil, otherTabPIDs: [], hasRelatedTabs: false))
+        #expect(!HungPagePolicy.shouldEndProcess(looping: true, pid: 0, otherTabPIDs: [], hasRelatedTabs: false))
+    }
+
+    @Test func pacingTellsALoopFromAFewDialogs() {
+        var t = DialogThrottle()
+        #expect(!t.isPacing(now: 100))
+        for i in 0..<DialogThrottle.freeBurst { _ = t.delay(now: 100 + Double(i) * 0.01) }
+        #expect(!t.isPacing(now: 100.1)) // a few dialogs are not a loop
+        _ = t.delay(now: 100.1)
+        #expect(t.isPacing(now: 100.2))
+        #expect(!t.isPacing(now: 100.1 + DialogThrottle.resetAfter + 0.1))
+        t.reset()
+        #expect(!t.isPacing(now: 100.2))
+    }
+
+    @Test func aClockGoingBackwardsStartsOverInsteadOfLockingUp() {
+        var t = DialogThrottle()
+        for i in 0..<10 { _ = t.delay(now: 100 + Double(i) * 0.01) }
+        #expect(t.delay(now: 50) == 0)
+    }
+}
