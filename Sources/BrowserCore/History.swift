@@ -3,22 +3,52 @@ import Foundation
 /// One page in the local browsing history. Titles come from pages and are
 /// untrusted display text (capped, control characters removed).
 public struct HistoryEntry: Codable, Equatable, Sendable {
-    public var url: String
-    public var title: String?
+    public let url: String
+    public var title: String? { didSet { lowerTitle = title?.lowercased() ?? ""; haystack = Self.haystack(display, lowerTitle) } }
     /// Times the page was visited, and how many of those were typed or
     /// picked in the address bar (a stronger signal of intent).
     public var visits: Int
     public var typed: Int
     public var lastVisit: Date
 
+    /// The URL as the address bar list shows it and as queries match it:
+    /// no scheme, no leading "www.", lowercased host. Derived once (not
+    /// stored on disk) so a keystroke doesn't re-parse 10k URLs.
+    public let display: String
+    public let host: String
+    private(set) var lowerTitle: String
+    /// display + "\n" + lowercased title as UTF-8, for fast term matching.
+    private(set) var haystack: [UInt8]
+
     public init(url: String, title: String?, visits: Int, typed: Int, lastVisit: Date) {
         self.url = url; self.title = title; self.visits = visits; self.typed = typed; self.lastVisit = lastVisit
+        display = History.displayForm(url)
+        host = History.bareHost(URL(string: url))
+        lowerTitle = title?.lowercased() ?? ""
+        haystack = Self.haystack(display, lowerTitle)
     }
 
-    /// The URL as the address bar list shows it and as queries match it:
-    /// no scheme, no leading "www.", lowercased host.
-    public var display: String { History.displayForm(url) }
-    public var host: String { History.bareHost(URL(string: url)) }
+    static func haystack(_ display: String, _ title: String) -> [UInt8] { Array((display + "\n" + title).utf8) }
+
+    /// Every term (UTF-8, lowercased) occurs in the URL or the title.
+    func matches(_ terms: [[UInt8]]) -> Bool {
+        haystack.withUnsafeBytes { hay in
+            terms.allSatisfy { t in t.withUnsafeBytes { memmem(hay.baseAddress, hay.count, $0.baseAddress, $0.count) != nil } }
+        }
+    }
+
+    public static func == (a: HistoryEntry, b: HistoryEntry) -> Bool {
+        a.url == b.url && a.title == b.title && a.visits == b.visits && a.typed == b.typed && a.lastVisit == b.lastVisit
+    }
+
+    private enum CodingKeys: String, CodingKey { case url, title, visits, typed, lastVisit }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(url: try c.decode(String.self, forKey: .url), title: try c.decodeIfPresent(String.self, forKey: .title),
+                  visits: try c.decode(Int.self, forKey: .visits), typed: try c.decode(Int.self, forKey: .typed),
+                  lastVisit: try c.decode(Date.self, forKey: .lastVisit))
+    }
 }
 
 /// Local browsing history behind the address bar's suggestions. Pure data:
@@ -116,22 +146,25 @@ public struct History: Codable, Equatable, Sendable {
         let q = Self.normalizedQuery(query)
         guard !q.isEmpty, limit > 0 else { return [] }
         let terms = q.split(whereSeparator: \.isWhitespace).map(String.init)
-        var scored: [(Double, HistoryEntry)] = []
-        for e in entries.values {
-            let display = e.display
-            let title = e.title?.lowercased() ?? ""
-            guard terms.allSatisfy({ display.contains($0) || title.contains($0) }) else { continue }
+        let termBytes = terms.map { Array($0.utf8) }
+        let better = { (a: (Double, HistoryEntry), b: (Double, HistoryEntry)) in a.0 != b.0 ? a.0 > b.0 : a.1.url < b.1.url }
+        // Best `limit` kept sorted as we go (no sort of every match).
+        var top: [(Double, HistoryEntry)] = []
+        for e in entries.values where e.matches(termBytes) {
             var score = Self.frecency(e, now: now)
-            if display.hasPrefix(q) {
+            if e.display.utf8.starts(with: q.utf8) {
                 score *= 3
-            } else if let first = terms.first, Self.words(title).contains(where: { $0.hasPrefix(first) })
-                        || Self.words(display).contains(where: { $0.hasPrefix(first) }) {
+            } else if let first = terms.first, Self.words(e.lowerTitle).contains(where: { $0.hasPrefix(first) })
+                        || Self.words(e.display).contains(where: { $0.hasPrefix(first) }) {
                 score *= 1.5
             }
-            scored.append((score, e))
+            let item = (score, e)
+            if top.count == limit, let last = top.last, !better(item, last) { continue }
+            let at = top.firstIndex { better(item, $0) } ?? top.count
+            top.insert(item, at: at)
+            if top.count > limit { top.removeLast() }
         }
-        scored.sort { $0.0 != $1.0 ? $0.0 > $1.0 : $0.1.url < $1.1.url }
-        return scored.prefix(limit).map(\.1)
+        return top.map(\.1)
     }
 
     /// Safari-style inline completion: the rest of the best visited host that
@@ -144,7 +177,7 @@ public struct History: Codable, Equatable, Sendable {
         var hostScores: [String: Double] = [:]
         for e in entries.values {
             let h = e.host
-            guard h.hasPrefix(q), h.count > q.count else { continue }
+            guard h.utf8.count > q.utf8.count, h.utf8.starts(with: q.utf8) else { continue }
             hostScores[h, default: 0] += Self.frecency(e, now: now)
         }
         for (h, s) in hostScores where best == nil || s > best!.0 || (s == best!.0 && h < best!.1) { best = (s, h) }

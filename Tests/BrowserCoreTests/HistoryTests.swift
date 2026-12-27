@@ -114,6 +114,28 @@ import Testing
         #expect(h.entries["https://s\(History.maxEntries).test/"] != nil)
     }
 
+    /// Runs on the main thread on every keystroke: must stay well under a frame
+    /// budget with a full history (debug build; release is several times faster).
+    @Test func suggestionsAreFastWithFullHistory() {
+        var h = History()
+        for i in 0..<History.maxEntries {
+            h.record(u("https://site\(i % 900).test/page/\(i)?q=\(i)"), title: "Page number \(i) about topic \(i % 37)",
+                     typed: i % 5 == 0, at: now.addingTimeInterval(-Double(i) * 60))
+        }
+        let clock = ContinuousClock()
+        var results = 0
+        let elapsed = clock.measure {
+            for q in ["s", "si", "sit", "site1", "site12", "topic 3"] {
+                results += h.suggestions(for: q, now: now).count
+                _ = h.inlineCompletion(for: q, now: now)
+            }
+        }
+        let perKey = elapsed / 6
+        print("history: 10k entries, per keystroke \(perKey)")
+        #expect(results > 0)
+        #expect(perKey < .milliseconds(50))
+    }
+
     @Test func recentIsNewestFirst() {
         var h = History()
         h.record(u("https://a.test/"), title: nil, typed: false, at: daysAgo(1))

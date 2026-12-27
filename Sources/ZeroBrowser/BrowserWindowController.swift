@@ -414,7 +414,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         // after a delete, so Delete removes the completion like Safari).
         let grew = text.count > typedPrefix.count && text.hasPrefix(typedPrefix)
         typedPrefix = text
-        if grew, let editor = addressField.currentEditor() as? NSTextView,
+        // Not while an input method is composing (would break Japanese/Chinese input).
+        if grew, let editor = addressField.currentEditor() as? NSTextView, !editor.hasMarkedText(),
            editor.selectedRange().location == (text as NSString).length,
            HistoryManager.shared.enabled,
            let rest = HistoryManager.shared.history.inlineCompletion(for: text, now: Date()) {
