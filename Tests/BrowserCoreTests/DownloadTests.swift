@@ -69,18 +69,18 @@ import Testing
         #expect(c.decide(site: "b.test") == .allow)
     }
 
-    @Test func refusingCoversSubdomainsAndSpellings() {
+    @Test func answersArePerExactSiteAndHostlessPagesAlwaysAsk() {
         var c = DownloadConsent()
-        c.deny("a1.evil.test")
-        #expect(c.decide(site: "a2.evil.test") == .deny)
-        #expect(c.decide(site: "EVIL.test.") == .deny)
-        #expect(c.decide(site: "good.test") == .ask)
-        // Grants stay exact.
+        c.deny("Evil.test.")
+        #expect(c.decide(site: "evil.test") == .deny)      // spellings normalized
+        #expect(c.decide(site: "a2.evil.test") == .ask)    // no suffix guessing
+        c.deny("x.github.io")
+        #expect(c.decide(site: "y.github.io") == .ask)     // a shared host can't block its neighbours
         c.allow("files.example.co.uk")
-        #expect(c.decide(site: "files.example.co.uk") == .allow)
         #expect(c.decide(site: "other.co.uk") == .ask)
-        c.deny("192.168.1.5")
-        #expect(c.decide(site: "192.168.1.6") == .ask)
+        // Sandboxed / data: frames have no host: never remembered.
+        c.allow("")
+        #expect(c.decide(site: "") == .ask)
     }
 
     @Test func siteIsThePageThatStartedIt() {

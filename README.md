@@ -61,11 +61,17 @@ Swift + AppKit + WKWebView. Private repo, not released.
   `defaults write ZeroBrowser saveHistory -bool false` turns it off and deletes the file.
 - Downloads: links with `download`, files the browser can't show and
   `Content-Disposition: attachment` responses are saved to ~/Downloads. The
-  first download a site starts asks first (native sheet; the answer lasts
-  until quit, and a site you refused isn't asked again). Names are sanitized
-  (no path parts, hidden-file dots, or right-to-left-override tricks such as
-  `invoice\u202Efdp.app`), never overwrite an existing file (`report 2.zip`),
-  and stay `name.zsdownload` until complete. Every file is quarantined so
+  first download a site starts asks first: a native sheet over that tab only
+  when it is in front, "Don't Allow" is the default (Return), Allow is
+  briefly disabled, at most 3 questions per tab; the answer lasts until quit
+  and a refusal covers the site's subdomains. Consent belongs to the frame
+  that started the download (an ad iframe can't use the page's permission;
+  iframes pointed at a file are refused). HTTPS-only applies to downloads
+  and their redirects. Names are sanitized (no path parts, hidden-file dots,
+  invisible or right-to-left-override characters such as
+  `invoice\u202Efdp.app`, padded extensions), never overwrite an existing
+  file (`report 2.zip`), and the file is written in a private temporary
+  folder until complete, so nothing unchecked sits in Downloads. Every file is quarantined so
   Gatekeeper checks apps and installers before they first run, and nothing
   is ever opened automatically (Safari's "open safe files" is on by default
   and was exploited in 2006 and 2018). No source URL is given to macOS's

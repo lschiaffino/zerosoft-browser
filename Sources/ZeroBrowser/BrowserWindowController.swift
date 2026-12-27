@@ -524,17 +524,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             // otherwise turn it into a page load. An http link is fetched
             // over https (DownloadManager refuses plain http).
             if navigationAction.shouldPerformDownload {
-                let site = navigationAction.sourceFrame.securityOrigin.host
-                if let url = request.url, case .upgrade(let secure) = HTTPSOnly.shared.policy.decide(url, upgrading: []) {
-                    decisionHandler(.cancel)
-                    var secureRequest = request
-                    secureRequest.url = secure
-                    webView.startDownload(using: secureRequest) { download in
-                        DownloadManager.shared.track(download, site: site, webView: webView)
-                    }
-                    return
-                }
-                decisionHandler(.download)
+                startLinkDownload(navigationAction, in: webView, decisionHandler: decisionHandler)
                 return
             }
             if let url = request.url, let host = url.host?.lowercased() {
@@ -568,10 +558,38 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         } else if navigationAction.shouldPerformDownload {
             // From an iframe: consent is asked for the iframe's own origin
             // (an ad frame can't ride on the page's permission).
-            decisionHandler(.download)
+            startLinkDownload(navigationAction, in: webView, decisionHandler: decisionHandler)
             return
         }
         decisionHandler(.allow)
+    }
+
+    /// The site a link download asks about: the frame that has the link. A
+    /// frame with no host (sandboxed, data:, about:) asks about the tab's page
+    /// instead, so the question names a real site; consent for "" is never
+    /// stored either way.
+    func downloadSite(_ navigationAction: WKNavigationAction, in webView: WKWebView) -> String {
+        let host = navigationAction.sourceFrame.securityOrigin.host
+        if !host.isEmpty { return host }
+        return tabs.first(where: { $0.liveWebView === webView })?.committedURL?.host ?? ""
+    }
+
+    /// `<a download>` from any frame. An http link is fetched over https
+    /// (DownloadManager refuses plain http); otherwise WebKit downloads it.
+    func startLinkDownload(_ navigationAction: WKNavigationAction, in webView: WKWebView,
+                           decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        let request = navigationAction.request
+        guard let url = request.url, case .upgrade(let secure) = HTTPSOnly.shared.policy.decide(url, upgrading: []) else {
+            decisionHandler(.download)
+            return
+        }
+        decisionHandler(.cancel)
+        let site = downloadSite(navigationAction, in: webView)
+        var secureRequest = request
+        secureRequest.url = secure
+        webView.startDownload(using: secureRequest) { download in
+            DownloadManager.shared.track(download, site: site, webView: webView)
+        }
     }
 
     /// A response the browser can't display, or one the server marks as an
@@ -584,7 +602,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     /// `<a download>`: consent belongs to the frame that has the link.
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
-        DownloadManager.shared.track(download, site: navigationAction.sourceFrame.securityOrigin.host, webView: webView)
+        DownloadManager.shared.track(download, site: downloadSite(navigationAction, in: webView), webView: webView)
     }
 
     /// A main-frame response that can't be shown (subframe ones are refused
@@ -631,6 +649,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard let tab = tabs.first(where: { $0.liveWebView === webView }) else { return }
         tab.committedURL = webView.url
+        DownloadManager.shared.pageChanged(in: webView) // a new page gets a fresh prompt budget
         // History: web pages only (History.key drops the rest), started by
         // the user, never the result of a form POST or our start page.
         // A commit we didn't see start (shouldn't happen) is not a visit and

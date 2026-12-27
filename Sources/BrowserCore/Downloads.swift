@@ -50,7 +50,7 @@ public enum DownloadNaming {
     /// line/paragraph separators, and invisible "filler" letters.
     static func isBanned(_ c: Unicode.Scalar) -> Bool {
         switch c.properties.generalCategory {
-        case .control, .format, .lineSeparator, .paragraphSeparator, .unassigned, .privateUse, .surrogate: return true
+        case .control, .format, .lineSeparator, .paragraphSeparator, .privateUse, .surrogate: return true
         default: break
         }
         switch c.value {
@@ -118,29 +118,26 @@ public struct DownloadConsent: Sendable {
         normalize(page?.host ?? file?.host)
     }
 
-    /// Last two labels ("a1.evil.com" → "evil.com"); an IP stays whole. Used
-    /// only for refusals, so one "Don't Allow" covers a site's subdomains
-    /// (never for grants: "co.uk" must not be allowed wholesale).
-    static func refusalKey(_ site: String) -> String {
-        if site.contains(":") || site.split(separator: ".").allSatisfy({ $0.allSatisfy(\.isNumber) }) { return site }
-        let labels = site.split(separator: ".")
-        return labels.count <= 2 ? site : labels.suffix(2).joined(separator: ".")
-    }
-
+    /// Answers are per exact site (no public-suffix guessing: refusing
+    /// "x.github.io" must not block every github.io site). Pages without a
+    /// host (sandboxed or data: frames) are never remembered: each asks.
     public func decide(site: String) -> Decision {
         let s = Self.normalize(site)
-        if denied.contains(s) || denied.contains(Self.refusalKey(s)) { return .deny }
+        if s.isEmpty { return .ask }
+        if denied.contains(s) { return .deny }
         if allowed.contains(s) { return .allow }
         return .ask
     }
 
     public mutating func allow(_ site: String) {
         let s = Self.normalize(site)
-        allowed.insert(s); denied.remove(s); denied.remove(Self.refusalKey(s))
+        guard !s.isEmpty else { return }
+        allowed.insert(s); denied.remove(s)
     }
 
     public mutating func deny(_ site: String) {
         let s = Self.normalize(site)
-        denied.insert(s); denied.insert(Self.refusalKey(s)); allowed.remove(s)
+        guard !s.isEmpty else { return }
+        denied.insert(s); allowed.remove(s)
     }
 }

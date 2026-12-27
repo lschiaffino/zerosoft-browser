@@ -53,6 +53,15 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
     /// The site in a question that is currently on screen (test aid).
     var hasPendingQuestion: Bool { asking != nil }
 
+    override init() {
+        super.init()
+        // A question waiting behind another sheet (HTTPS-only, Clear History…)
+        // gets its turn when that sheet closes.
+        NotificationCenter.default.addObserver(forName: NSWindow.didEndSheetNotification, object: nil, queue: .main) { [weak self] _ in
+            DispatchQueue.main.async { self?.askNext() }
+        }
+    }
+
     func track(_ download: WKDownload, site: String, webView: WKWebView?) {
         download.delegate = self
         let item = DownloadItem(site: DownloadConsent.normalize(site), source: download.originalRequest?.url, webView: webView)
@@ -77,13 +86,15 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
         guard let item = item(for: download) else { completionHandler(nil); return }
         if let u = response.url { item.sourceURL = u } // the final URL, after redirects
         item.name = DownloadNaming.sanitize(suggestedFilename, url: item.sourceURL)
-        // HTTPS-only covers downloads too: no installer over cleartext.
+        let decision = consent.decide(site: item.site)
+        // HTTPS-only covers downloads too: no installer over cleartext. Only
+        // listed for a site you allowed (others can't fill the list).
         if let u = item.sourceURL, !Self.secureEnough(u) {
-            fail(item, "Not downloaded: the connection isn\u{2019}t secure (HTTP)")
+            if decision == .allow { fail(item, "Not downloaded: the connection isn\u{2019}t secure (HTTP)") } else { drop(item) }
             completionHandler(nil)
             return
         }
-        switch consent.decide(site: item.site) {
+        switch decision {
         case .allow:
             completionHandler(destination(for: item))
         case .deny:
@@ -124,9 +135,11 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
             let h = item.pendingHandler; item.pendingHandler = nil
             drop(item); h?(nil)
         }
-        let candidates = active.values.filter { $0.pendingHandler != nil }
-        guard let item = candidates.first(where: { Self.isFrontTab($0.webView) }),
-              let webView = item.webView, let window = webView.window, window.attachedSheet == nil else { return }
+        // The first queued question whose tab is in front of a window with no
+        // other sheet up (retried when sheets close and tabs switch).
+        guard let item = active.values.first(where: {
+                  $0.pendingHandler != nil && Self.isFrontTab($0.webView) && $0.webView?.window?.attachedSheet == nil }),
+              let webView = item.webView, let window = webView.window else { return }
         let site = item.site
         asking = site
         promptsPerTab[ObjectIdentifier(webView), default: 0] += 1
@@ -142,7 +155,15 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
         allow.isEnabled = false
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { allow.isEnabled = true }
         alert.beginSheetModal(for: window) { [weak self] response in
-            self?.answer(site: site, allow: response == .alertSecondButtonReturn)
+            switch response {
+            case .alertSecondButtonReturn: self?.answer(site: site, webView: webView, allow: true)
+            case .alertFirstButtonReturn: self?.answer(site: site, webView: webView, allow: false)
+            default:
+                // Closed without an answer (window closed, sheet aborted):
+                // nothing is decided; the downloads wait for the next chance.
+                self?.asking = nil
+                DispatchQueue.main.async { self?.askNext() }
+            }
         }
         // NSAlert assigns key equivalents while laying out: set ours after.
         deny.keyEquivalent = "\r"
@@ -154,13 +175,14 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
         return wc.current?.liveWebView === webView
     }
 
-    private func answer(site: String, allow: Bool) {
+    private func answer(site: String, webView: WKWebView?, allow: Bool) {
         asking = nil
         if allow { consent.allow(site) } else { consent.deny(site) }
-        for item in active.values where item.pendingHandler != nil && consent.decide(site: item.site) != .ask {
+        // Hostless pages aren't remembered: the answer covers what was queued with this question.
+        for item in active.values where item.pendingHandler != nil && item.site == site && (!site.isEmpty || item.webView === webView) {
             let handler = item.pendingHandler!
             item.pendingHandler = nil
-            if consent.decide(site: item.site) == .allow, item.state == .waiting {
+            if allow, item.state == .waiting {
                 handler(destination(for: item))
             } else {
                 drop(item)
@@ -170,13 +192,26 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
         askNext()
     }
 
-    private lazy var partialFolder: URL? = {
-        // A private temporary folder on the same volume as the destination.
-        try? FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: folder, create: true)
-    }()
+    /// Our own per-user temporary folder (0700) for partial files. Emptied at
+    /// launch and on quit, so a crash never leaves partial files around for long.
+    static let partialFolder = FileManager.default.temporaryDirectory.appendingPathComponent("ZeroBrowser-downloads", isDirectory: true)
+
+    /// At launch: removes partial files a crash may have left.
+    static func cleanPartialFolder() {
+        try? FileManager.default.removeItem(at: partialFolder)
+    }
+
+    private func makePartialFolder() -> URL? {
+        let dir = Self.partialFolder
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+            return dir
+        } catch { return nil } // retried on the next download
+    }
 
     private func destination(for item: DownloadItem) -> URL? {
-        guard let dir = partialFolder else { fail(item, "No temporary folder"); return nil }
+        guard let dir = makePartialFolder() else { fail(item, "No temporary folder"); return nil }
         let part = dir.appendingPathComponent(UUID().uuidString + ".zsdownload")
         item.partURL = part
         item.state = .downloading
@@ -241,15 +276,30 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
         guard item.state == .downloading || item.state == .waiting else { return }
         if let handler = item.pendingHandler { item.pendingHandler = nil; handler(nil) }
         finish(item, .cancelled)
-        if let d = item.download {
-            active[ObjectIdentifier(d)] = nil
-            d.cancel { _ in }
+        guard let d = item.download else {
+            if let part = item.partURL { try? FileManager.default.removeItem(at: part) }
+            return
         }
-        if let part = item.partURL { try? FileManager.default.removeItem(at: part) }
+        // Stays in `active` (marked cancelled) until WebKit has stopped
+        // writing; then the partial file goes. A late didFinish/didFail for
+        // it also only cleans up.
+        let key = ObjectIdentifier(d)
+        d.cancel { [weak self] _ in
+            DispatchQueue.main.async {
+                if let part = item.partURL { try? FileManager.default.removeItem(at: part) }
+                self?.active[key] = nil
+            }
+        }
     }
 
-    /// App quit: running downloads stop and their partial files go.
-    func cancelAll() { for item in Array(active.values) { cancel(item) } }
+    /// App quit: running downloads stop and the partial-file folder goes.
+    func cancelAll() {
+        for item in Array(active.values) { cancel(item) }
+        Self.cleanPartialFolder()
+    }
+
+    /// A tab moved to a new page: its question budget starts over.
+    func pageChanged(in webView: WKWebView) { promptsPerTab[ObjectIdentifier(webView)] = nil }
 
     func showInFinder(_ item: DownloadItem) {
         guard let url = item.fileURL, FileManager.default.fileExists(atPath: url.path) else { NSSound.beep(); return }

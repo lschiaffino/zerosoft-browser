@@ -19,6 +19,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let args = CommandLine.arguments
         let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--download-test"].contains { args.contains($0) }
+        // Partial files left by a crash or force-quit are never resumed: drop them.
+        DownloadManager.cleanPartialFolder()
         if let d = args.firstIndex(of: "--downloads-dir"), d + 1 < args.count {
             DownloadManager.shared.folder = URL(fileURLWithPath: args[d + 1], isDirectory: true)
         }
