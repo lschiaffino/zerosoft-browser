@@ -9,6 +9,9 @@ Swift + AppKit + WKWebView. Private repo, not released.
 ## What v0 does
 
 - Tabs (⌘T / ⌘W), address bar with private search (DuckDuckGo), back/forward/reload
+- Tab shortcuts like Safari/Chrome: ⌘1–⌘8, ⌘9 (last), ⌃Tab / ⌃⇧Tab,
+  ⌘⇧] / ⌘⇧[, ⌘⇧T reopens the last closed tab in place with its history
+  (kept in memory only)
 - Tab sleeping (Safari has none): a background tab idle for 10 minutes, or
   every background tab when macOS reports memory pressure, drops its WebKit
   process and keeps only URL, title and back/forward state; clicking it
@@ -38,5 +41,6 @@ swift build
 .build/debug/ZeroBrowser                     # run
 ./scripts/test.sh                            # AgentCore tests (Swift Testing, no Xcode)
 .build/debug/ZeroBrowser --selftest out.png [url]   # load, read snapshot, screenshot, quit
-scripts/bench.sh [runs] [tab counts]         # memory footprint + startup, results in PERF.md
+scripts/bench.sh [runs] [tab counts] [--suspend]   # memory footprint + startup, results in PERF.md
+.build/debug/ZeroBrowser --keytest out.png [url]   # drive the tab shortcuts, PASS/FAIL per key
 ```

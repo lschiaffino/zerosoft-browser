@@ -21,6 +21,14 @@ import Testing
         #expect(TabNavigation.index(from: 5, offset: 1, count: 3) == nil)
     }
 
+    @Test func digitsByKeyCodeWorkOnAnyLayout() {
+        #expect(TabNavigation.digit(forKeyCode: 18) == 1)
+        #expect(TabNavigation.digit(forKeyCode: 23) == 5)
+        #expect(TabNavigation.digit(forKeyCode: 25) == 9)
+        #expect(TabNavigation.digit(forKeyCode: 29) == nil) // 0
+        #expect(TabNavigation.digit(forKeyCode: 0) == nil)  // A
+    }
+
     @Test func closedTabStackIsLIFOAndCapped() {
         var s = ClosedTabStack<String>(limit: 2)
         s.push("a"); s.push("b"); s.push("c")
@@ -50,6 +58,16 @@ import Testing
         #expect(!a.userIsEditing)
         a.pageURLChanged("https://b.test/next")
         #expect(a.text == "https://b.test/next")
+    }
+
+    @Test func typedTextIsDroppedWhenFocusLeavesSoNavigationsShowTheRealURL() {
+        // Type "bank.com", click into the page without Return, page navigates away.
+        var a = AddressBarState()
+        a.pageURLChanged("https://news.test/")
+        a.userTyped("bank.com")
+        a.reset(to: "https://news.test/") // controlTextDidEndEditing
+        a.pageURLChanged("https://evil.test/")
+        #expect(a.text == "https://evil.test/")
     }
 
     @Test func focusAloneDoesNotFreezeTheBar() {

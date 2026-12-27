@@ -11,6 +11,13 @@ public enum TabNavigation {
         return digit <= count ? digit - 1 : nil
     }
 
+    /// Digit 1…9 for a physical number-row key, by key code, so ⌘1…⌘9 work on
+    /// layouts where those keys type other characters (AZERTY: & é " …).
+    public static func digit(forKeyCode code: UInt16) -> Int? {
+        let codes: [UInt16: Int] = [18: 1, 19: 2, 20: 3, 21: 4, 23: 5, 22: 6, 26: 7, 28: 8, 25: 9]
+        return codes[code]
+    }
+
     /// Next (`offset` 1) or previous (-1) tab, wrapping.
     public static func index(from current: Int, offset: Int, count: Int) -> Int? {
         guard count > 0, (0..<count).contains(current) else { return nil }
@@ -56,7 +63,9 @@ public struct AddressBarState: Equatable, Sendable {
         userIsEditing = true
     }
 
-    /// Return pressed, Escape pressed, or tab switched: show the page again.
+    /// Return, Escape, tab switch, or the field lost focus (user clicked into
+    /// the page): show the page's real address again, so a navigation while
+    /// stale text sits in the bar can never look like the typed site.
     public mutating func reset(to url: String?) {
         userIsEditing = false
         text = url ?? ""

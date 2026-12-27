@@ -33,7 +33,8 @@ final class KeyTest {
         Step(name: "cmd-shift-[ (wraps)", chars: "{", keyCode: 33, mods: [.command, .shift], expect: (3, 4)),
         Step(name: "cmd-2", chars: "2", keyCode: 19, mods: .command, expect: (1, 4)),
         Step(name: "cmd-w", chars: "w", keyCode: 13, mods: .command, expect: (1, 3)),
-        Step(name: "cmd-shift-t (reopen)", chars: "T", keyCode: 17, mods: [.command, .shift], expect: (3, 4)),
+        Step(name: "cmd-shift-t (reopen, same place)", chars: "T", keyCode: 17, mods: [.command, .shift], expect: (1, 4)),
+        Step(name: "cmd-3 on AZERTY (types \")", chars: "\"", keyCode: 20, mods: .command, expect: (2, 4)),
     ]
 
     func run() {

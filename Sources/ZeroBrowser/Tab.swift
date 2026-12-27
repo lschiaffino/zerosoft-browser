@@ -73,6 +73,10 @@ final class Tab: NSObject {
     /// POST is never put to sleep: restoring it could re-send the form.
     var lastNavigationWasPost = false
 
+    /// True while this tab shows our own start page (local HTML). Cleared by
+    /// the first navigation to anything else.
+    var showsStartPage = false
+
     /// Snapshot for `SuspensionPolicy`. Camera/mic capture counts as media.
     func activity(id: Int, isCurrent: Bool) -> TabActivity {
         let wv = liveWebView
@@ -131,15 +135,18 @@ final class Tab: NSObject {
 
     /// What ⌘⇧T needs to bring a closed tab back, history included.
     struct Closed {
+        let index: Int
         let url: URL?
         let title: String?
         let state: Any?
     }
 
     /// Captures this tab for "Reopen Closed Tab" (kept in memory only).
-    func closedSnapshot() -> Closed {
-        if let wv = liveWebView { return Closed(url: wv.url, title: wv.title, state: wv.interactionState) }
-        return Closed(url: savedURL, title: savedTitle, state: savedState)
+    func closedSnapshot(index: Int) -> Closed {
+        // A POST result restored from history could re-send the form: keep only the URL.
+        if lastNavigationWasPost { return Closed(index: index, url: url, title: displayTitle, state: nil) }
+        if let wv = liveWebView { return Closed(index: index, url: wv.url, title: wv.title, state: wv.interactionState) }
+        return Closed(index: index, url: savedURL, title: savedTitle, state: savedState)
     }
 
     /// Turns a fresh tab into a sleeping copy of a closed one; selecting it
@@ -171,6 +178,7 @@ final class Tab: NSObject {
             else if isWebPage, let url { wv.load(URLRequest(url: url)) }
             else { wv.loadHTMLString(StartPage.html(rules: ContentBlocker.shared.ruleCount), baseURL: nil) }
         }
+        showsStartPage = !isWebPage
         return wv
     }
 
@@ -180,6 +188,7 @@ final class Tab: NSObject {
             if let url { wv.load(URLRequest(url: url)) }
             else { wv.loadHTMLString(StartPage.html(rules: ContentBlocker.shared.ruleCount), baseURL: nil) }
         }
+        showsStartPage = url == nil
     }
 
     /// Loads local HTML (benchmark pages) once the blocker rules are attached.

@@ -1,4 +1,5 @@
 import AppKit
+import BrowserCore
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var windows: [BrowserWindowController] = []
@@ -60,8 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// True if `event` was a tab-switching shortcut and was handled.
     static func handleTabKey(_ event: NSEvent, in wc: BrowserWindowController) -> Bool {
         let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
-        if mods == .command, let c = event.charactersIgnoringModifiers, c.count == 1,
-           let digit = Int(c), (1...9).contains(digit) {
+        if mods == .command, let digit = TabNavigation.digit(forKeyCode: event.keyCode) {
             wc.selectTab(digit: digit); return true
         }
         if event.keyCode == 48 /* Tab */, mods == .control || mods == [.control, .shift] {

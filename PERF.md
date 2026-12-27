@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-27 | tab shortcuts + address bar (#3) | 81.0 | 206.7 | n/a | 240 | 454 |
 | 2026-12-27 | tab suspension (#2) | 81.9 | 208.4 | **85.9** | 217 | 430 |
 | 2026-12-27 | baseline: bench harness (#1) | 81.7 | 207.2 | n/a | 221 | 436 |
 
