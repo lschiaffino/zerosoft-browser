@@ -23,23 +23,37 @@ final class SessionManager {
         UserDefaults.standard.object(forKey: "restoreSession") as? Bool ?? true
     }
 
-    /// `customFile`: `--session-file path` (tests and manual checks).
+    /// `customFile`: `--session-file path` (tests and manual checks). Test
+    /// modes without one never read, write or delete the real session.
     func configure(testMode: Bool, customFile: URL?) {
         if let customFile { file = SessionFile(url: customFile) }
+        let realFile = customFile == nil
+        if testMode && realFile { enabled = false; return }
         guard Self.userWantsRestore else {
             enabled = false
-            if customFile == nil { file.delete() } // turning it off forgets the last session
+            if realFile { file.delete() } // turning it off forgets the last session
             return
         }
-        enabled = !testMode || customFile != nil
+        enabled = true
     }
 
     /// The session to restore at launch, or nil.
     func loadForRestore() -> SessionSnapshot? {
-        // lastWritten stays nil: the first save rewrites the file in its
-        // sanitized form (drops entries an edited file may have added).
-        guard enabled, let s = file.load(), !s.isEmpty else { return nil }
-        return s
+        guard enabled else { return nil }
+        switch file.read() {
+        case .missing:
+            return nil
+        case .unusable:
+            // Corrupt, oversized or from a newer build: keep it aside rather
+            // than letting the next save replace or delete it.
+            NSLog("zerosoft: session file unusable, moved to session.bad.json")
+            file.setAside()
+            return nil
+        case .loaded(let s):
+            // lastWritten stays nil: the first save rewrites the file in its
+            // sanitized form (drops entries an edited file may have added).
+            return s.isEmpty ? nil : s
+        }
     }
 
     /// Called on any tab change; coalesces into at most one write per second.

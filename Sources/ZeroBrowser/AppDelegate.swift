@@ -15,7 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         TabSuspender.shared.start()
 
         let args = CommandLine.arguments
-        let testMode = ["--selftest", "--keytest", "--bench"].contains { args.contains($0) }
+        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot"].contains { args.contains($0) }
         let sessionFile = args.firstIndex(of: "--session-file").flatMap { $0 + 1 < args.count ? URL(fileURLWithPath: args[$0 + 1]) : nil }
         SessionManager.shared.windows = { [weak self] in self?.windows ?? [] }
         SessionManager.shared.configure(testMode: testMode, customFile: sessionFile)
@@ -57,11 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             bench?.baseURL = benchURL
             bench?.run(startupMs: Bench.msSinceProcessStart())
         } else if let session = SessionManager.shared.loadForRestore() {
-            for w in session.windows {
-                let wc = BrowserWindowController(initialURL: nil, restoring: w)
-                windows.append(wc)
-                wc.showWindow(nil)
-            }
+            for w in session.windows { show(BrowserWindowController(initialURL: nil, restoring: w)) }
             if let i = args.firstIndex(of: "--session-shot"), i + 1 < args.count, let wc = windows.last {
                 SessionShot.run(controller: wc, output: URL(fileURLWithPath: args[i + 1]))
             }
@@ -96,8 +92,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
-    @objc func newWindow(_ sender: Any?) {
-        let wc = BrowserWindowController(initialURL: nil)
+    @objc func newWindow(_ sender: Any?) { show(BrowserWindowController(initialURL: nil)) }
+
+    private func show(_ wc: BrowserWindowController) {
+        // Closed windows are released, with their in-memory closed-tab history.
+        wc.onClose = { [weak self] closed in self?.windows.removeAll { $0 === closed } }
         windows.append(wc)
         wc.showWindow(nil)
     }

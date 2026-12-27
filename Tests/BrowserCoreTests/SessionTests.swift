@@ -17,6 +17,19 @@ import Testing
         #expect(SessionSnapshot.persistableURL(huge) == nil)
     }
 
+    @Test func secretsInQueryAndFragmentAreNotPersisted() {
+        let p = { (s: String) in SessionSnapshot.persistableURL(URL(string: s)) }
+        #expect(p("https://app.test/cb?code=abc&state=xyz") == "https://app.test/cb?state=xyz")
+        #expect(p("https://app.test/cb?Code=abc") == "https://app.test/cb")
+        #expect(p("https://app.test/reset?token=s3cret&lang=es") == "https://app.test/reset?lang=es")
+        #expect(p("https://app.test/#access_token=abc&token_type=bearer") == "https://app.test/")
+        #expect(p("https://app.test/#/callback?id_token=abc") == "https://app.test/")
+        // Ordinary queries and SPA fragments survive.
+        #expect(p("https://duckduckgo.com/?q=swift+code") == "https://duckduckgo.com/?q=swift+code")
+        #expect(p("https://mail.test/#inbox/123") == "https://mail.test/#inbox/123")
+        #expect(p("https://docs.test/page#section-2") == "https://docs.test/page#section-2")
+    }
+
     @Test func windowDropsUnpersistableTabsAndKeepsSelection() {
         let tabs: [(url: URL?, title: String?)] = [
             (URL(string: "https://a.test/"), "A"),
@@ -99,5 +112,28 @@ import Testing
         #expect(leftovers == ["session.json"])
         f.delete()
         #expect(f.load() == nil)
+        #expect(f.read() == .missing)
+    }
+
+    @Test func unusableFilesAreReportedAndSetAsideNotDeleted() throws {
+        let f = tempFile()
+        let dir = f.url.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let newer = Data(#"{"version":2,"windows":[]}"#.utf8) // written by a newer build
+        try newer.write(to: f.url)
+        #expect(f.read() == .unusable)
+        f.setAside()
+        #expect(f.read() == .missing)
+        #expect(try Data(contentsOf: dir.appendingPathComponent("session.bad.json")) == newer)
+    }
+
+    @Test func oversizedFilesAreNotParsed() throws {
+        let f = tempFile()
+        let dir = f.url.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data(count: SessionSnapshot.maxFileBytes + 1).write(to: f.url)
+        #expect(f.read() == .unusable)
     }
 }

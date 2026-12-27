@@ -48,7 +48,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// This window for the session file.
     func sessionWindow() -> SessionSnapshot.Window {
         let selected = tabs.firstIndex { $0 === current } ?? 0
-        return SessionSnapshot.window(tabs: tabs.map { ($0.showsStartPage ? nil : $0.url, $0.title) }, selected: selected)
+        // A POST result reloaded as a GET could repeat an action: not kept.
+        return SessionSnapshot.window(tabs: tabs.map { ($0.showsStartPage || $0.lastNavigationWasPost ? nil : $0.url, $0.title) },
+                                      selected: selected)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -246,6 +248,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     @objc func closeTab(_ sender: Any?) {
         guard let tab = current, let i = tabs.firstIndex(where: { $0 === tab }) else { return }
+        // Closing the last tab closes the window: record it first so it can
+        // come back like any other last-closed window.
+        if tabs.count == 1 { SessionManager.shared.saveNow() }
         closedTabs.push(tab.closedSnapshot(index: i))
         tab.liveWebView?.removeFromSuperview()
         tabs.remove(at: i)
@@ -363,11 +368,20 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         return nil
     }
 
+    /// Set by the app delegate to release this controller once it closes.
+    var onClose: ((BrowserWindowController) -> Void)?
+
     func windowWillClose(_ notification: Notification) {
+        let session = SessionManager.shared
+        let isLastWindow = !session.windows().contains { $0 !== self && !$0.tabs.isEmpty }
+        // Last window: save it as it is (it comes back next launch). Otherwise
+        // save at once without it, so a window closed on purpose stays closed.
+        if isLastWindow { session.saveNow() }
         tabs.forEach { $0.liveWebView?.removeFromSuperview() }
         tabs.removeAll()
         current = nil
-        SessionManager.shared.scheduleSave()
+        if !isLastWindow { session.saveNow() }
+        DispatchQueue.main.async { [weak self] in if let self { self.onClose?(self) } }
     }
 
     // MARK: Tab suspension

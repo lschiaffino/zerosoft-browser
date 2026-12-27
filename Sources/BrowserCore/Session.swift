@@ -10,6 +10,18 @@ public struct SessionSnapshot: Codable, Equatable, Sendable {
     public static let maxTabsPerWindow = 500
     public static let maxTitleLength = 300
     public static let maxURLLength = 8 * 1024
+    /// Larger files are ignored before parsing (a sane session is a few KB).
+    public static let maxFileBytes = 5 * 1024 * 1024
+
+    /// Query/fragment parameters that carry one-time or secret values (OAuth
+    /// codes and tokens, magic links, password resets). Removed before a URL
+    /// is written, so they never sit in a file or Time Machine backup and are
+    /// not replayed when the tab reloads.
+    public static let sensitiveParameters: Set<String> = [
+        "access_token", "id_token", "refresh_token", "token", "code", "auth", "authtoken", "auth_token",
+        "password", "passwd", "pwd", "pass", "secret", "client_secret", "otp", "session", "sessionid", "sid",
+        "key", "apikey", "api_key", "signature", "sig", "jwt", "ticket", "nonce", "magic", "reset_token",
+    ]
 
     public struct TabEntry: Codable, Equatable, Sendable {
         public var url: String
@@ -34,21 +46,40 @@ public struct SessionSnapshot: Codable, Equatable, Sendable {
     public var isEmpty: Bool { windows.allSatisfy { $0.tabs.isEmpty } }
 
     /// A URL safe to write to disk and reload later: http(s) only, with any
-    /// `user:password@` removed. Start pages, about:, file:, data:, blob: and
-    /// javascript: URLs are dropped (nil).
+    /// `user:password@` and secret-looking parameters removed (a fragment
+    /// holding one is dropped whole). Start pages, about:, file:, data:,
+    /// blob: and javascript: URLs are dropped (nil).
     public static func persistableURL(_ url: URL?) -> String? {
         guard let url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
               var c = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let host = c.host, !host.isEmpty else { return nil }
         c.user = nil
         c.password = nil
+        if let items = c.queryItems {
+            let kept = items.filter { !isSensitive($0.name) }
+            if kept.count != items.count { c.queryItems = kept.isEmpty ? nil : kept }
+        }
+        if let f = c.fragment, fragmentLooksSensitive(f) { c.fragment = nil }
         guard let s = c.url?.absoluteString, s.utf8.count <= maxURLLength else { return nil }
         return s
     }
 
+    static func isSensitive(_ name: String) -> Bool { sensitiveParameters.contains(name.lowercased()) }
+
+    /// `#access_token=…&state=…` or `#/cb?code=…`: parses key=value pairs.
+    static func fragmentLooksSensitive(_ fragment: String) -> Bool {
+        let tail = fragment.split(separator: "?", maxSplits: 1).last.map(String.init) ?? fragment
+        return tail.split(separator: "&").contains { pair in
+            guard let eq = pair.firstIndex(of: "=") else { return false }
+            let raw = String(pair[..<eq])
+            return isSensitive(raw.removingPercentEncoding ?? raw)
+        }
+    }
+
     /// Builds a window entry from live tabs, dropping tabs that can't be
     /// persisted and keeping `selected` pointing at the same tab (or the
-    /// nearest kept one before it).
+    /// nearest kept one before it). Callers pass a nil URL for tabs that
+    /// must not be kept (start page, the result of a form POST).
     public static func window(tabs: [(url: URL?, title: String?)], selected: Int) -> Window {
         var entries: [TabEntry] = []
         var newSelected = 0
@@ -96,9 +127,34 @@ public struct SessionFile: Sendable {
         return base.appendingPathComponent("ZeroBrowser", isDirectory: true).appendingPathComponent("session.json")
     }
 
+    public enum LoadResult: Equatable, Sendable {
+        case missing
+        case loaded(SessionSnapshot)
+        /// Exists but unreadable, too big, corrupt or from a newer version.
+        case unusable
+    }
+
+    public func read() -> LoadResult {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: url.path) else { return .missing }
+        if let size = (try? fm.attributesOfItem(atPath: url.path))?[.size] as? Int, size > SessionSnapshot.maxFileBytes {
+            return .unusable
+        }
+        guard let data = try? Data(contentsOf: url), let s = SessionSnapshot.decode(data) else { return .unusable }
+        return .loaded(s)
+    }
+
     public func load() -> SessionSnapshot? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return SessionSnapshot.decode(data)
+        if case .loaded(let s) = read() { return s }
+        return nil
+    }
+
+    /// Moves an unusable file to `session.bad.json` (replacing an older one)
+    /// so it is kept for inspection and never overwritten by a fresh session.
+    public func setAside() {
+        let bad = url.deletingLastPathComponent().appendingPathComponent("session.bad.json")
+        try? FileManager.default.removeItem(at: bad)
+        try? FileManager.default.moveItem(at: url, to: bad)
     }
 
     /// Writes atomically (temp file + rename), so a crash mid-write keeps the
@@ -107,11 +163,25 @@ public struct SessionFile: Sendable {
         let fm = FileManager.default
         let dir = url.deletingLastPathComponent()
         try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
         let data = try snapshot.encoded()
         let tmp = dir.appendingPathComponent(".session-\(UUID().uuidString).tmp")
-        guard fm.createFile(atPath: tmp.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
-            throw CocoaError(.fileWriteUnknown)
+        // Created 0600 from the start (never world-readable) and flushed to
+        // disk before the rename, so a power cut can't leave an empty file.
+        let fd = open(tmp.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+        guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
+        let ok = data.withUnsafeBytes { buf -> Bool in
+            guard let base = buf.baseAddress else { return true }
+            var off = 0
+            while off < buf.count {
+                let n = write(fd, base + off, buf.count - off)
+                if n <= 0 { return false }
+                off += n
+            }
+            return fsync(fd) == 0
         }
+        close(fd)
+        guard ok else { try? fm.removeItem(at: tmp); throw CocoaError(.fileWriteUnknown) }
         do {
             _ = try fm.replaceItemAt(url, withItemAt: tmp)
         } catch {
