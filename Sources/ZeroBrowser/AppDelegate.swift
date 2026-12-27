@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var keyTest: KeyTest?
     var injectionTest: InjectionTest?
     var historyTest: HistoryTest?
+    var downloadTest: DownloadTest?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.build()
@@ -17,7 +18,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         TabSuspender.shared.start()
 
         let args = CommandLine.arguments
-        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test"].contains { args.contains($0) }
+        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--download-test"].contains { args.contains($0) }
+        // Partial files left by a crash or force-quit are never resumed: drop them.
+        DownloadManager.cleanPartialFolder()
+        if let d = args.firstIndex(of: "--downloads-dir"), d + 1 < args.count {
+            DownloadManager.shared.folder = URL(fileURLWithPath: args[d + 1], isDirectory: true)
+        }
         let sessionFile = args.firstIndex(of: "--session-file").flatMap { $0 + 1 < args.count ? URL(fileURLWithPath: args[$0 + 1]) : nil }
         SessionManager.shared.windows = { [weak self] in self?.windows ?? [] }
         SessionManager.shared.configure(testMode: testMode, customFile: sessionFile)
@@ -48,6 +54,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             injectionTest = test
             // Starts once the placeholder page has loaded (blocker rules attached).
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { test.run() }
+        } else if let i = args.firstIndex(of: "--download-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
+            let wc = BrowserWindowController(initialURL: nil)
+            windows.append(wc)
+            wc.showWindow(nil)
+            downloadTest = DownloadTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.downloadTest?.run() }
         } else if let i = args.firstIndex(of: "--history-test"), i + 1 < args.count {
             let wc = BrowserWindowController(initialURL: nil)
             windows.append(wc)
@@ -94,6 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         SessionManager.shared.saveNow()
         HistoryManager.shared.saveNow(wait: true)
+        DownloadManager.shared.cancelAll()
     }
 
     /// ⌘1…⌘9 and ⌃Tab / ⌃⇧Tab, handled before the web view sees them (like
@@ -165,6 +178,8 @@ enum MainMenu {
         let view = NSMenu(title: "View")
         view.addItem(withTitle: "Reload", action: #selector(BrowserWindowController.reload(_:)), keyEquivalent: "r")
         view.addItem(withTitle: "Toggle Agent", action: #selector(BrowserWindowController.toggleAgent(_:)), keyEquivalent: "e")
+        let downloads = view.addItem(withTitle: "Show Downloads", action: #selector(BrowserWindowController.showDownloads(_:)), keyEquivalent: "l")
+        downloads.keyEquivalentModifierMask = [.command, .option]
         view.addItem(.separator())
         view.addItem(withTitle: "Sleep Background Tabs", action: #selector(BrowserWindowController.suspendBackgroundTabsNow(_:)), keyEquivalent: "")
         viewItem.submenu = view

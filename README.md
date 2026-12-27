@@ -59,6 +59,27 @@ Swift + AppKit + WKWebView. Private repo, not released.
   `~/Library/Application Support/ZeroBrowser`. History menu: recent pages and
   Clear History… (last hour, today, today and yesterday, all).
   `defaults write ZeroBrowser saveHistory -bool false` turns it off and deletes the file.
+- Downloads: links with `download`, files the browser can't show and
+  `Content-Disposition: attachment` responses are saved to ~/Downloads. The
+  first download a site starts asks first: a native sheet over that tab only
+  when it is in front, "Don't Allow" is the default (Return), Allow is
+  briefly disabled, at most 3 unanswered or refused questions per tab until
+  you type an address; the answer is per exact site and lasts until quit.
+  Consent belongs to the frame that started the download, including an
+  iframe that sends the whole tab to a file (an ad iframe can't use the
+  page's permission; frames with no host always ask; iframes pointed at a
+  file are refused). HTTPS-only applies to downloads
+  and their redirects. Names are sanitized (no path parts, hidden-file dots,
+  invisible or right-to-left-override characters such as
+  `invoice\u202Efdp.app`, padded extensions), never overwrite an existing
+  file (`report 2.zip`), and the file is written in a private temporary
+  folder until complete, so nothing unchecked sits in Downloads. Every file is quarantined so
+  Gatekeeper checks apps and installers before they first run, and nothing
+  is ever opened automatically (Safari's "open safe files" is on by default
+  and was exploited in 2006 and 2018). No source URL is given to macOS's
+  quarantine database, so downloads leave no history outside the browser.
+  View → Show Downloads (⌥⌘L) or the toolbar arrow: progress, cancel, Show
+  in Finder. The list is memory-only.
 - Built-in tracker/ad blocking: a starter list compiled to `WKContentRuleList`
   (runs inside WebKit; first page load waits for the rules)
 - Agent sidebar (⌘E): reads a snapshot of the current tab from an isolated
@@ -88,6 +109,8 @@ BENCH_URL=http://127.0.0.1:8765/page.html scripts/bench.sh 3 8 --restore   # res
 .build/debug/ZeroBrowser --keytest out.png [url]   # drive the tab shortcuts, PASS/FAIL per key
 .build/debug/ZeroBrowser --injection-suite Tests/InjectionPages/hidden-text.html   # hidden-instruction leaks (exit 0 = none)
 .build/debug/ZeroBrowser --history-file /tmp/h.json --history-test out.png   # address bar suggestions, PASS/FAIL per check (throwaway history)
+python3 -m http.server 8766 --bind 127.0.0.1 --directory Tests/DownloadPages   # in another terminal
+.build/debug/ZeroBrowser --downloads-dir /tmp/dl --download-test out.png http://127.0.0.1:8766/index.html   # downloads: consent, names, quarantine, hostless frames
 ```
 
 ## Prompt-injection suite

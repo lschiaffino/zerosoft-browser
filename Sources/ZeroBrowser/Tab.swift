@@ -102,6 +102,13 @@ final class Tab: NSObject {
     /// .other: a new tab opened by a link click, our https retry of a
     /// countable navigation, "Continue to HTTP Site".
     var nextNavigationCountable = false
+    /// Host of the page that opened this tab (target=_blank, window.open):
+    /// the site a download consent question names until the tab has a page.
+    var openerHost: String?
+    /// Host of the iframe that started the current main-frame navigation
+    /// (target=_top, top.location), nil when the page itself did. A file that
+    /// navigation turns into is asked about for that frame, not the page.
+    var navigationInitiator: String?
 
     /// HTTPS-only: hosts this tab is trying over https right now, mapped to
     /// the http URL to offer if the secure attempt fails.

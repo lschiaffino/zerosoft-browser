@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-27 | downloads (#10) | 83.0 | 209.2 | n/a | 270 (5-tab runs: 224) | 490 |
 | 2026-12-27 | history + address bar suggestions (#9) | 81.3 | 209.0 | n/a | 247 | 464 |
 | 2026-12-27 | address bar security indicator (#8) | 82.5 | 208.6 | n/a | 237 | 463 |
 | 2026-12-27 | agent reader leaves no DOM trace (#7) | 82.7 | 207.8 | n/a | 286 (5-tab runs: 248) | 556 |
