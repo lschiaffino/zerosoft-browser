@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-27 | unresponsive pages (#18), median of 5 (main same session: 77.1 / 202.8 / 265 / 475) | 77.0 | 203.1 | n/a | 261 (5-tab runs: 264) | 472 |
 | 2026-12-27 | dialog answer pacing (#17), median of 5 | 78.1 | 202.2 | n/a | 251 (5-tab runs: 253) | 425 |
 | 2026-12-27 | pop-up blocker (#16), median of 5 | 78.1 | 202.3 | n/a | 255 (5-tab runs: 257) | 466 |
 | 2026-12-27 | crash recovery (#14) | 77.9 | 202.6 | n/a | 251 (5-tab runs: 255) | 424 |
@@ -62,6 +63,13 @@ per 10 s per window.
 Dialog pacing (#17): an endless `confirm()` loop in a background tab made
 30,793 round trips through the browser's main thread in 2 s before (each
 suppressed dialog answered at once); now 10 (`--dialog-test`).
+
+Unresponsive pages (#18): two delegate callbacks, nothing on the page-load
+path; footprint and startup flat against main in the same session. What it
+fixes: a reload of a page stuck in `for (;;) {}` never finished before (the
+tab stayed dead until closed); now Stop Page or ⌘R gets a working tab back
+in about 3 s, and a closed frozen tab no longer leaves its process burning a
+CPU core (`--hang-test`).
 
 Per extra live tab: ≈ 31 MB (bench page with 400-row table, 200 cards and a
 50k-object JS array).
