@@ -133,5 +133,10 @@ Store submission.
 3. **LLM provider**: local-first (Apple Foundation Models / Ollama) + which
    opt-in cloud (Claude, DeepSeek/OpenRouter like the zerosoft assistant)?
 4. **Platforms**: Mac only for v1? iOS in v2? Windows ever?
-5. **License**: AGPL like zerosoft's open core, MPL-2.0, or closed?
-6. **Business**: free + paid agent tier, or bundled with zerosoft plans?
+5. **Business**: free + paid agent tier, or bundled with zerosoft plans?
+
+### Decided by the owner
+
+- **License: AGPL-3.0**, like zerosoft (`LICENSE`, 2026-12-27).
+- **Public repository** on GitHub (2026-12-27). Releases, notarization, App
+  Store uploads and published packages still need the owner each time.
