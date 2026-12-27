@@ -26,11 +26,19 @@ final class Tab: NSObject {
     private var savedURL: URL?
     private var savedTitle: String?
 
-    init(dataStore: WKWebsiteDataStore, configure: @escaping (WKWebView) -> Void) {
+    /// `restoring`: start asleep as a copy of a closed or saved tab (no web
+    /// view, no WebContent process, no network) until it is selected.
+    init(dataStore: WKWebsiteDataStore, restoring: Closed? = nil, configure: @escaping (WKWebView) -> Void) {
         self.dataStore = dataStore
         self.configure = configure
         super.init()
-        liveWebView = makeWebView()
+        if let restoring {
+            savedURL = restoring.url
+            savedTitle = restoring.title
+            savedState = restoring.state
+        } else {
+            liveWebView = makeWebView()
+        }
     }
 
     private func makeWebView() -> WKWebView {
@@ -59,6 +67,8 @@ final class Tab: NSObject {
 
     var isSuspended: Bool { liveWebView == nil }
     var url: URL? { liveWebView?.url ?? savedURL }
+    /// The page's own title (nil if none), for the session file.
+    var title: String? { liveWebView?.title ?? savedTitle }
 
     var displayTitle: String {
         let title = liveWebView?.title ?? savedTitle
@@ -147,19 +157,6 @@ final class Tab: NSObject {
         if lastNavigationWasPost { return Closed(index: index, url: url, title: displayTitle, state: nil) }
         if let wv = liveWebView { return Closed(index: index, url: wv.url, title: wv.title, state: wv.interactionState) }
         return Closed(index: index, url: savedURL, title: savedTitle, state: savedState)
-    }
-
-    /// Turns a fresh tab into a sleeping copy of a closed one; selecting it
-    /// resumes it through the normal path.
-    func restore(from closed: Closed) {
-        observations = []
-        liveWebView?.navigationDelegate = nil
-        liveWebView?.uiDelegate = nil
-        liveWebView?.removeFromSuperview()
-        liveWebView = nil
-        savedURL = closed.url
-        savedTitle = closed.title
-        savedState = closed.state
     }
 
     @discardableResult

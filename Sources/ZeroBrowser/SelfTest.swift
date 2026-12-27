@@ -80,3 +80,25 @@ final class SelfTest {
         DispatchQueue.main.async { exit(code) }
     }
 }
+
+/// `ZeroBrowser --session-file f.json --session-shot out.png`: after restoring
+/// the session in `f.json`, waits for the selected tab, prints which tabs are
+/// live or asleep, writes a screenshot and quits through the normal path (so
+/// the session is saved back to `f.json`).
+enum SessionShot {
+    static func run(controller: BrowserWindowController, output: URL) {
+        var done = false
+        let capture = { [weak controller] in
+            guard !done, let controller else { return }
+            done = true
+            let states = controller.tabs.map { ($0 === controller.current ? "*" : "") + ($0.isSuspended ? "asleep" : "live") }
+            print("session-shot: windows=\(SessionManager.shared.currentSnapshot().windows.count) tabs=\(controller.tabs.count) [\(states.joined(separator: " "))]")
+            SelfTest.writeWindowPNG(of: controller, to: output) { error in
+                print(error.map { "session-shot: capture failed \($0.localizedDescription)" } ?? "session-shot: wrote \(output.path)")
+                NSApp.terminate(nil)
+            }
+        }
+        controller.onFinishLoad = { _ in DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { capture() } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { capture() }
+    }
+}

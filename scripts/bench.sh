@@ -2,6 +2,9 @@
 # Memory and startup benchmark for ZeroBrowser (local pages only, no network).
 #
 #   scripts/bench.sh [runs] [tab counts...] [--suspend]   default: 3 runs of 1 and 5 tabs
+#   BENCH_URL=http://127.0.0.1:8765/page.html scripts/bench.sh 3 8 --restore
+#     tabs load that URL (?tab=i); with --restore they come back from a session
+#     (asleep except the first), as on a relaunch.
 #
 # For each run it launches `ZeroBrowser --bench N`, waits for the `bench:` line,
 # then sums the physical footprint of the app plus every WebKit helper process
@@ -29,7 +32,8 @@ for n in "${COUNTS[@]}"; do
   for r in $(seq 1 "$RUNS"); do
     pkill -f "$BIN --bench" 2>/dev/null || true; sleep 1
     webkit_pids > "$TMP/before"
-    "$BIN" --bench "$n" ${FLAGS[@]+"${FLAGS[@]}"} > "$TMP/out" 2>&1 &
+    URLARGS=(); [ -n "${BENCH_URL:-}" ] && URLARGS=(--bench-url "$BENCH_URL")
+    "$BIN" --bench "$n" ${URLARGS[@]+"${URLARGS[@]}"} ${FLAGS[@]+"${FLAGS[@]}"} > "$TMP/out" 2>&1 &
     app=$!
     for _ in $(seq 1 90); do grep -q '^bench:' "$TMP/out" && break; sleep 1; done
     line="$(grep '^bench:' "$TMP/out" | head -1 | sed 's/^bench: //' || true)"

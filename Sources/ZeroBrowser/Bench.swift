@@ -18,10 +18,24 @@ final class Bench {
     /// `--suspend`: after loading, sleep every background tab, then measure.
     let suspendAfterLoad: Bool
 
-    init(controller: BrowserWindowController, tabs: Int, suspendAfterLoad: Bool = false) {
+    /// The tabs were restored from a session: only the selected one loads.
+    let restored: Bool
+
+    init(controller: BrowserWindowController, tabs: Int, suspendAfterLoad: Bool = false, restored: Bool = false) {
         self.controller = controller
         self.tabCount = max(1, tabs)
         self.suspendAfterLoad = suspendAfterLoad
+        self.restored = restored
+    }
+
+    /// A one-window session of `tabs` tabs at `base?tab=i`, first selected.
+    static func session(base: URL, tabs: Int) -> SessionSnapshot.Window {
+        let entries = (0..<max(1, tabs)).compactMap { i -> SessionSnapshot.TabEntry? in
+            guard var c = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
+            c.queryItems = [URLQueryItem(name: "tab", value: String(i))]
+            return c.url.map { SessionSnapshot.TabEntry(url: $0.absoluteString, title: "Tab \(i)") }
+        }
+        return SessionSnapshot.Window(tabs: entries, selected: 0)
     }
 
     /// Milliseconds since the kernel started this process.
@@ -41,7 +55,7 @@ final class Bench {
     func run(startupMs: Int) {
         self.startupMs = startupMs
         controller.onFinishLoad = { [weak self] tab in self?.tabFinished(tab) }
-        for i in 1..<tabCount {
+        for i in 1..<tabCount where !restored {
             if let base = baseURL, var c = URLComponents(url: base, resolvingAgainstBaseURL: false) {
                 c.queryItems = [URLQueryItem(name: "tab", value: String(i))]
                 controller.addTab(url: c.url)
@@ -60,7 +74,7 @@ final class Bench {
         if firstLoadMs == nil { firstLoadMs = Bench.msSinceProcessStart() }
         // Count tabs, not load events: a tab that loads twice counts once.
         guard loadedTabs.insert(ObjectIdentifier(tab)).inserted else { return }
-        if finished == tabCount {
+        if finished == (restored ? 1 : tabCount) {
             // Let WebKit settle (GC, caches) before the footprint is taken.
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
                 guard let self else { return }

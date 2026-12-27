@@ -18,6 +18,12 @@ Swift + AppKit + WKWebView. Private repo, not released.
   reloads it. A sleeping tab costs ~1 MB instead of ~30 MB (see PERF.md).
   View → Sleep Background Tabs does it now;
   `defaults write ZeroBrowser tabSuspendMinutes -int 0` turns the timer off.
+- Session restore: windows and tabs come back after quit, crash or reboot.
+  Restored tabs stay asleep until clicked (8 tabs ≈ 1 tab of memory, and no
+  requests to those sites at launch). Only http(s) URLs and titles are kept,
+  credentials stripped, in a 0600 file in `~/Library/Application Support/ZeroBrowser`;
+  back/forward history is not written to disk.
+  `defaults write ZeroBrowser restoreSession -bool false` turns it off and deletes the file.
 - Built-in tracker/ad blocking: a starter list compiled to `WKContentRuleList`
   (runs inside WebKit; first page load waits for the rules)
 - Agent sidebar (⌘E): reads a snapshot of the current tab from an isolated
@@ -42,5 +48,7 @@ swift build
 ./scripts/test.sh                            # AgentCore tests (Swift Testing, no Xcode)
 .build/debug/ZeroBrowser --selftest out.png [url]   # load, read snapshot, screenshot, quit
 scripts/bench.sh [runs] [tab counts] [--suspend]   # memory footprint + startup, results in PERF.md
+BENCH_URL=http://127.0.0.1:8765/page.html scripts/bench.sh 3 8 --restore   # restored-session footprint
+.build/debug/ZeroBrowser --session-file f.json --session-shot out.png      # restore f.json, screenshot, quit (saves back)
 .build/debug/ZeroBrowser --keytest out.png [url]   # drive the tab shortcuts, PASS/FAIL per key
 ```
