@@ -35,7 +35,8 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
     /// At most this many consent questions per tab, and queued downloads
     /// overall, so a page can't nag or pile up work.
     static let maxPromptsPerTab = 3
-    static let maxWaiting = 20
+    static let maxWaitingPerTab = 10
+    static let maxWaiting = 50
 
     /// `--downloads-dir` in tests.
     var folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
@@ -46,7 +47,13 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
     private var active: [ObjectIdentifier: DownloadItem] = [:]
     private var consent = DownloadConsent()
     private var asking: String?
-    private var promptsPerTab: [ObjectIdentifier: Int] = [:]
+    /// Identifies the question on screen, so a late completion from an
+    /// older sheet can't clear a newer one.
+    private var askingToken = 0
+    private weak var askingWindow: NSWindow?
+    /// Questions a tab has used that weren't answered Allow. Weak keys: a
+    /// closed tab's count goes with it and is never inherited.
+    private let promptsPerTab = NSMapTable<WKWebView, NSNumber>.weakToStrongObjects()
     private var lastNotify = Date.distantPast
     private var notifyScheduled = false
 
@@ -60,7 +67,17 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
         NotificationCenter.default.addObserver(forName: NSWindow.didEndSheetNotification, object: nil, queue: .main) { [weak self] _ in
             DispatchQueue.main.async { self?.askNext() }
         }
+        // A window closing under its question never answers it: free the slot.
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { [weak self] note in
+            guard let self, self.asking != nil, note.object as? NSWindow === self.askingWindow else { return }
+            self.asking = nil
+            self.askingToken += 1
+            DispatchQueue.main.async { self.askNext() }
+        }
     }
+
+    private func used(_ webView: WKWebView) -> Int { promptsPerTab.object(forKey: webView)?.intValue ?? 0 }
+    private func setUsed(_ webView: WKWebView, _ n: Int) { promptsPerTab.setObject(NSNumber(value: max(0, n)), forKey: webView) }
 
     func track(_ download: WKDownload, site: String, webView: WKWebView?) {
         download.delegate = self
@@ -101,11 +118,16 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
             drop(item)
             completionHandler(nil)
         case .ask:
-            let tab = item.webView.map(ObjectIdentifier.init)
+            // Each tab gets a few questions (counting the ones already
+            // waiting) and a share of the queue, so one page can't nag or
+            // crowd out other tabs.
             let queued = active.values.filter { $0.pendingHandler != nil }
-            let alreadyQueued = queued.contains { $0.site == item.site && $0.webView === item.webView }
-            if queued.count >= Self.maxWaiting
-                || (!alreadyQueued && (tab.map { promptsPerTab[$0, default: 0] } ?? 0) >= Self.maxPromptsPerTab) {
+            let tabQueued = queued.filter { $0.webView === item.webView }
+            let alreadyQueued = tabQueued.contains { $0.site == item.site }
+            let waitingQuestions = Set(tabQueued.map(\.site)).count
+            let budgetLeft = item.webView.map { Self.maxPromptsPerTab - used($0) - waitingQuestions } ?? 0
+            if queued.count >= Self.maxWaiting || tabQueued.count >= Self.maxWaitingPerTab
+                || (!alreadyQueued && budgetLeft <= 0) {
                 drop(item)
                 completionHandler(nil)
                 return
@@ -142,7 +164,10 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
               let webView = item.webView, let window = webView.window else { return }
         let site = item.site
         asking = site
-        promptsPerTab[ObjectIdentifier(webView), default: 0] += 1
+        askingToken += 1
+        let token = askingToken
+        askingWindow = window
+        setUsed(webView, used(webView) + 1)
         let alert = NSAlert()
         alert.messageText = site.isEmpty ? "Allow downloads from this page?" : "Allow downloads on \u{201C}\(site)\u{201D}?"
         alert.informativeText = "The site wants to save \u{201C}\(item.name)\u{201D} to your Downloads folder. Files are never opened automatically, and macOS checks apps and installers before they first open. Your answer lasts until you quit."
@@ -154,15 +179,20 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
         allow.keyEquivalent = ""
         allow.isEnabled = false
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { allow.isEnabled = true }
-        alert.beginSheetModal(for: window) { [weak self] response in
+        alert.beginSheetModal(for: window) { [weak self, weak webView] response in
+            guard let self, self.askingToken == token else { return } // superseded (window closed)
             switch response {
-            case .alertSecondButtonReturn: self?.answer(site: site, webView: webView, allow: true)
-            case .alertFirstButtonReturn: self?.answer(site: site, webView: webView, allow: false)
+            case .alertSecondButtonReturn:
+                // Allow doesn't use up the tab's budget: you wanted the file.
+                if let webView { self.setUsed(webView, self.used(webView) - 1) }
+                self.answer(site: site, webView: webView, allow: true)
+            case .alertFirstButtonReturn: self.answer(site: site, webView: webView, allow: false)
             default:
-                // Closed without an answer (window closed, sheet aborted):
-                // nothing is decided; the downloads wait for the next chance.
-                self?.asking = nil
-                DispatchQueue.main.async { self?.askNext() }
+                // Closed without an answer (sheet aborted): nothing is
+                // decided and no budget used; the downloads wait.
+                if let webView { self.setUsed(webView, self.used(webView) - 1) }
+                self.asking = nil
+                DispatchQueue.main.async { self.askNext() }
             }
         }
         // NSAlert assigns key equivalents while laying out: set ours after.
@@ -299,7 +329,7 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
     }
 
     /// A tab moved to a new page: its question budget starts over.
-    func pageChanged(in webView: WKWebView) { promptsPerTab[ObjectIdentifier(webView)] = nil }
+    func pageChanged(in webView: WKWebView) { promptsPerTab.removeObject(forKey: webView) }
 
     func showInFinder(_ item: DownloadItem) {
         guard let url = item.fileURL, FileManager.default.fileExists(atPath: url.path) else { NSSound.beep(); return }

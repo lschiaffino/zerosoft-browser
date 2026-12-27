@@ -519,6 +519,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             let countable = userStarted.contains(navigationAction.navigationType) || tab.typedNavigation
                 || tab.nextNavigationCountable
             tab.nextNavigationCountable = false
+            // KVC: WebKit can hand us a nil sourceFrame despite the non-optional type.
+            let source = navigationAction.value(forKey: "sourceFrame") as? WKFrameInfo
+            tab.navigationInitiator = (source == nil || source!.isMainFrame) ? nil : source!.securityOrigin.host
             // <a download>: becomes a download (consent + quarantine); the
             // page stays. Checked before the https retry, which would
             // otherwise turn it into a page load. An http link is fetched
@@ -565,13 +568,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     }
 
     /// The site a link download asks about: the frame that has the link. A
-    /// frame with no host (sandboxed, data:, about:) asks about the tab's page
-    /// instead, so the question names a real site; consent for "" is never
-    /// stored either way.
+    /// frame with no host (sandboxed, data:, about:) gets "": it always asks
+    /// and never rides on the page's consent (an ad can nest such a frame).
     func downloadSite(_ navigationAction: WKNavigationAction, in webView: WKWebView) -> String {
-        let host = navigationAction.sourceFrame.securityOrigin.host
-        if !host.isEmpty { return host }
-        return tabs.first(where: { $0.liveWebView === webView })?.committedURL?.host ?? ""
+        (navigationAction.value(forKey: "sourceFrame") as? WKFrameInfo)?.securityOrigin.host ?? ""
     }
 
     /// `<a download>` from any frame. An http link is fetched over https
@@ -612,7 +612,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         let tab = tabs.first { $0.liveWebView === webView }
         let fileHost = navigationResponse.response.url?.host
         let typed = tab?.visitNavigation?.typed ?? false
-        let site = typed ? fileHost : (tab?.committedURL?.host ?? tab?.openerHost ?? fileHost)
+        // An iframe that sent the whole tab to a file is asked about itself.
+        let site = typed ? fileHost : (tab?.navigationInitiator ?? tab?.committedURL?.host ?? tab?.openerHost ?? fileHost)
+        tab?.navigationInitiator = nil
         // This main-frame navigation ended as a download: its history state goes.
         tab?.visitNavigation = nil
         DownloadManager.shared.track(download, site: site ?? "", webView: webView)
@@ -649,12 +651,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard let tab = tabs.first(where: { $0.liveWebView === webView }) else { return }
         tab.committedURL = webView.url
-        DownloadManager.shared.pageChanged(in: webView) // a new page gets a fresh prompt budget
         // History: web pages only (History.key drops the rest), started by
         // the user, never the result of a form POST or our start page.
         // A commit we didn't see start (shouldn't happen) is not a visit and
         // keeps the conservative POST flag.
         let visit = tab.visitNavigation.flatMap { $0.navigation === navigation ? $0 : nil }
+        // Only an address the user typed refills the tab's download-question
+        // budget (a page reloading itself can't).
+        if visit?.typed == true { DownloadManager.shared.pageChanged(in: webView) }
         tab.visitNavigation = nil
         tab.committedWasPost = visit?.post ?? tab.lastNavigationWasPost
         if let visit, visit.countable, !visit.post, !tab.showsStartPage {
@@ -703,7 +707,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             // A link click counts as a visit; a script's window.open doesn't.
             tab.nextNavigationCountable = navigationAction.navigationType == .linkActivated
             // Downloads the new tab starts are asked about for its opener.
-            tab.openerHost = navigationAction.sourceFrame.securityOrigin.host
+            tab.openerHost = (navigationAction.value(forKey: "sourceFrame") as? WKFrameInfo)?.securityOrigin.host ?? ""
             tab.load(url)
         }
         return nil

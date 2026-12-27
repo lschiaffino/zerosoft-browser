@@ -92,8 +92,34 @@ final class DownloadTest {
         click("zip")
         waitDone(count: 3) { [self] in
             check(mgr.items.first?.name == "report 2.zip", "same name again → report 2.zip, nothing overwritten (got \(mgr.items.first?.name ?? ""))")
+            hostlessFrame()
+        }
+    }
+
+    /// A sandboxed iframe has no host: it must ask even though the page's
+    /// site is allowed (an ad could nest one to ride on that consent).
+    private func hostlessFrame() {
+        controller.current?.liveWebView?.evaluateJavaScript("document.getElementById('sbx').contentWindow.postMessage('go', '*')")
+        after(1.5) { [self] in
+            let sheet = controller.window?.attachedSheet
+            check(sheet != nil, "a hostless iframe asks even on an allowed site")
+            if let sheet { controller.window?.endSheet(sheet, returnCode: .alertFirstButtonReturn) }
+            after(1.0) { [self] in
+                check(!FileManager.default.fileExists(atPath: mgr.folder.appendingPathComponent("frame.bin").path),
+                      "refused frame download wrote nothing")
+                screenshotList()
+            }
+        }
+    }
+
+    private func screenshotList() {
+        do {
             controller.showDownloads(nil)
             after(0.8) { [self] in
+                // The PNG can't show popover vibrancy offscreen; the appearance is checked directly.
+                let wantDark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+                let popDark = controller.downloadsForCapture?.0.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+                check(popDark == wantDark, "downloads list follows the \(wantDark ? "dark" : "light") appearance")
                 SelfTest.writeWindowPNG(of: controller, to: output) { [self] error in
                     check(error == nil, "screenshot \(output.lastPathComponent)")
                     print("download-test: \(failures == 0 ? "ALL PASS" : "\(failures) FAILED")")
