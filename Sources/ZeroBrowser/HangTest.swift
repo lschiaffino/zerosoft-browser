@@ -1,4 +1,5 @@
 import AppKit
+import AgentCore
 import BrowserCore
 import WebKit
 
@@ -33,7 +34,7 @@ final class HangTest {
 
     func run() {
         setvbuf(stdout, nil, _IOLBF, 0)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 160) { [weak self] in
             print("hang-test: FAIL timed out"); self?.failures += 1; self?.finish()
         }
         main = controller.current
@@ -42,7 +43,7 @@ final class HangTest {
             check(!barShown, "no bar on a page that answers")
             main.liveWebView?.takeSnapshot(with: nil) { [self] image, _ in
                 pageImage = image
-                hangStep()
+                agentSwitchStep()
             }
         }
         main.load(page)
@@ -53,6 +54,71 @@ final class HangTest {
 
     // MARK: Steps
 
+    private var agent: AgentSidebar { controller.sidebar }
+
+    /// The agent reads a busy page, the user switches tabs before it answers:
+    /// that page's content must not be shown or planned against.
+    private func agentSwitchStep() {
+        click("short") { [self] in
+            after(0.2) { [self] in
+                agent.run(instruction: "summarize this page", completion: nil)
+                controller.newTab(nil)
+                after(2.5) { [self] in
+                    check(agent.statusText == "page changed" && agent.outputText == AgentReadText.tabChanged,
+                          "agent: an answer from the tab the user left is not used (\(agent.statusText))")
+                    check(agent.lastSnapshot == nil && !agent.outputText.contains("Hang test"), "agent: nothing from that page shown or planned")
+                    controller.closeTab(nil) // back to the page
+                    after(0.5) { [self] in agentSupersedeStep() }
+                }
+            }
+        }
+    }
+
+    /// A second read replaces the first: the first still tells its caller.
+    /// Then the same tab goes to another address mid-read: not used either.
+    private func agentSupersedeStep() {
+        guard let tab = main, let other = URL(string: page.absoluteString + "?other") else { return finish() }
+        click("short") { [self] in
+            var first = false, second = false
+            agent.run(instruction: nil) { first = true }
+            agent.run(instruction: nil) { second = true }
+            check(first && !second, "agent: a replaced read calls its completion at once")
+            after(2.5) { [self] in
+                check(second && agent.lastSnapshot != nil && agent.statusText.hasPrefix("127.0.0.1"), "agent: the newer read is used (\(agent.statusText))")
+                click("short") { [self] in
+                    agent.run(instruction: "click the first button", completion: nil)
+                    tab.load(other)
+                    after(3.0) { [self] in
+                        check(agent.statusText == "page changed" && agent.lastSnapshot == nil,
+                              "agent: same tab, another address mid-read: nothing kept to plan on (\(agent.statusText))")
+                        waitLoad(tab) { [self] in agentTimeoutStep() }
+                        tab.load(page)
+                    }
+                }
+            }
+        }
+    }
+
+    /// A page busy longer than the agent waits: it says so, and the late
+    /// answer doesn't overwrite that.
+    private func agentTimeoutStep() {
+        click("slow") { [self] in
+            after(0.2) { [self] in
+                let t0 = Date()
+                agent.run(instruction: nil, completion: nil)
+                waitFor(AgentReadGate.timeout + 1.5, { self.agent.statusText == "page not responding" }) { [self] ok in
+                    let waited = Date().timeIntervalSince(t0)
+                    check(ok && waited >= AgentReadGate.timeout - 0.3, "agent: a busy page times out after \(String(format: "%.1f", waited)) s instead of hanging")
+                    check(agent.outputText.hasPrefix("127.0.0.1 isn\u{2019}t responding"), "agent: says the site isn't responding")
+                    after(2.0) { [self] in
+                        check(agent.statusText == "page not responding" && agent.lastSnapshot == nil, "agent: the late answer is dropped")
+                        hangStep()
+                    }
+                }
+            }
+        }
+    }
+
     private func hangStep() {
         hang("hang") { [self] in
             check(barShown, "a frozen page shows the bar (WebKit's check)")
@@ -62,7 +128,17 @@ final class HangTest {
             check(controller.current?.liveWebView?.isLoading == false, "nothing loading meanwhile")
             SelfTest.writeWindowPNG(of: controller, to: output, webImage: pageImage) { [self] error in
                 print("hang-test: wrote \(output.path) \(error.map { "\($0)" } ?? "")")
-                waitStep()
+                var answered = false
+                agent.run(instruction: "click the first button", completion: { answered = true })
+                check(answered && agent.statusText == "page not responding", "agent: a page known to be frozen is refused at once, no plan")
+                controller.toggleAgent(nil)
+                after(0.4) { [self] in
+                    let shot = URL(fileURLWithPath: output.deletingPathExtension().path + "-agent.png")
+                    SelfTest.writeWindowPNG(of: controller, to: shot, webImage: pageImage) { [self] _ in
+                        controller.toggleAgent(nil)
+                        after(0.3) { [self] in waitStep() }
+                    }
+                }
             }
         }
     }

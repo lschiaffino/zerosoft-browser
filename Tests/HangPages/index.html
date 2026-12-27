@@ -3,13 +3,14 @@
 <style>
   body { font: 15px -apple-system, sans-serif; margin: 0; padding: 0; }
   .b { position: absolute; left: 20px; width: 260px; height: 44px; font-size: 15px; }
-  #hang { top: 80px; } #slow { top: 140px; } #popup { top: 200px; }
-  #log { position: absolute; left: 20px; top: 270px; color: #555; }
+  #hang { top: 80px; } #slow { top: 140px; } #popup { top: 200px; } #short { top: 260px; }
+  #log { position: absolute; left: 20px; top: 330px; color: #555; }
 </style></head>
 <body>
 <button class="b" id="hang" onclick="hang()">Hang forever</button>
 <button class="b" id="slow" onclick="hang(6000)">Busy for 6 seconds</button>
 <button class="b" id="popup" onclick="window.open('/index.html?popup', 'p', 'popup,width=480,height=400')">Open a popup (same process)</button>
+<button class="b" id="short" onclick="hang(1500)">Busy for 1.5 seconds</button>
 <pre id="log">A page that freezes its tab: for (;;) {}</pre>
 <script>
   function hang(ms) { const end = ms ? Date.now() + ms : Infinity; while (Date.now() < end) {} }
