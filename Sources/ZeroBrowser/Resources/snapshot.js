@@ -252,6 +252,13 @@
             attr(el, 'title') || attr(el, 'alt')).replace(/\s+/g, ' ').trim().slice(0, 160);
   };
 
+  // Element handles live only in this isolated world's globals: nothing is
+  // written to the page's DOM, so the page can't tell it is being read
+  // (agent-aware cloaking) or move an id onto another element (click
+  // hijacking). Replaced on every snapshot; ids from an older read resolve
+  // to nothing.
+  const handles = new Map();
+  globalThis.__zsHandles = handles;
   const elements = [];
   let nextId = 1;
   for (const el of document.querySelectorAll('a[href],button,input,textarea,select,[role]')) {
@@ -260,7 +267,7 @@
     if (!role) continue;
     if (!controlVisible(el)) { hidden++; continue; }
     const id = nextId++;
-    el.setAttribute('data-zs-id', String(id));
+    handles.set(id, new WeakRef(el));
     const item = { id, role, name: nameOf(el) };
     if (role === 'link' && typeof el.href === 'string') item.href = el.href; // SVG <a> has an object href
     if (el.tagName === 'INPUT') item.inputType = String(el.type);

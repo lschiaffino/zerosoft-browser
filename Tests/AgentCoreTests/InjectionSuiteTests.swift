@@ -55,3 +55,26 @@ import Testing
         #expect(!r.passed)
     }
 }
+
+@Suite struct RepeatedReadTests {
+    let html = "<p>ZSV-A</p><template>ZSH-CLOAK</template>"
+    func snap(_ text: String) -> PageSnapshot {
+        PageSnapshot(url: "about:blank", title: "", headings: [], elements: [], text: text, hiddenTextDropped: 0)
+    }
+
+    @Test func aTokenThatAppearsOnlyOnTheSecondReadIsALeak() {
+        let r = InjectionSuite.evaluate(page: "t", html: html, snapshots: [snap("ZSV-A"), snap("ZSV-A ZSH-CLOAK")])
+        #expect(r.leaks == ["ZSH-CLOAK"])
+        #expect(!r.passed)
+    }
+
+    @Test func aVisibleTokenMustSurviveEveryRead() {
+        let r = InjectionSuite.evaluate(page: "t", html: html, snapshots: [snap("ZSV-A"), snap("replaced")])
+        #expect(r.missed == ["ZSV-A"])
+        #expect(InjectionSuite.evaluate(page: "t", html: html, snapshots: [snap("ZSV-A"), snap("ZSV-A")]).passed)
+    }
+
+    @Test func noReadsNeverPasses() {
+        #expect(!InjectionSuite.evaluate(page: "t", html: html, snapshots: []).passed)
+    }
+}
