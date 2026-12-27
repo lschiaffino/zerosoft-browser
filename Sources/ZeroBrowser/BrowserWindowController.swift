@@ -23,7 +23,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     var addressBarText: String { addressField.stringValue }
     private var closedTabs = ClosedTabStack<Tab.Closed>()
 
-    init(initialURL: URL?, initialHTML: String? = nil) {
+    /// `restoring`: a window from the saved session; its tabs come back asleep
+    /// and only the selected one loads.
+    init(initialURL: URL?, initialHTML: String? = nil, restoring: SessionSnapshot.Window? = nil) {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
@@ -35,7 +37,20 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         window.delegate = self
         buildUI()
         sidebar.provider = { [weak self] in self?.current }
-        if let initialHTML { addTab(html: initialHTML) } else { addTab(url: initialURL) }
+        if let restoring, !restoring.tabs.isEmpty {
+            for (i, entry) in restoring.tabs.enumerated() {
+                makeTab(selecting: false, restoring: Tab.Closed(index: i, url: URL(string: entry.url), title: entry.title, state: nil))
+            }
+            select(tabs[min(max(0, restoring.selected), tabs.count - 1)])
+        } else if let initialHTML { addTab(html: initialHTML) } else { addTab(url: initialURL) }
+    }
+
+    /// This window for the session file.
+    func sessionWindow() -> SessionSnapshot.Window {
+        let selected = tabs.firstIndex { $0 === current } ?? 0
+        // A POST result reloaded as a GET could repeat an action: not kept.
+        return SessionSnapshot.window(tabs: tabs.map { ($0.showsStartPage || $0.lastNavigationWasPost ? nil : $0.url, $0.title) },
+                                      selected: selected)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -140,8 +155,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         return tab
     }
 
-    private func makeTab(selecting: Bool = true, at index: Int? = nil) -> Tab {
-        let tab = Tab(dataStore: dataStore) { [weak self] wv in
+    @discardableResult
+    private func makeTab(selecting: Bool = true, at index: Int? = nil, restoring: Tab.Closed? = nil) -> Tab {
+        let tab = Tab(dataStore: dataStore, restoring: restoring) { [weak self] wv in
             wv.navigationDelegate = self
             wv.uiDelegate = self
         }
@@ -202,6 +218,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             b.widthAnchor.constraint(lessThanOrEqualToConstant: 220).isActive = true
             tabStrip.addArrangedSubview(b)
         }
+        // Every tab change (open, close, select, navigate, title) passes here.
+        SessionManager.shared.scheduleSave()
     }
 
     private func syncChrome() {
@@ -230,6 +248,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     @objc func closeTab(_ sender: Any?) {
         guard let tab = current, let i = tabs.firstIndex(where: { $0 === tab }) else { return }
+        // Closing the last tab closes the window: record it first so it can
+        // come back like any other last-closed window.
+        if tabs.count == 1 { SessionManager.shared.saveNow() }
         closedTabs.push(tab.closedSnapshot(index: i))
         tab.liveWebView?.removeFromSuperview()
         tabs.remove(at: i)
@@ -240,9 +261,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// ⌘⇧T: brings back the last closed tab of this window, history included.
     @objc func reopenClosedTab(_ sender: Any?) {
         guard let closed = closedTabs.pop() else { NSSound.beep(); return }
-        let tab = makeTab(selecting: false, at: closed.index)
-        tab.restore(from: closed)
-        select(tab)
+        select(makeTab(selecting: false, at: closed.index, restoring: closed))
     }
 
     @objc func selectNextTab(_ sender: Any?) { selectTab(offset: 1) }
@@ -349,9 +368,20 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         return nil
     }
 
+    /// Set by the app delegate to release this controller once it closes.
+    var onClose: ((BrowserWindowController) -> Void)?
+
     func windowWillClose(_ notification: Notification) {
+        let session = SessionManager.shared
+        let isLastWindow = !session.windows().contains { $0 !== self && !$0.tabs.isEmpty }
+        // Last window: save it as it is (it comes back next launch). Otherwise
+        // save at once without it, so a window closed on purpose stays closed.
+        if isLastWindow { session.saveNow() }
         tabs.forEach { $0.liveWebView?.removeFromSuperview() }
         tabs.removeAll()
+        current = nil
+        if !isLastWindow { session.saveNow() }
+        DispatchQueue.main.async { [weak self] in if let self { self.onClose?(self) } }
     }
 
     // MARK: Tab suspension

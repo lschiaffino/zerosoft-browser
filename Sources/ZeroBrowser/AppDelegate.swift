@@ -15,6 +15,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         TabSuspender.shared.start()
 
         let args = CommandLine.arguments
+        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot"].contains { args.contains($0) }
+        let sessionFile = args.firstIndex(of: "--session-file").flatMap { $0 + 1 < args.count ? URL(fileURLWithPath: args[$0 + 1]) : nil }
+        SessionManager.shared.windows = { [weak self] in self?.windows ?? [] }
+        SessionManager.shared.configure(testMode: testMode, customFile: sessionFile)
         // Test aid for light/dark screenshots: --appearance dark|light.
         if let i = args.firstIndex(of: "--appearance"), i + 1 < args.count {
             NSApp.appearance = NSAppearance(named: args[i + 1] == "dark" ? .darkAqua : .aqua)
@@ -36,17 +40,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             keyTest?.run()
         } else if let i = args.firstIndex(of: "--bench") {
             let n = (i + 1 < args.count) ? Int(args[i + 1]) ?? 1 : 1
-            let wc = BrowserWindowController(initialURL: nil, initialHTML: BenchPage.html(index: 0))
+            let benchURL = args.firstIndex(of: "--bench-url").flatMap { $0 + 1 < args.count ? URL(string: args[$0 + 1]) : nil }
+            let wc: BrowserWindowController
+            // --restore (needs --bench-url): N tabs come back from a session
+            // through the same path as a relaunch; only the selected one loads.
+            let restoring = args.contains("--restore") ? benchURL.map { Bench.session(base: $0, tabs: n) } : nil
+            if let restoring {
+                wc = BrowserWindowController(initialURL: nil, restoring: restoring)
+            } else {
+                wc = BrowserWindowController(initialURL: nil, initialHTML: BenchPage.html(index: 0))
+            }
             windows.append(wc)
             wc.showWindow(nil)
-            bench = Bench(controller: wc, tabs: n, suspendAfterLoad: args.contains("--suspend"))
+            bench = Bench(controller: wc, tabs: n, suspendAfterLoad: args.contains("--suspend"), restored: restoring != nil)
             if let s = args.firstIndex(of: "--shot"), s + 1 < args.count { bench?.shot = URL(fileURLWithPath: args[s + 1]) }
-            if let s = args.firstIndex(of: "--bench-url"), s + 1 < args.count { bench?.baseURL = URL(string: args[s + 1]) }
+            bench?.baseURL = benchURL
             bench?.run(startupMs: Bench.msSinceProcessStart())
+        } else if let session = SessionManager.shared.loadForRestore() {
+            for w in session.windows { show(BrowserWindowController(initialURL: nil, restoring: w)) }
+            if let i = args.firstIndex(of: "--session-shot"), i + 1 < args.count, let wc = windows.last {
+                SessionShot.run(controller: wc, output: URL(fileURLWithPath: args[i + 1]))
+            }
         } else {
             newWindow(nil)
         }
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        SessionManager.shared.saveNow()
     }
 
     /// ⌘1…⌘9 and ⌃Tab / ⌃⇧Tab, handled before the web view sees them (like
@@ -70,8 +92,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
-    @objc func newWindow(_ sender: Any?) {
-        let wc = BrowserWindowController(initialURL: nil)
+    @objc func newWindow(_ sender: Any?) { show(BrowserWindowController(initialURL: nil)) }
+
+    private func show(_ wc: BrowserWindowController) {
+        // Closed windows are released, with their in-memory closed-tab history.
+        wc.onClose = { [weak self] closed in self?.windows.removeAll { $0 === closed } }
         windows.append(wc)
         wc.showWindow(nil)
     }
