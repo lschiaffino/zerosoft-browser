@@ -38,9 +38,9 @@ final class HistoryTest {
         mgr.clear(since: nil)
         for _ in 0..<3 { mgr.recordVisit(URL(string: "https://github.com/"), title: "GitHub", typed: true) }
         mgr.recordVisit(URL(string: "https://github.com/swiftlang/swift"), title: "swiftlang/swift: The Swift Programming Language", typed: false)
-        mgr.recordVisit(URL(string: "https://gitlab.com/"), title: "GitLab", typed: false)
+        mgr.recordVisit(URL(string: "https://gitlab.com/"), title: "GitLab", typed: true)
         mgr.recordVisit(URL(string: "https://news.ycombinator.com/item?id=1"), title: "Show HN: a git client in 500 lines", typed: false)
-        mgr.recordVisit(URL(string: "https://example.com/"), title: "Example Domain", typed: false)
+        mgr.recordVisit(URL(string: "https://example.com/"), title: "Example Domain", typed: true)
         mgr.recordVisit(URL(string: "https://app.test/callback?code=SECRET"), title: "Signed in", typed: false)
         check(mgr.history.entries.keys.contains("https://app.test/callback") && !mgr.history.entries.keys.contains { $0.contains("SECRET") },
               "secret query parameters never enter history")
@@ -70,9 +70,16 @@ final class HistoryTest {
         check(!pageRows.contains("https://gitlab.com/") && mgr.history.entries["https://gitlab.com/"] == nil,
               "forgetting a suggestion removes it from list and history")
 
+        type("h")
+        check(field.stringValue == "github.com", "gith → github.com")
+        editor?.undoManager?.undo()
+        check("github.com".hasPrefix(field.stringValue), "⌘Z after a completion leaves a clean prefix (got \(field.stringValue))")
+        field.stringValue = ""
+        type("gith")
         editor?.doCommand(by: #selector(NSResponder.moveDown(_:)))
         check(controller.suggestions.selectedRow.map { if case .page(let e) = $0 { return e.url == "https://github.com/" } else { return false } } ?? false,
               "↓ highlights the first suggestion")
+        check(field.stringValue == "gith", "with a row highlighted the field shows only the typed text (got \(field.stringValue))")
         check(controller.current?.liveWebView?.url == urlBefore, "typing loaded nothing (no request while typing)")
 
         SelfTest.writeWindowPNG(of: controller, to: output) { [weak self] error in
@@ -108,7 +115,21 @@ final class HistoryTest {
         check(after?.visits == (before?.visits ?? 0) + 1 && after?.typed == (before?.typed ?? 0) + 1,
               "visit recorded as typed (visits \(before?.visits ?? 0)→\(after?.visits ?? 0))")
         check(after?.title == "Example Domain", "title recorded")
-        HistoryManager.shared.saveNow()
+        // A navigation the page starts by script is not a visit.
+        controller.onFinishLoad = { [weak self] _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self?.end() }
+        }
+        controller.current?.liveWebView?.evaluateJavaScript("location.href = 'https://example.com/?scripted=1'")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.end() }
+    }
+
+    private var ended = false
+    private func end() {
+        guard !ended else { return }
+        ended = true
+        check(controller.current?.liveWebView?.url?.query == "scripted=1", "script navigation happened")
+        check(HistoryManager.shared.history.entries["https://example.com/?scripted=1"] == nil, "script navigation not recorded in history")
+        HistoryManager.shared.saveNow(wait: true)
         print("history-test: \(failures == 0 ? "ALL PASS" : "\(failures) FAILED")")
         let code: Int32 = failures == 0 ? 0 : 1
         DispatchQueue.main.async { exit(code) }

@@ -173,12 +173,15 @@ public struct History: Codable, Equatable, Sendable {
     public func inlineCompletion(for query: String, now: Date) -> String? {
         let q = Self.normalizedQuery(query)
         guard !q.isEmpty, !q.contains(where: { $0.isWhitespace || $0 == "/" || $0 == "?" || $0 == "#" }) else { return nil }
+        // Only hosts the user typed or picked in the address bar at least once
+        // (Chrome's rule), scored by their best page, not the sum: a page that
+        // loops through many URLs on its host can't win the completion.
         var best: (Double, String)?
         var hostScores: [String: Double] = [:]
-        for e in entries.values {
+        for e in entries.values where e.typed > 0 {
             let h = e.host
             guard h.utf8.count > q.utf8.count, h.utf8.starts(with: q.utf8) else { continue }
-            hostScores[h, default: 0] += Self.frecency(e, now: now)
+            hostScores[h] = max(hostScores[h] ?? 0, Self.frecency(e, now: now))
         }
         for (h, s) in hostScores where best == nil || s > best!.0 || (s == best!.0 && h < best!.1) { best = (s, h) }
         guard let host = best?.1 else { return nil }
@@ -261,7 +264,24 @@ public struct History: Codable, Equatable, Sendable {
     public static func key(_ url: URL?) -> String? {
         guard let s = SessionSnapshot.persistableURL(url), var c = URLComponents(string: s) else { return nil }
         c.fragment = nil
-        return c.url?.absoluteString
+        guard let k = c.url?.absoluteString, k.utf8.count <= maxURLLength else { return nil }
+        return k
+    }
+
+    /// Longer URLs (tracking blobs, padded attacks) are not kept: 10k entries
+    /// stay a few MB.
+    public static let maxURLLength = 2048
+
+    /// The file contents, dropping the least recently visited pages until
+    /// it fits `maxFileBytes`, so the next launch never rejects it as oversized.
+    public func encodedForFile() throws -> Data {
+        var h = self
+        while true {
+            let data = try h.encoded()
+            if data.count <= Self.maxFileBytes || h.entries.isEmpty { return data }
+            let keep = h.entries.values.sorted { $0.lastVisit > $1.lastVisit }.prefix(h.entries.count * 9 / 10)
+            h.entries = Dictionary(uniqueKeysWithValues: keep.map { ($0.url, $0) })
+        }
     }
 
     public func encoded() throws -> Data { try JSONEncoder().encode(self) }

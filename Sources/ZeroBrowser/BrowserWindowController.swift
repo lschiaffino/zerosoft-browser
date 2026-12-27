@@ -192,7 +192,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             self.renderTabs()
             if tab === self.current { self.syncChrome() }
             // Titles usually arrive after the commit that recorded the visit.
-            if !tab.lastNavigationWasPost, let wv = tab.liveWebView, wv.url == tab.committedURL {
+            // updateTitle only touches a page already in history.
+            if !tab.committedWasPost, let wv = tab.liveWebView, wv.url == tab.committedURL {
                 HistoryManager.shared.updateTitle(tab.committedURL, title: wv.title)
             }
         }
@@ -366,6 +367,19 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         case #selector(NSResponder.moveDown(_:)), #selector(NSResponder.moveUp(_:)):
             guard suggestions.isShown else { return false }
             suggestions.move(selector == #selector(NSResponder.moveDown(_:)) ? 1 : -1)
+            // Never show one address while Return would open another: with a
+            // row highlighted the field shows only what was typed.
+            if suggestions.selectedRow != nil, addressField.stringValue != typedPrefix,
+               let editor = addressField.currentEditor() as? NSTextView {
+                completing = true
+                let all = NSRange(location: 0, length: (editor.string as NSString).length)
+                if editor.shouldChangeText(in: all, replacementString: typedPrefix) {
+                    editor.replaceCharacters(in: all, with: typedPrefix)
+                    editor.didChangeText()
+                }
+                completing = false
+                address.userTyped(typedPrefix)
+            }
             return true
         case #selector(NSResponder.deleteBackward(_:)), #selector(NSResponder.deleteForward(_:)):
             // ⇧⌫ on a highlighted page forgets it (Chrome's gesture).
@@ -407,8 +421,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         refreshSuggestions()
     }
 
+    private var completing = false
+
     func controlTextDidChange(_ obj: Notification) {
-        guard (obj.object as? NSTextField) === addressField else { return }
+        guard (obj.object as? NSTextField) === addressField, !completing else { return }
         let text = addressField.stringValue
         // Complete inline only when the user added text at the end (never
         // after a delete, so Delete removes the completion like Safari).
@@ -419,9 +435,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
            editor.selectedRange().location == (text as NSString).length,
            HistoryManager.shared.enabled,
            let rest = HistoryManager.shared.history.inlineCompletion(for: text, now: Date()) {
-            let full = text + rest
-            editor.string = full
-            editor.setSelectedRange(NSRange(location: (text as NSString).length, length: (rest as NSString).length))
+            // Through the text system, so ⌘Z undoes it cleanly.
+            let end = NSRange(location: (text as NSString).length, length: 0)
+            completing = true
+            if editor.shouldChangeText(in: end, replacementString: rest) {
+                editor.replaceCharacters(in: end, with: rest)
+                editor.didChangeText()
+                editor.setSelectedRange(NSRange(location: end.location, length: (rest as NSString).length))
+            }
+            completing = false
         }
         address.userTyped(addressField.stringValue)
         refreshSuggestions()
@@ -457,6 +479,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
            let tab = tabs.first(where: { $0.liveWebView === webView }) {
             tab.pendingHTTPPrompt = nil // a newer navigation supersedes a queued question
             let request = navigationAction.request
+            // A visit counts for history only if the user started it. Script
+            // navigations, meta refreshes and reloads (.other/.reload) don't,
+            // so a page can't loop through URLs to flood history or rig the
+            // address bar's completion. An in-flight countable navigation
+            // stays countable through its redirects and our https retry.
+            let userStarted: Set<WKNavigationType> = [.linkActivated, .backForward, .formSubmitted]
+            let countable = userStarted.contains(navigationAction.navigationType) || tab.typedNavigation
+                || tab.openedByLink || (tab.pendingVisit?.countable ?? false)
+            tab.openedByLink = false
             if let url = request.url, let host = url.host?.lowercased() {
                 switch HTTPSOnly.shared.policy.decide(url, upgrading: Set(tab.httpsAttempts.keys)) {
                 case .allow: break
@@ -469,6 +500,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                     }
                     // Retry over https before anything is sent in the clear.
                     tab.httpsAttempts[host] = request
+                    tab.pendingVisit = (countable, false)
                     var secureRequest = request
                     secureRequest.url = secure
                     webView.load(secureRequest)
@@ -482,6 +514,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                 }
             }
             tab.lastNavigationWasPost = request.httpMethod?.uppercased() == "POST"
+            tab.pendingVisit = (countable, tab.lastNavigationWasPost)
             if request.url?.scheme?.lowercased() != "about" { tab.showsStartPage = false }
         }
         decisionHandler(.allow)
@@ -507,11 +540,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard let tab = tabs.first(where: { $0.liveWebView === webView }) else { return }
         tab.committedURL = webView.url
-        // History: web pages only (History.key drops the rest), never the
-        // result of a form POST or our start page.
-        if !tab.lastNavigationWasPost, !tab.showsStartPage {
+        // History: web pages only (History.key drops the rest), started by
+        // the user, never the result of a form POST or our start page.
+        let visit = tab.pendingVisit
+        tab.committedWasPost = visit?.post ?? false
+        if let visit, visit.countable, !visit.post, !tab.showsStartPage {
             HistoryManager.shared.recordVisit(webView.url, title: webView.title, typed: tab.typedNavigation)
         }
+        tab.pendingVisit = nil
         tab.typedNavigation = false
         if tab === current { siteInfoPopover?.close() }
         syncChrome()
@@ -532,6 +568,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         // An https attempt we made in place of http ended. Always forget it
         // (also on Stop/cancel, so a later click tries https again); ask
         // before falling back only if plain http could plausibly work.
+        if let tab = tabs.first(where: { $0.liveWebView === webView }), tab.httpsAttempts.isEmpty {
+            // A failed or stopped load: its "typed" mark must not credit
+            // whatever commits next in this tab.
+            tab.typedNavigation = false
+            tab.pendingVisit = nil
+        }
         if let tab = tabs.first(where: { $0.liveWebView === webView }),
            let failed = (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL,
            failed.scheme?.lowercased() == "https", let host = failed.host?.lowercased(),
@@ -547,7 +589,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
-            addTab(url: url)
+            let tab = makeTab()
+            // A link click counts as a visit; a script's window.open doesn't.
+            tab.openedByLink = navigationAction.navigationType == .linkActivated
+            tab.load(url)
         }
         return nil
     }
@@ -584,6 +629,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                 tab.webView.load(request)
             } else {
                 tab.httpPromptGate.declined(host: host)
+                tab.typedNavigation = false
+                tab.pendingVisit = nil
                 if tab.url == nil { tab.load(nil) } // nothing to go back to: start page
             }
         }

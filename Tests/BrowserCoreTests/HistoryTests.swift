@@ -77,7 +77,7 @@ import Testing
         var h = History()
         h.record(u("https://www.github.com/apple/swift"), title: nil, typed: false, at: now)
         h.record(u("https://github.com/"), title: nil, typed: true, at: now)
-        h.record(u("https://gitlab.com/"), title: nil, typed: false, at: now)
+        h.record(u("https://gitlab.com/"), title: nil, typed: true, at: now)
         #expect(h.inlineCompletion(for: "git", now: now) == "hub.com")
         #expect(h.inlineCompletion(for: "GitL", now: now) == "ab.com")
         #expect(h.inlineCompletion(for: "https://www.gith", now: now) == "ub.com")
@@ -85,6 +85,36 @@ import Testing
         #expect(h.inlineCompletion(for: "github.com/ap", now: now) == nil) // paths are not completed
         #expect(h.inlineCompletion(for: "git hub", now: now) == nil)
         #expect(h.inlineCompletion(for: "hub", now: now) == nil)           // only prefixes
+    }
+
+    @Test func completionNeedsATypedHostAndCantBeWonByVolume() {
+        var h = History()
+        // A page looping through 2,000 URLs on a lookalike host, never typed.
+        for i in 0..<2000 { h.record(u("https://paypa1-secure.test/p\(i)"), title: nil, typed: false, at: now) }
+        #expect(h.inlineCompletion(for: "pay", now: now) == nil)
+        h.record(u("https://paypal.test/"), title: nil, typed: true, at: daysAgo(20))
+        #expect(h.inlineCompletion(for: "pay", now: now) == "pal.test")
+        // Even typed once, the lookalike is scored by its best page, not the sum.
+        h.record(u("https://paypa1-secure.test/p0"), title: nil, typed: true, at: daysAgo(20))
+        h.record(u("https://paypal.test/"), title: nil, typed: true, at: now)
+        #expect(h.inlineCompletion(for: "pay", now: now) == "pal.test")
+    }
+
+    @Test func longURLsAreNotKeptAndTheFileAlwaysFits() throws {
+        var h = History()
+        let long = u("https://a.test/?q=" + String(repeating: "a", count: History.maxURLLength))
+        let stored = h.record(long, title: nil, typed: false, at: now)
+        #expect(!stored)
+        // Worst case allowed: 10k entries near the URL cap still encode under maxFileBytes.
+        for i in 0..<History.maxEntries {
+            h.record(u("https://s\(i).test/?q=" + String(repeating: "b", count: History.maxURLLength - 40)),
+                     title: String(repeating: "t", count: History.maxTitleLength), typed: false, at: now.addingTimeInterval(Double(i)))
+        }
+        let data = try h.encodedForFile()
+        #expect(data.count <= History.maxFileBytes)
+        let back = try #require(History.decode(data, now: now.addingTimeInterval(1e6)))
+        #expect(back.count > 0 && back.count < h.count)
+        #expect(back.entries["https://s\(History.maxEntries - 1).test/?q=" + String(repeating: "b", count: History.maxURLLength - 40)] != nil)
     }
 
     @Test func forgettingAndRetention() {
@@ -124,12 +154,15 @@ import Testing
         }
         let clock = ContinuousClock()
         var results = 0
-        let elapsed = clock.measure {
-            for q in ["s", "si", "sit", "site1", "site12", "topic 3"] {
-                results += h.suggestions(for: q, now: now).count
-                _ = h.inlineCompletion(for: q, now: now)
+        // Best of 3 (other tests run in parallel and steal the CPU).
+        let elapsed = (0..<3).map { _ in
+            clock.measure {
+                for q in ["s", "si", "sit", "site1", "site12", "topic 3"] {
+                    results += h.suggestions(for: q, now: now).count
+                    _ = h.inlineCompletion(for: q, now: now)
+                }
             }
-        }
+        }.min()!
         let perKey = elapsed / 6
         print("history: 10k entries, per keystroke \(perKey)")
         #expect(results > 0)

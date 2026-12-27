@@ -18,8 +18,13 @@ final class HistoryManager {
     private var loaded = false
     /// Visits made before the file finished loading (replayed after).
     private var early: [(url: URL, title: String?, typed: Bool, at: Date)] = []
+    /// A Clear History issued before the file finished loading: applied to
+    /// what loads (nil date = everything), so cleared pages don't come back.
+    private var clearedBeforeLoad: Date??
     private var pending: DispatchWorkItem?
     private var dirty = false
+    /// Encoding and the fsynced write run here, off the main thread, in order.
+    private let io = DispatchQueue(label: "zerosoft.history.io", qos: .utility)
 
     static var defaultURL: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -30,6 +35,8 @@ final class HistoryManager {
         UserDefaults.standard.object(forKey: "saveHistory") as? Bool ?? true
     }
 
+    private var badFile: URL { file.deletingLastPathComponent().appendingPathComponent("history.bad.json") }
+
     /// `customFile`: `--history-file path` (tests). Test modes without one
     /// keep no history at all.
     func configure(testMode: Bool, customFile: URL?) {
@@ -38,13 +45,13 @@ final class HistoryManager {
         if testMode && realFile { enabled = false; return }
         guard Self.userWantsHistory else {
             enabled = false
-            if realFile { try? FileManager.default.removeItem(at: file) }
+            if realFile { deleteFiles() }
             return
         }
         enabled = true
         // Parsed off the main thread so a big history never delays launch.
         let url = file
-        DispatchQueue.global(qos: .utility).async {
+        io.async {
             let exists = FileManager.default.fileExists(atPath: url.path)
             let parsed = PrivateFile.read(url, maxBytes: History.maxFileBytes).flatMap { History.decode($0, now: Date()) }
             DispatchQueue.main.async { [weak self] in self?.finishLoading(parsed, fileExisted: exists) }
@@ -55,15 +62,19 @@ final class HistoryManager {
         if let parsed {
             history = parsed
         } else if fileExisted {
-            // Corrupt, oversized or newer: keep it aside, don't overwrite it.
-            let bad = file.deletingLastPathComponent().appendingPathComponent("history.bad.json")
-            try? FileManager.default.removeItem(at: bad)
-            try? FileManager.default.moveItem(at: file, to: bad)
+            // Corrupt, oversized or newer: kept aside for inspection, not overwritten.
+            try? FileManager.default.removeItem(at: badFile)
+            try? FileManager.default.moveItem(at: file, to: badFile)
             NSLog("zerosoft: history file unusable, moved to history.bad.json")
         }
         loaded = true
+        if let cleared = clearedBeforeLoad {
+            clearedBeforeLoad = nil
+            apply(clear: cleared)
+            dirty = true
+        }
         for v in early { history.record(v.url, title: v.title, typed: v.typed, at: v.at) }
-        if !early.isEmpty { early = []; changed() }
+        if dirty || !early.isEmpty { early = []; changed() }
         NotificationCenter.default.post(name: Self.didChange, object: nil)
     }
 
@@ -81,9 +92,9 @@ final class HistoryManager {
             if let i = early.lastIndex(where: { $0.url == url }) { early[i].title = title }
             return
         }
-        let before = history.entries[History.key(url) ?? ""]?.title
+        guard let key = History.key(url), let before = history.entries[key] else { return }
         history.updateTitle(url, title: title)
-        if history.entries[History.key(url) ?? ""]?.title != before { changed() }
+        if history.entries[key]?.title != before.title { changed() }
     }
 
     // MARK: Forgetting
@@ -95,9 +106,37 @@ final class HistoryManager {
 
     /// nil = everything.
     func clear(since date: Date?) {
-        early = []
-        if let date { history.removeVisits(since: date) } else { history.removeAll() }
+        if let date { early.removeAll { $0.at >= date } } else { early = [] }
+        if !loaded {
+            // Merge with an earlier pending clear: the wider one wins.
+            switch (clearedBeforeLoad, date) {
+            case (nil, _): clearedBeforeLoad = .some(date)
+            case (.some(let old)?, let new?): clearedBeforeLoad = .some(min(old, new))
+            default: clearedBeforeLoad = .some(nil)
+            }
+            if date == nil { deleteFiles() }
+            return
+        }
+        apply(clear: date)
         changed(saveNow: true)
+    }
+
+    private func apply(clear date: Date?) {
+        if let date {
+            history.removeVisits(since: date)
+        } else {
+            history.removeAll()
+            // The set-aside copy of an unreadable file is history too.
+            try? FileManager.default.removeItem(at: badFile)
+        }
+    }
+
+    private func deleteFiles() {
+        let (f, bad) = (file, badFile)
+        io.async {
+            try? FileManager.default.removeItem(at: f)
+            try? FileManager.default.removeItem(at: bad)
+        }
     }
 
     // MARK: Saving
@@ -114,16 +153,22 @@ final class HistoryManager {
         DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: work)
     }
 
-    func saveNow() {
+    /// Writes in the background; `wait` (app quit) blocks until it is on disk.
+    func saveNow(wait: Bool = false) {
         pending?.cancel(); pending = nil
-        guard enabled, loaded, dirty else { return }
-        dirty = false
-        if history.isEmpty { try? FileManager.default.removeItem(at: file); return }
-        do {
-            try PrivateFile.write(try history.encoded(), to: file)
-        } catch {
-            NSLog("zerosoft: history save failed: \(error.localizedDescription)")
+        if enabled, loaded, dirty {
+            dirty = false
+            let snapshot = history, url = file // a value copy: safe to hand off
+            io.async {
+                if snapshot.isEmpty { try? FileManager.default.removeItem(at: url); return }
+                do {
+                    try PrivateFile.write(try snapshot.encodedForFile(), to: url)
+                } catch {
+                    NSLog("zerosoft: history save failed: \(error.localizedDescription)")
+                }
+            }
         }
+        if wait { io.sync {} }
     }
 }
 
@@ -147,7 +192,9 @@ final class HistoryMenu: NSObject, NSMenuDelegate {
         return menu
     }
 
-    func menuNeedsUpdate(_ menu: NSMenu) {
+    /// Filled only when the menu actually opens (menuNeedsUpdate also runs
+    /// on every key equivalent lookup, e.g. each ⌘[).
+    func menuWillOpen(_ menu: NSMenu) {
         while menu.items.count > fixedItems { menu.removeItem(at: fixedItems) }
         let mgr = HistoryManager.shared
         guard mgr.enabled else {
