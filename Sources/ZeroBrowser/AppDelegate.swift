@@ -4,9 +4,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var windows: [BrowserWindowController] = []
     var selfTest: SelfTest?
     var bench: Bench?
+    var keyTest: KeyTest?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.build()
+        installTabKeyMonitor()
         ContentBlocker.shared.prepare()
         TabSuspender.shared.windows = { [weak self] in self?.windows.filter { !$0.tabs.isEmpty } ?? [] } // includes minimized windows
         TabSuspender.shared.start()
@@ -24,6 +26,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             wc.showWindow(nil)
             selfTest = SelfTest(controller: wc, output: out)
             selfTest?.run()
+        } else if let i = args.firstIndex(of: "--keytest"), i + 1 < args.count {
+            let wc = BrowserWindowController(initialURL: nil, initialHTML: BenchPage.html(index: 0))
+            windows.append(wc)
+            wc.showWindow(nil)
+            let url = (i + 2 < args.count) ? URL(string: args[i + 2]) : nil
+            keyTest = KeyTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), url: url)
+            keyTest?.run()
         } else if let i = args.firstIndex(of: "--bench") {
             let n = (i + 1 < args.count) ? Int(args[i + 1]) ?? 1 : 1
             let wc = BrowserWindowController(initialURL: nil, initialHTML: BenchPage.html(index: 0))
@@ -37,6 +46,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             newWindow(nil)
         }
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// ⌘1…⌘9 and ⌃Tab / ⌃⇧Tab, handled before the web view sees them (like
+    /// Safari and Chrome) without nine extra menu items.
+    private func installTabKeyMonitor() {
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard let wc = NSApp.keyWindow?.windowController as? BrowserWindowController else { return event }
+            return Self.handleTabKey(event, in: wc) ? nil : event
+        }
+    }
+
+    /// True if `event` was a tab-switching shortcut and was handled.
+    static func handleTabKey(_ event: NSEvent, in wc: BrowserWindowController) -> Bool {
+        let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if mods == .command, let c = event.charactersIgnoringModifiers, c.count == 1,
+           let digit = Int(c), (1...9).contains(digit) {
+            wc.selectTab(digit: digit); return true
+        }
+        if event.keyCode == 48 /* Tab */, mods == .control || mods == [.control, .shift] {
+            wc.selectTab(offset: mods.contains(.shift) ? -1 : 1); return true
+        }
+        return false
     }
 
     @objc func newWindow(_ sender: Any?) {
@@ -66,6 +97,7 @@ enum MainMenu {
         file.addItem(withTitle: "New Tab", action: #selector(BrowserWindowController.newTab(_:)), keyEquivalent: "t")
         file.addItem(withTitle: "Open Location…", action: #selector(BrowserWindowController.focusAddressBar(_:)), keyEquivalent: "l")
         file.addItem(withTitle: "Close Tab", action: #selector(BrowserWindowController.closeTab(_:)), keyEquivalent: "w")
+        file.addItem(withTitle: "Reopen Closed Tab", action: #selector(BrowserWindowController.reopenClosedTab(_:)), keyEquivalent: "T")
         fileItem.submenu = file
 
         let editItem = NSMenuItem(); main.addItem(editItem)
@@ -88,6 +120,15 @@ enum MainMenu {
         view.addItem(.separator())
         view.addItem(withTitle: "Sleep Background Tabs", action: #selector(BrowserWindowController.suspendBackgroundTabsNow(_:)), keyEquivalent: "")
         viewItem.submenu = view
+
+        let windowItem = NSMenuItem(); main.addItem(windowItem)
+        let win = NSMenu(title: "Window")
+        win.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        win.addItem(.separator())
+        win.addItem(withTitle: "Show Previous Tab", action: #selector(BrowserWindowController.selectPreviousTab(_:)), keyEquivalent: "{")
+        win.addItem(withTitle: "Show Next Tab", action: #selector(BrowserWindowController.selectNextTab(_:)), keyEquivalent: "}")
+        windowItem.submenu = win
+        NSApp.windowsMenu = win
 
         return main
     }

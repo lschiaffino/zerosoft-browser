@@ -129,6 +129,32 @@ final class Tab: NSObject {
         completion?(true)
     }
 
+    /// What ⌘⇧T needs to bring a closed tab back, history included.
+    struct Closed {
+        let url: URL?
+        let title: String?
+        let state: Any?
+    }
+
+    /// Captures this tab for "Reopen Closed Tab" (kept in memory only).
+    func closedSnapshot() -> Closed {
+        if let wv = liveWebView { return Closed(url: wv.url, title: wv.title, state: wv.interactionState) }
+        return Closed(url: savedURL, title: savedTitle, state: savedState)
+    }
+
+    /// Turns a fresh tab into a sleeping copy of a closed one; selecting it
+    /// resumes it through the normal path.
+    func restore(from closed: Closed) {
+        observations = []
+        liveWebView?.navigationDelegate = nil
+        liveWebView?.uiDelegate = nil
+        liveWebView?.removeFromSuperview()
+        liveWebView = nil
+        savedURL = closed.url
+        savedTitle = closed.title
+        savedState = closed.state
+    }
+
     @discardableResult
     private func resume() -> WKWebView {
         let wv = makeWebView()
