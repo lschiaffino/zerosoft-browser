@@ -1,0 +1,30 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Dialog test page</title>
+<style>:root{color-scheme:light dark} body{font:15px -apple-system,sans-serif;margin:40px} input{display:block;margin:8px 0}</style>
+</head><body>
+<h1>Dialogs and file uploads</h1>
+<p>Test page for <code>ZeroBrowser --dialog-test</code>. Results go to <code>window.log</code>.</p>
+<label>One file <input type="file" id="one"></label>
+<label>Many files <input type="file" id="many" multiple></label>
+<label>A folder <input type="file" id="dir" webkitdirectory></label>
+<iframe id="frame" width="400" height="80"></iframe>
+<script>
+window.log = [];
+// Runs a dialog after the current task, so the test's evaluateJavaScript returns at once.
+function run(kind, msg, def) {
+  setTimeout(() => {
+    let r = kind === 'alert' ? alert(msg) : kind === 'confirm' ? confirm(msg) : prompt(msg, def);
+    log.push([kind, r === undefined ? 'undefined' : r]);
+  }, 0);
+}
+for (const id of ['one', 'many', 'dir']) {
+  const el = document.getElementById(id);
+  el.addEventListener('change', () => log.push(['files', id, [...el.files].map(f => f.webkitRelativePath || f.name).sort().join(',')]));
+  el.addEventListener('cancel', () => log.push(['cancel', id]));
+}
+// The frame is another origin: localhost instead of 127.0.0.1, same port.
+document.getElementById('frame').src = 'http://localhost:' + location.port + '/frame.html';
+addEventListener('message', e => { if (Array.isArray(e.data)) log.push(e.data); });
+function askFrame(msg) { document.getElementById('frame').contentWindow.postMessage(msg, '*'); }
+</script>
+</body></html>

@@ -32,8 +32,9 @@ Swift + AppKit + WKWebView. Private repo, not released.
   host declined once is not asked again in that tab, and a tab stops asking
   after 3 declines, so a page can't nag you into Continue. Local hosts
   (localhost, private IPs, .local, intranet names) are exempt. Subframes and
-  subresources of an allowed http page are not covered yet (WebKit still
-  blocks active mixed content on https pages).
+  subresources of an allowed http page are not covered yet. On https pages,
+  WebKit itself blocks active mixed content and, on macOS 26, upgrades
+  passive content such as images to https.
   `defaults write ZeroBrowser httpsOnly -bool false` turns it off.
 - Site security in the address bar: a lock for https, a red "Not Secure" for
   plain http on public hosts (and `data:` / opaque `blob:` pages), a
@@ -99,6 +100,21 @@ Swift + AppKit + WKWebView. Private repo, not released.
   off-page text is not counted. It stops at 1000 matches ("1 of 1000+"). Typing waits 120 ms
   between keys before it searches. Searches are not saved. Not yet: text
   inside iframes and in form fields.
+- Page dialogs and file uploads. `alert`, `confirm` and `prompt` open as a
+  sheet on their tab. The browser writes the title from the frame's origin
+  ("bank.test says", or "An embedded page on ads.test says" for an iframe), so
+  an ad can't speak as the page. The page's text is cleaned: no bidi overrides
+  or zero-width characters (used to hide or reorder fake phone numbers), at
+  most 25 lines and 1500 characters. Only the tab in front can show a dialog;
+  a background tab gets the cancelled answer. From the second dialog on, "Don't
+  allow more dialogs from this page" silences the tab until you type an
+  address (reloads, redirects and hops to other subdomains stay silent), and
+  that site for the rest of the tab's life. After 20 dialogs without a typed
+  address the rest are cancelled anyway. Tech-support scam loops end there.
+  ⌘W and the tab shortcuts work under a dialog. `<input type=file>` opens the
+  system open panel as a sheet that names the site asking. A folder upload
+  (`webkitdirectory`) first asks "Upload N files to site?", with Cancel as the
+  default.
 - Built-in tracker/ad blocking: a starter list compiled to `WKContentRuleList`
   (runs inside WebKit; first page load waits for the rules)
 - Agent sidebar (⌘E): reads a snapshot of the current tab from an isolated
