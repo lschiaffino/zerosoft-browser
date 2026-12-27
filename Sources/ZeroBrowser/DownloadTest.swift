@@ -48,12 +48,16 @@ final class DownloadTest {
         after(1.5) { [self] in
             let sheet = controller.window?.attachedSheet
             check(sheet != nil && mgr.hasPendingQuestion, "first download from the site asks first (native sheet)")
+            let buttons = Self.buttons(in: sheet?.contentView)
+            let allow = buttons.first { $0.title == "Allow" }, deny = buttons.first { $0.title == "Don\u{2019}t Allow" }
+            check(allow?.keyEquivalent == "" && deny?.keyEquivalent == "\r", "Return means Don\u{2019}t Allow; Allow has no key (\(buttons.map { "\($0.title)=\($0.keyEquivalent.unicodeScalars.map { $0.value })" }))")
             check(!FileManager.default.fileExists(atPath: mgr.folder.appendingPathComponent("report.zip").path)
                   && !FileManager.default.fileExists(atPath: mgr.folder.appendingPathComponent("report.zip.zsdownload").path),
                   "nothing is written before the answer")
             let sheetShot = output.deletingPathExtension().appendingPathExtension("sheet.png")
             SelfTest.writeWindowPNG(of: controller, to: sheetShot) { [self] _ in
-                if let sheet { controller.window?.endSheet(sheet, returnCode: .alertFirstButtonReturn) }
+                // "Allow" is the second button ("Don't Allow" is the default).
+                if let sheet { controller.window?.endSheet(sheet, returnCode: .alertSecondButtonReturn) }
                 waitDone(count: 1) { [self] in afterFirst() }
             }
         }
@@ -110,6 +114,11 @@ final class DownloadTest {
     }
 
     private func after(_ s: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + s, execute: f) }
+
+    static func buttons(in view: NSView?) -> [NSButton] {
+        guard let view else { return [] }
+        return (view as? NSButton).map { [$0] } ?? view.subviews.flatMap { buttons(in: $0) }
+    }
 
     static func quarantine(_ url: URL) -> String? {
         let n = getxattr(url.path, "com.apple.quarantine", nil, 0, 0, 0)

@@ -23,22 +23,38 @@ public enum DownloadNaming {
         // Only the last path component: "../../x" and "a\\b" can't escape.
         if let last = name.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last { name = String(last) } else { name = "" }
         var out = String.UnicodeScalarView()
+        var lastWasSpace = false
         for s in name.unicodeScalars {
             if isBanned(s) { continue }
+            // Runs of spaces collapse: "invoice.pdf      .command" can't push
+            // the real extension out of sight in a truncated list.
+            let space = s.properties.isWhitespace
+            if space { if lastWasSpace { continue }; out.append(" "); lastWasSpace = true; continue }
+            lastWasSpace = false
             out.append(s == ":" ? "-" : s)
         }
-        name = String(out).trimmingCharacters(in: .whitespacesAndNewlines)
-        while name.hasPrefix(".") || name.hasPrefix("-") { name.removeFirst() }
-        while name.hasSuffix(".") { name.removeLast() }
-        name = name.trimmingCharacters(in: .whitespaces)
+        name = String(out)
+        // Repeated until stable: ". .bashrc" must not end up as ".bashrc".
+        var previous = ""
+        while name != previous {
+            previous = name
+            name = name.trimmingCharacters(in: .whitespaces)
+            while name.hasPrefix(".") || name.hasPrefix("-") { name.removeFirst() }
+            while name.hasSuffix(".") { name.removeLast() }
+        }
         return name.isEmpty ? nil : name
     }
 
+    /// Controls, every invisible formatting character (bidi marks and
+    /// overrides, zero-width, soft hyphen, tag characters: Unicode Cf),
+    /// line/paragraph separators, and invisible "filler" letters.
     static func isBanned(_ c: Unicode.Scalar) -> Bool {
+        switch c.properties.generalCategory {
+        case .control, .format, .lineSeparator, .paragraphSeparator, .unassigned, .privateUse, .surrogate: return true
+        default: break
+        }
         switch c.value {
-        case 0x00...0x1F, 0x7F...0x9F: return true
-        case 0x200B...0x200F, 0x202A...0x202E, 0x2060...0x2064, 0x2066...0x2069, 0xFEFF: return true
-        case 0xE0000...0xE007F: return true
+        case 0x115F, 0x1160, 0x180E, 0x3164, 0xFFA0, 0x2800: return true
         default: return false
         }
     }
@@ -88,18 +104,43 @@ public struct DownloadConsent: Sendable {
 
     public init() {}
 
-    /// Key for a download's origin: the page that started it, else the
-    /// file's own host. Local pages (no host) use "".
+    /// Normalized site key: lowercased host without a trailing dot
+    /// ("Evil.com." and "evil.com" are one site). "" for pages without a host.
+    public static func normalize(_ host: String?) -> String {
+        var h = (host ?? "").lowercased()
+        while h.hasSuffix(".") { h.removeLast() }
+        return h
+    }
+
+    /// Key for a download's origin: the frame or page that started it, else
+    /// the file's own host.
     public static func site(page: URL?, file: URL?) -> String {
-        (page?.host ?? file?.host ?? "").lowercased()
+        normalize(page?.host ?? file?.host)
+    }
+
+    /// Last two labels ("a1.evil.com" → "evil.com"); an IP stays whole. Used
+    /// only for refusals, so one "Don't Allow" covers a site's subdomains
+    /// (never for grants: "co.uk" must not be allowed wholesale).
+    static func refusalKey(_ site: String) -> String {
+        if site.contains(":") || site.split(separator: ".").allSatisfy({ $0.allSatisfy(\.isNumber) }) { return site }
+        let labels = site.split(separator: ".")
+        return labels.count <= 2 ? site : labels.suffix(2).joined(separator: ".")
     }
 
     public func decide(site: String) -> Decision {
-        if allowed.contains(site) { return .allow }
-        if denied.contains(site) { return .deny }
+        let s = Self.normalize(site)
+        if denied.contains(s) || denied.contains(Self.refusalKey(s)) { return .deny }
+        if allowed.contains(s) { return .allow }
         return .ask
     }
 
-    public mutating func allow(_ site: String) { allowed.insert(site); denied.remove(site) }
-    public mutating func deny(_ site: String) { denied.insert(site); allowed.remove(site) }
+    public mutating func allow(_ site: String) {
+        let s = Self.normalize(site)
+        allowed.insert(s); denied.remove(s); denied.remove(Self.refusalKey(s))
+    }
+
+    public mutating func deny(_ site: String) {
+        let s = Self.normalize(site)
+        denied.insert(s); denied.insert(Self.refusalKey(s)); allowed.remove(s)
+    }
 }

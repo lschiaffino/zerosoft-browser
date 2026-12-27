@@ -104,6 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         SessionManager.shared.saveNow()
         HistoryManager.shared.saveNow(wait: true)
+        DownloadManager.shared.cancelAll()
     }
 
     /// ⌘1…⌘9 and ⌃Tab / ⌃⇧Tab, handled before the web view sees them (like

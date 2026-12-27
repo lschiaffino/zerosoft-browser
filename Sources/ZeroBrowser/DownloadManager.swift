@@ -7,20 +7,23 @@ import WebKit
 /// is written to disk).
 final class DownloadItem {
     enum State: Equatable { case waiting, downloading, done, failed(String), cancelled }
+    /// Consent key: the frame or page that started the download.
+    let site: String
     fileprivate(set) var sourceURL: URL?
-    let pageURL: URL?
     fileprivate(set) var name = ""
     fileprivate(set) var state = State.waiting
     fileprivate(set) var fraction = 0.0
     fileprivate(set) var bytes: Int64 = 0
-    /// Where WebKit writes while downloading ("name.zsdownload"), then the
-    /// final file once it is quarantined and renamed.
+    /// While downloading: a private temporary folder (not ~/Downloads), so an
+    /// unquarantined partial file is never where the user could open it.
     fileprivate(set) var partURL: URL?
     fileprivate(set) var fileURL: URL?
     fileprivate weak var download: WKDownload?
+    fileprivate weak var webView: WKWebView?
     fileprivate var observation: NSKeyValueObservation?
+    fileprivate var pendingHandler: ((URL?) -> Void)?
 
-    init(source: URL?, page: URL?) { sourceURL = source; pageURL = page }
+    init(site: String, source: URL?, webView: WKWebView?) { self.site = site; sourceURL = source; self.webView = webView }
 }
 
 /// Downloads: every file goes to ~/Downloads under a sanitized, unique name,
@@ -29,27 +32,43 @@ final class DownloadItem {
 final class DownloadManager: NSObject, WKDownloadDelegate {
     static let shared = DownloadManager()
     static let didChange = Notification.Name("ZeroDownloadsDidChange")
-    static let partExtension = "zsdownload"
+    /// At most this many consent questions per tab, and queued downloads
+    /// overall, so a page can't nag or pile up work.
+    static let maxPromptsPerTab = 3
+    static let maxWaiting = 20
 
     /// `--downloads-dir` in tests.
     var folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+    /// The list (finished ones are trimmed; running ones never are).
     private(set) var items: [DownloadItem] = []
+    /// Every running or waiting download, never trimmed: a finishing
+    /// download always finds its item (quarantine, rename, cleanup).
+    private var active: [ObjectIdentifier: DownloadItem] = [:]
     private var consent = DownloadConsent()
-    /// Destination callbacks waiting for the user's answer, per site (one sheet per site).
-    private var waiting: [String: [(WKDownload, URLResponse, String, (URL?) -> Void)]] = [:]
+    private var asking: String?
+    private var promptsPerTab: [ObjectIdentifier: Int] = [:]
     private var lastNotify = Date.distantPast
     private var notifyScheduled = false
 
-    func track(_ download: WKDownload, page: URL?) {
+    /// The site in a question that is currently on screen (test aid).
+    var hasPendingQuestion: Bool { asking != nil }
+
+    func track(_ download: WKDownload, site: String, webView: WKWebView?) {
         download.delegate = self
-        let item = DownloadItem(source: download.originalRequest?.url, page: page)
+        let item = DownloadItem(site: DownloadConsent.normalize(site), source: download.originalRequest?.url, webView: webView)
         item.download = download
-        items.insert(item, at: 0)
-        if items.count > 100 { items.removeLast(items.count - 100) }
-        notify()
+        active[ObjectIdentifier(download)] = item
     }
 
-    private func item(for download: WKDownload) -> DownloadItem? { items.first { $0.download === download } }
+    private func item(for download: WKDownload) -> DownloadItem? { active[ObjectIdentifier(download)] }
+
+    private func show(_ item: DownloadItem) {
+        guard !items.contains(where: { $0 === item }) else { return }
+        items.insert(item, at: 0)
+        // Only finished entries are dropped from the list.
+        while items.count > 100, let i = items.lastIndex(where: { $0.state != .downloading && $0.state != .waiting }) { items.remove(at: i) }
+        notify()
+    }
 
     // MARK: WKDownloadDelegate
 
@@ -57,65 +76,113 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
                   completionHandler: @escaping (URL?) -> Void) {
         guard let item = item(for: download) else { completionHandler(nil); return }
         if let u = response.url { item.sourceURL = u } // the final URL, after redirects
-        let site = DownloadConsent.site(page: item.pageURL, file: item.sourceURL)
-        switch consent.decide(site: site) {
+        item.name = DownloadNaming.sanitize(suggestedFilename, url: item.sourceURL)
+        // HTTPS-only covers downloads too: no installer over cleartext.
+        if let u = item.sourceURL, !Self.secureEnough(u) {
+            fail(item, "Not downloaded: the connection isn\u{2019}t secure (HTTP)")
+            completionHandler(nil)
+            return
+        }
+        switch consent.decide(site: item.site) {
         case .allow:
-            completionHandler(destination(for: item, response: response, suggested: suggestedFilename))
+            completionHandler(destination(for: item))
         case .deny:
-            finish(item, .cancelled)
+            drop(item)
             completionHandler(nil)
         case .ask:
-            let first = waiting[site] == nil
-            waiting[site, default: []].append((download, response, suggestedFilename, completionHandler))
-            if first { ask(site: site, window: download.webView?.window, file: DownloadNaming.sanitize(suggestedFilename, url: response.url)) }
+            let tab = item.webView.map(ObjectIdentifier.init)
+            let queued = active.values.filter { $0.pendingHandler != nil }
+            let alreadyQueued = queued.contains { $0.site == item.site && $0.webView === item.webView }
+            if queued.count >= Self.maxWaiting
+                || (!alreadyQueued && (tab.map { promptsPerTab[$0, default: 0] } ?? 0) >= Self.maxPromptsPerTab) {
+                drop(item)
+                completionHandler(nil)
+                return
+            }
+            item.pendingHandler = completionHandler
+            show(item)
+            askNext()
         }
     }
 
-    /// Native sheet (a page can't draw or click it): "Allow downloads on site?".
-    private func ask(site: String, window: NSWindow?, file: String) {
+    /// Plain-http files are refused unless HTTPS-only would load that host
+    /// over http anyway (local hosts, an exception the user granted).
+    static func secureEnough(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "http" else { return true }
+        if case .allow = HTTPSOnly.shared.policy.decide(url, upgrading: []) { return true }
+        return false
+    }
+
+    /// Shows the next consent question, only over the tab that asked while it
+    /// is the current tab of its window and no other sheet is up (a
+    /// background tab can't put its question over the page you're looking
+    /// at). Called again on tab switches and after each answer.
+    func askNext() {
+        guard asking == nil else { return }
+        // Downloads whose tab is gone are dropped.
+        for item in active.values where item.pendingHandler != nil && item.webView == nil {
+            let h = item.pendingHandler; item.pendingHandler = nil
+            drop(item); h?(nil)
+        }
+        let candidates = active.values.filter { $0.pendingHandler != nil }
+        guard let item = candidates.first(where: { Self.isFrontTab($0.webView) }),
+              let webView = item.webView, let window = webView.window, window.attachedSheet == nil else { return }
+        let site = item.site
+        asking = site
+        promptsPerTab[ObjectIdentifier(webView), default: 0] += 1
         let alert = NSAlert()
         alert.messageText = site.isEmpty ? "Allow downloads from this page?" : "Allow downloads on \u{201C}\(site)\u{201D}?"
-        alert.informativeText = "The site wants to save \u{201C}\(file)\u{201D} to your Downloads folder. Files are never opened automatically, and macOS checks apps and installers before they first open. Your answer lasts until you quit."
-        alert.addButton(withTitle: "Allow")
-        alert.addButton(withTitle: "Don\u{2019}t Allow")
-        let answer: (NSApplication.ModalResponse) -> Void = { [weak self] response in
-            self?.answer(site: site, allow: response == .alertFirstButtonReturn)
+        alert.informativeText = "The site wants to save \u{201C}\(item.name)\u{201D} to your Downloads folder. Files are never opened automatically, and macOS checks apps and installers before they first open. Your answer lasts until you quit."
+        // "Don't Allow" is the default: a Return the page times to land
+        // while you type can't grant it. Allow is briefly disabled too.
+        let deny = alert.addButton(withTitle: "Don\u{2019}t Allow")
+        deny.keyEquivalent = "\r" // AppKit gives "Don't…" titles no Return key by default
+        let allow = alert.addButton(withTitle: "Allow")
+        allow.keyEquivalent = ""
+        allow.isEnabled = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { allow.isEnabled = true }
+        alert.beginSheetModal(for: window) { [weak self] response in
+            self?.answer(site: site, allow: response == .alertSecondButtonReturn)
         }
-        if let window, window.attachedSheet == nil {
-            alert.beginSheetModal(for: window, completionHandler: answer)
-        } else {
-            answer(alert.runModal())
-        }
+        // NSAlert assigns key equivalents while laying out: set ours after.
+        deny.keyEquivalent = "\r"
+        allow.keyEquivalent = ""
+    }
+
+    static func isFrontTab(_ webView: WKWebView?) -> Bool {
+        guard let webView, let wc = webView.window?.windowController as? BrowserWindowController else { return false }
+        return wc.current?.liveWebView === webView
     }
 
     private func answer(site: String, allow: Bool) {
+        asking = nil
         if allow { consent.allow(site) } else { consent.deny(site) }
-        for (download, response, suggested, handler) in waiting.removeValue(forKey: site) ?? [] {
-            guard let item = item(for: download) else { handler(nil); continue }
-            if allow {
-                handler(destination(for: item, response: response, suggested: suggested))
+        for item in active.values where item.pendingHandler != nil && consent.decide(site: item.site) != .ask {
+            let handler = item.pendingHandler!
+            item.pendingHandler = nil
+            if consent.decide(site: item.site) == .allow, item.state == .waiting {
+                handler(destination(for: item))
             } else {
-                finish(item, .cancelled)
+                drop(item)
                 handler(nil)
             }
         }
+        askNext()
     }
 
-    /// A unique, sanitized name; WebKit writes to "name.zsdownload" until done.
-    private func destination(for item: DownloadItem, response: URLResponse, suggested: String) -> URL? {
-        let fm = FileManager.default
-        try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        let name = DownloadNaming.unique(DownloadNaming.sanitize(suggested, url: response.url ?? item.sourceURL)) { [folder, items] n in
-            fm.fileExists(atPath: folder.appendingPathComponent(n).path)
-                || fm.fileExists(atPath: folder.appendingPathComponent(n + "." + Self.partExtension).path)
-                || items.contains { $0.name == n && ($0.state == .downloading || $0.state == .waiting) && $0.partURL != nil }
-        }
-        let part = folder.appendingPathComponent(name + "." + Self.partExtension)
-        item.name = name
+    private lazy var partialFolder: URL? = {
+        // A private temporary folder on the same volume as the destination.
+        try? FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: folder, create: true)
+    }()
+
+    private func destination(for item: DownloadItem) -> URL? {
+        guard let dir = partialFolder else { fail(item, "No temporary folder"); return nil }
+        let part = dir.appendingPathComponent(UUID().uuidString + ".zsdownload")
         item.partURL = part
         item.state = .downloading
+        show(item)
         if let download = item.download {
-            item.observation = download.progress.observe(\.fractionCompleted) { [weak self, weak item] p, _ in
+            item.observation = download.progress.observe(\.completedUnitCount) { [weak self, weak item] p, _ in
                 DispatchQueue.main.async {
                     item?.fraction = p.fractionCompleted
                     item?.bytes = p.completedUnitCount
@@ -128,46 +195,61 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
     }
 
     func downloadDidFinish(_ download: WKDownload) {
-        guard let item = item(for: download), let part = item.partURL else { return }
+        guard let item = active.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        guard let part = item.partURL else { return }
+        guard item.state == .downloading else { try? FileManager.default.removeItem(at: part); return } // cancelled meanwhile
+        let fm = FileManager.default
         do {
             try Self.quarantine(part)
-            let fm = FileManager.default
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
             let final = DownloadNaming.unique(item.name) { fm.fileExists(atPath: self.folder.appendingPathComponent($0).path) }
-            let dest = folder.appendingPathComponent(final)
+            var dest = folder.appendingPathComponent(final)
             try fm.moveItem(at: part, to: dest)
+            var v = URLResourceValues()
+            v.hasHiddenExtension = false // Finder shows the real extension
+            try? dest.setResourceValues(v)
             item.name = final
             item.fileURL = dest
             item.fraction = 1
+            item.bytes = ((try? fm.attributesOfItem(atPath: dest.path))?[.size] as? Int64) ?? item.bytes
             finish(item, .done)
         } catch {
             // Never leave an unquarantined file behind.
-            try? FileManager.default.removeItem(at: part)
+            try? fm.removeItem(at: part)
             finish(item, .failed(error.localizedDescription))
         }
     }
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
-        guard let item = item(for: download) else { return }
+        guard let item = active.removeValue(forKey: ObjectIdentifier(download)) else { return }
         if let part = item.partURL { try? FileManager.default.removeItem(at: part) }
-        if item.state != .cancelled { finish(item, .failed(error.localizedDescription)) }
+        if item.state == .downloading || item.state == .waiting { finish(item, .failed(error.localizedDescription)) }
     }
 
-    /// Redirects during a download are allowed only to http(s).
+    /// Redirects: http(s) only, and HTTPS-only applies (no https → http hop).
     func download(_ download: WKDownload, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                   decisionHandler: @escaping (WKDownload.RedirectPolicy) -> Void) {
-        let scheme = request.url?.scheme?.lowercased()
-        decisionHandler(scheme == "https" || scheme == "http" ? .allow : .cancel)
+        guard let url = request.url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""), Self.secureEnough(url) else {
+            decisionHandler(.cancel); return
+        }
+        decisionHandler(.allow)
     }
 
     // MARK: Actions
 
     func cancel(_ item: DownloadItem) {
         guard item.state == .downloading || item.state == .waiting else { return }
+        if let handler = item.pendingHandler { item.pendingHandler = nil; handler(nil) }
         finish(item, .cancelled)
-        item.download?.cancel { _ in
-            DispatchQueue.main.async { if let part = item.partURL { try? FileManager.default.removeItem(at: part) } }
+        if let d = item.download {
+            active[ObjectIdentifier(d)] = nil
+            d.cancel { _ in }
         }
+        if let part = item.partURL { try? FileManager.default.removeItem(at: part) }
     }
+
+    /// App quit: running downloads stop and their partial files go.
+    func cancelAll() { for item in Array(active.values) { cancel(item) } }
 
     func showInFinder(_ item: DownloadItem) {
         guard let url = item.fileURL, FileManager.default.fileExists(atPath: url.path) else { NSSound.beep(); return }
@@ -177,6 +259,21 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
     func clearFinished() {
         items.removeAll { $0.state != .downloading && $0.state != .waiting }
         notify()
+    }
+
+    /// A refused or over-limit download: not listed at all (a page can't
+    /// fill the list), just forgotten.
+    private func drop(_ item: DownloadItem) {
+        if let d = item.download { active[ObjectIdentifier(d)] = nil }
+        item.state = .cancelled
+        items.removeAll { $0 === item }
+        notify()
+    }
+
+    private func fail(_ item: DownloadItem, _ why: String) {
+        if let d = item.download { active[ObjectIdentifier(d)] = nil }
+        show(item)
+        finish(item, .failed(why))
     }
 
     private func finish(_ item: DownloadItem, _ state: DownloadItem.State) {
@@ -221,7 +318,4 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
         try u.setResourceValues(values)
         guard getxattr(url.path, "com.apple.quarantine", nil, 0, 0, 0) > 0 else { throw CocoaError(.fileWriteUnknown) }
     }
-
-    /// Test aid: answers a pending consent question.
-    var hasPendingQuestion: Bool { !waiting.isEmpty }
 }

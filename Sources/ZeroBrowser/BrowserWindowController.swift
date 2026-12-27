@@ -16,6 +16,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// Shown once there is a download; opens the downloads list (⌥⌘L).
     private let downloadsButton = BrowserWindowController.iconButton("arrow.down.circle", "Downloads (⌥⌘L)")
     private var downloadsPopover: NSPopover?
+    private var downloadsObserver: NSObjectProtocol?
+    deinit { if let downloadsObserver { NotificationCenter.default.removeObserver(downloadsObserver) } }
     /// Test aid (in-app screenshots): the open downloads popover and its button.
     var downloadsForCapture: (NSView, NSView)? {
         guard let p = downloadsPopover, p.isShown, let v = p.contentViewController?.view else { return nil }
@@ -101,7 +103,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         agentButton.target = self; agentButton.action = #selector(toggleAgent(_:))
         downloadsButton.target = self; downloadsButton.action = #selector(showDownloads(_:))
         downloadsButton.isHidden = DownloadManager.shared.items.isEmpty
-        NotificationCenter.default.addObserver(forName: DownloadManager.didChange, object: nil, queue: .main) { [weak self] _ in
+        downloadsObserver = NotificationCenter.default.addObserver(forName: DownloadManager.didChange, object: nil, queue: .main) { [weak self] _ in
             self?.downloadsButton.isHidden = DownloadManager.shared.items.isEmpty
         }
 
@@ -237,6 +239,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         if let request = tab.pendingHTTPPrompt {
             askHTTP(request, in: tab, httpsFailed: HTTPSOnlyPolicy.canUpgradeSilently(method: request.httpMethod))
         }
+        // A download question this tab queued while in the background.
+        DispatchQueue.main.async { DownloadManager.shared.askNext() }
     }
 
     /// Only our own start page shows an empty bar (like Safari). Any other
@@ -515,6 +519,24 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             let countable = userStarted.contains(navigationAction.navigationType) || tab.typedNavigation
                 || tab.nextNavigationCountable
             tab.nextNavigationCountable = false
+            // <a download>: becomes a download (consent + quarantine); the
+            // page stays. Checked before the https retry, which would
+            // otherwise turn it into a page load. An http link is fetched
+            // over https (DownloadManager refuses plain http).
+            if navigationAction.shouldPerformDownload {
+                let site = navigationAction.sourceFrame.securityOrigin.host
+                if let url = request.url, case .upgrade(let secure) = HTTPSOnly.shared.policy.decide(url, upgrading: []) {
+                    decisionHandler(.cancel)
+                    var secureRequest = request
+                    secureRequest.url = secure
+                    webView.startDownload(using: secureRequest) { download in
+                        DownloadManager.shared.track(download, site: site, webView: webView)
+                    }
+                    return
+                }
+                decisionHandler(.download)
+                return
+            }
             if let url = request.url, let host = url.host?.lowercased() {
                 switch HTTPSOnly.shared.policy.decide(url, upgrading: Set(tab.httpsAttempts.keys)) {
                 case .allow: break
@@ -540,13 +562,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                     return
                 }
             }
-            // <a download>: becomes a download (consent + quarantine), and
-            // the page on screen stays as it is.
-            if navigationAction.shouldPerformDownload { decisionHandler(.download); return }
             tab.lastNavigationWasPost = request.httpMethod?.uppercased() == "POST"
             tab.pendingVisit = (countable, tab.lastNavigationWasPost)
             if request.url?.scheme?.lowercased() != "about" { tab.showsStartPage = false }
         } else if navigationAction.shouldPerformDownload {
+            // From an iframe: consent is asked for the iframe's own origin
+            // (an ad frame can't ride on the page's permission).
             decisionHandler(.download)
             return
         }
@@ -561,20 +582,22 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         return disposition.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("attachment")
     }
 
+    /// `<a download>`: consent belongs to the frame that has the link.
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
-        startDownload(download, in: webView)
+        DownloadManager.shared.track(download, site: navigationAction.sourceFrame.securityOrigin.host, webView: webView)
     }
 
+    /// A main-frame response that can't be shown (subframe ones are refused
+    /// in decidePolicyFor). A typed address asks about the file's own site;
+    /// a link asks about the page you were on, or the page that opened the tab.
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
-        startDownload(download, in: webView)
-    }
-
-    private func startDownload(_ download: WKDownload, in webView: WKWebView) {
         let tab = tabs.first { $0.liveWebView === webView }
-        tab?.typedNavigation = false
-        tab?.pendingVisit = nil
-        // The consent question names the page on screen, not the file's host.
-        DownloadManager.shared.track(download, page: tab?.committedURL ?? webView.url)
+        let fileHost = navigationResponse.response.url?.host
+        let typed = tab?.visitNavigation?.typed ?? false
+        let site = typed ? fileHost : (tab?.committedURL?.host ?? tab?.openerHost ?? fileHost)
+        // This main-frame navigation ended as a download: its history state goes.
+        tab?.visitNavigation = nil
+        DownloadManager.shared.track(download, site: site ?? "", webView: webView)
     }
 
     /// An https attempt we made in place of http answered with a status that
@@ -591,7 +614,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             askHTTP(original, in: tab, httpsFailed: true)
             return
         }
-        decisionHandler(Self.shouldDownload(navigationResponse) ? .download : .allow)
+        guard Self.shouldDownload(navigationResponse) else { decisionHandler(.allow); return }
+        // An iframe pointed at a file is not a download (no silent drive-by
+        // files from embedded frames); <a download> inside a frame still works.
+        decisionHandler(navigationResponse.isForMainFrame ? .download : .cancel)
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -657,6 +683,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             let tab = makeTab()
             // A link click counts as a visit; a script's window.open doesn't.
             tab.nextNavigationCountable = navigationAction.navigationType == .linkActivated
+            // Downloads the new tab starts are asked about for its opener.
+            tab.openerHost = navigationAction.sourceFrame.securityOrigin.host
             tab.load(url)
         }
         return nil

@@ -29,6 +29,9 @@ import Testing
         #expect(DownloadNaming.sanitize("...", url: URL(string: "https://files.test/")) == "files.test download")
         #expect(DownloadNaming.sanitize("-rf.sh", url: site) == "rf.sh")
         #expect(DownloadNaming.sanitize("file.pdf.", url: site) == "file.pdf")
+        #expect(DownloadNaming.sanitize(". .bashrc", url: site) == "bashrc")
+        #expect(DownloadNaming.sanitize("a\u{061C}b\u{00AD}c\u{2028}d\u{3164}e\u{180E}.txt", url: site) == "abcde.txt")
+        #expect(DownloadNaming.sanitize("invoice.pdf" + String(repeating: " ", count: 80) + ".command", url: site) == "invoice.pdf .command")
         #expect(DownloadNaming.sanitize(nil, url: URL(string: "https://files.test/")) == "files.test download")
         #expect(DownloadNaming.sanitize(nil, url: nil) == "download")
     }
@@ -64,6 +67,20 @@ import Testing
         #expect(c.decide(site: "b.test") == .deny) // never asked again: no nagging
         c.allow("b.test")
         #expect(c.decide(site: "b.test") == .allow)
+    }
+
+    @Test func refusingCoversSubdomainsAndSpellings() {
+        var c = DownloadConsent()
+        c.deny("a1.evil.test")
+        #expect(c.decide(site: "a2.evil.test") == .deny)
+        #expect(c.decide(site: "EVIL.test.") == .deny)
+        #expect(c.decide(site: "good.test") == .ask)
+        // Grants stay exact.
+        c.allow("files.example.co.uk")
+        #expect(c.decide(site: "files.example.co.uk") == .allow)
+        #expect(c.decide(site: "other.co.uk") == .ask)
+        c.deny("192.168.1.5")
+        #expect(c.decide(site: "192.168.1.6") == .ask)
     }
 
     @Test func siteIsThePageThatStartedIt() {
