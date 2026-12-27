@@ -19,6 +19,12 @@ final class Tab: NSObject {
     var dialogResetNavigation: WKNavigation?
     /// The address that navigation loads (its https retry must be for this URL).
     var dialogResetURL: URL?
+    /// Crashes of this tab's WebContent process (see CrashRecovery).
+    var crashRecovery = CrashRecovery()
+    /// Set when a crashed page was not reloaded: the tab shows the crash panel.
+    var crashNotice: CrashRecovery.Reason?
+    /// A background tab whose process died: reloads when selected.
+    var reloadOnSelect = false
     /// Find-in-page highlights reported by find.js: current match, other
     /// matches on screen, the page's viewport width in CSS pixels, and the
     /// search generation they belong to.
@@ -65,7 +71,13 @@ final class Tab: NSObject {
         wv.allowsBackForwardNavigationGestures = true
         wv.allowsMagnification = true
         observations = [
-            wv.observe(\.title) { [weak self] _, _ in DispatchQueue.main.async { self?.onChange?() } },
+            wv.observe(\.title) { [weak self] wv, _ in
+                let t = wv.title
+                DispatchQueue.main.async {
+                    if let t, !t.isEmpty { self?.lastTitle = t }
+                    self?.onChange?()
+                }
+            },
             wv.observe(\.url) { [weak self] _, _ in DispatchQueue.main.async { self?.onChange?() } },
             wv.observe(\.isLoading) { [weak self] _, _ in DispatchQueue.main.async { self?.onChange?() } },
             wv.observe(\.hasOnlySecureContent) { [weak self] _, _ in DispatchQueue.main.async { self?.onChange?() } },
@@ -83,10 +95,42 @@ final class Tab: NSObject {
     var isSuspended: Bool { liveWebView == nil }
     var url: URL? { liveWebView?.url ?? savedURL }
     /// The page's own title (nil if none), for the session file.
-    var title: String? { liveWebView?.title ?? savedTitle }
+    var title: String? {
+        if let t = liveWebView?.title, !t.isEmpty { return t }
+        return savedTitle
+    }
+    /// The page's last non-empty title (a crashed page reports none).
+    private var lastTitle: String?
+    /// Address of the main-frame load in progress (a crash before its commit
+    /// must not lose the link the user opened).
+    var pendingURL: URL?
+
+    /// Brings a crashed page back: reload, or load the remembered address
+    /// when nothing had committed yet (a reload would load nothing).
+    func recoverAfterCrash() {
+        if committedURL == nil { load(url) } else { webView.reload() }
+    }
+
+    /// A new page committed: the fallbacks from a crash or a resume no longer
+    /// describe it (an untitled page must not show the old page's title).
+    func pageCommitted() {
+        savedURL = nil
+        savedTitle = nil
+        lastTitle = nil
+        pendingURL = nil
+        crashNotice = nil
+        reloadOnSelect = false
+    }
+
+    /// The process died: WebKit forgets the URL and title of the dead page,
+    /// so keep them for the tab strip and the address bar until it reloads.
+    func rememberCrashedPage() {
+        savedURL = committedURL ?? pendingURL ?? savedURL
+        savedTitle = lastTitle ?? savedTitle
+    }
 
     var displayTitle: String {
-        let title = liveWebView?.title ?? savedTitle
+        let title = self.title
         if let t = title, !t.isEmpty { return t }
         if let h = url?.host { return h }
         return "New Tab"
@@ -156,7 +200,9 @@ final class Tab: NSObject {
     /// `canSleep` is re-checked right before teardown: the user may have
     /// switched to this tab while the async checks ran.
     func suspend(canSleep: @escaping () -> Bool, completion: ((Bool) -> Void)? = nil) {
-        guard let wv = liveWebView, !lastNavigationWasPost else { completion?(false); return }
+        // A crashed tab has no process to free, and its notice or pending
+        // reload would be lost.
+        guard let wv = liveWebView, !lastNavigationWasPost, !reloadOnSelect, crashNotice == nil else { completion?(false); return }
         wv.requestMediaPlaybackState { [weak self] state in
             guard let self, self.liveWebView === wv, state != .playing, canSleep() else { completion?(false); return }
             // Typed-but-unsent input would be lost: keep those tabs awake.
@@ -185,8 +231,8 @@ final class Tab: NSObject {
 
     private func tearDown(_ wv: WKWebView, completion: ((Bool) -> Void)?) {
         guard liveWebView === wv, !wv.isLoading else { completion?(false); return }
-        savedURL = wv.url
-        savedTitle = wv.title
+        savedURL = wv.url ?? committedURL ?? savedURL
+        savedTitle = title
         savedState = wv.interactionState
         observations = []
         wv.stopLoading()
@@ -211,7 +257,8 @@ final class Tab: NSObject {
     func closedSnapshot(index: Int) -> Closed {
         // A POST result restored from history could re-send the form: keep only the URL.
         if lastNavigationWasPost { return Closed(index: index, url: url, title: displayTitle, state: nil) }
-        if let wv = liveWebView { return Closed(index: index, url: wv.url, title: wv.title, state: wv.interactionState) }
+        // url/title fall back to the crashed page's when WebKit forgot them.
+        if let wv = liveWebView { return Closed(index: index, url: url, title: title, state: wv.interactionState) }
         return Closed(index: index, url: savedURL, title: savedTitle, state: savedState)
     }
 
@@ -220,7 +267,7 @@ final class Tab: NSObject {
         let wv = makeWebView()
         liveWebView = wv
         // savedURL/savedTitle stay as fallbacks for the strip and address bar
-        // until the restored page reports its own.
+        // until the restored page commits (`pageCommitted`).
         let state = savedState, url = savedURL
         savedState = nil
         // Local HTML (start page) has no URL to come back to: show the start page.
