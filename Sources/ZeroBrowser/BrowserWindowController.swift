@@ -1,4 +1,5 @@
 import AppKit
+import BrowserCore
 import WebKit
 
 final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTextFieldDelegate, WKNavigationDelegate, WKUIDelegate {
@@ -137,9 +138,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     }
 
     private func makeTab() -> Tab {
-        let tab = Tab(dataStore: dataStore)
-        tab.webView.navigationDelegate = self
-        tab.webView.uiDelegate = self
+        let tab = Tab(dataStore: dataStore) { [weak self] wv in
+            wv.navigationDelegate = self
+            wv.uiDelegate = self
+        }
         tab.onChange = { [weak self, weak tab] in
             guard let self, let tab else { return }
             self.renderTabs()
@@ -151,9 +153,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     }
 
     func select(_ tab: Tab) {
-        current?.webView.removeFromSuperview()
+        current?.liveWebView?.removeFromSuperview()
+        current?.markActive()
         current = tab
-        let wv = tab.webView
+        tab.markActive()
+        let wv = tab.webView // resumes a suspended tab
         wv.translatesAutoresizingMaskIntoConstraints = false
         webContainer.addSubview(wv)
         NSLayoutConstraint.activate([
@@ -176,7 +180,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             b.state = tab === current ? .on : .off
             b.font = .systemFont(ofSize: 12, weight: tab === current ? .semibold : .regular)
             b.lineBreakMode = .byTruncatingTail
-            b.toolTip = tab.webView.url?.absoluteString
+            b.toolTip = tab.url?.absoluteString
+            if tab.isSuspended {
+                // Dimmed title: the tab sleeps and reloads when clicked.
+                b.attributedTitle = NSAttributedString(string: b.title, attributes: [
+                    .foregroundColor: NSColor.tertiaryLabelColor, .font: b.font as Any])
+                b.toolTip = (b.toolTip.map { $0 + "\n" } ?? "") + "Sleeping to save memory. Click to reload."
+            }
             b.widthAnchor.constraint(lessThanOrEqualToConstant: 220).isActive = true
             tabStrip.addArrangedSubview(b)
         }
@@ -207,7 +217,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     @objc func closeTab(_ sender: Any?) {
         guard let tab = current, let i = tabs.firstIndex(where: { $0 === tab }) else { return }
-        tab.webView.removeFromSuperview()
+        tab.liveWebView?.removeFromSuperview()
         tabs.remove(at: i)
         if tabs.isEmpty { current = nil; window?.close(); return }
         select(tabs[min(i, tabs.count - 1)])
@@ -249,14 +259,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         syncChrome()
-        if let tab = tabs.first(where: { $0.webView === webView }) { onFinishLoad?(tab) }
+        if let tab = tabs.first(where: { $0.liveWebView === webView }) { onFinishLoad?(tab) }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { syncChrome() }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         syncChrome()
-        if let tab = tabs.first(where: { $0.webView === webView }) { onFinishLoad?(tab) }
+        if let tab = tabs.first(where: { $0.liveWebView === webView }) { onFinishLoad?(tab) }
     }
 
     /// target=_blank and window.open open a new tab instead of a popup window.
@@ -269,7 +279,30 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     }
 
     func windowWillClose(_ notification: Notification) {
-        tabs.forEach { $0.webView.removeFromSuperview() }
+        tabs.forEach { $0.liveWebView?.removeFromSuperview() }
         tabs.removeAll()
     }
+
+    // MARK: Tab suspension
+
+    /// Suspends background tabs chosen by `policy`. Never the current tab.
+    func suspendBackgroundTabs(_ trigger: SuspensionPolicy.Trigger, policy: SuspensionPolicy = TabSuspender.policy,
+                               completion: ((Int) -> Void)? = nil) {
+        let activities = tabs.enumerated().map { i, t in t.activity(id: i, isCurrent: t === current) }
+        let ids = policy.tabsToSuspend(activities, now: Date(), trigger: trigger)
+        let targets = ids.map { tabs[$0] }
+        guard !targets.isEmpty else { completion?(0); return }
+        var pending = targets.count, done = 0
+        for tab in targets {
+            tab.suspend { [weak self, weak tab] ok in
+                // The user may have switched to it meanwhile; never sleep the current tab.
+                if ok, let tab, tab === self?.current { _ = tab.webView }
+                if ok { done += 1 }
+                pending -= 1
+                if pending == 0 { completion?(done) }
+            }
+        }
+    }
+
+    @objc func suspendBackgroundTabsNow(_ sender: Any?) { suspendBackgroundTabs(.memoryPressure) }
 }

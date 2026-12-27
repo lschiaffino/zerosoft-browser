@@ -1,7 +1,7 @@
 #!/bin/bash
 # Memory and startup benchmark for ZeroBrowser (local pages only, no network).
 #
-#   scripts/bench.sh [runs] [tab counts...]      default: 3 runs of 1 and 5 tabs
+#   scripts/bench.sh [runs] [tab counts...] [--suspend]   default: 3 runs of 1 and 5 tabs
 #
 # For each run it launches `ZeroBrowser --bench N`, waits for the `bench:` line,
 # then sums the physical footprint of the app plus every WebKit helper process
@@ -12,7 +12,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 BIN=.build/debug/ZeroBrowser
 RUNS="${1:-3}"; shift || true
-COUNTS=("${@:-1 5}"); COUNTS=(${COUNTS[@]})
+# Numbers are tab counts; flags (e.g. --suspend: sleep background tabs before
+# measuring) are passed to the app.
+COUNTS=(); FLAGS=()
+for a in "$@"; do case "$a" in --*) FLAGS+=("$a") ;; *) COUNTS+=("$a") ;; esac; done
+[ ${#COUNTS[@]} -eq 0 ] && COUNTS=(1 5)
 TMP="$(mktemp -d)"; trap 'pkill -f "$BIN --bench" 2>/dev/null || true; rm -rf "$TMP"' EXIT
 
 # Plain text sort: comm(1) needs lexically sorted input.
@@ -25,7 +29,7 @@ for n in "${COUNTS[@]}"; do
   for r in $(seq 1 "$RUNS"); do
     pkill -f "$BIN --bench" 2>/dev/null || true; sleep 1
     webkit_pids > "$TMP/before"
-    "$BIN" --bench "$n" > "$TMP/out" 2>&1 &
+    "$BIN" --bench "$n" ${FLAGS[@]+"${FLAGS[@]}"} > "$TMP/out" 2>&1 &
     app=$!
     for _ in $(seq 1 90); do grep -q '^bench:' "$TMP/out" && break; sleep 1; done
     line="$(grep '^bench:' "$TMP/out" | head -1 | sed 's/^bench: //' || true)"
