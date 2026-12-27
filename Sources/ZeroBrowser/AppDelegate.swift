@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var injectionTest: InjectionTest?
     var historyTest: HistoryTest?
     var downloadTest: DownloadTest?
+    var findTest: FindTest?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.build()
@@ -18,7 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         TabSuspender.shared.start()
 
         let args = CommandLine.arguments
-        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--download-test"].contains { args.contains($0) }
+        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--download-test", "--find-test"].contains { args.contains($0) }
         // Partial files left by a crash or force-quit are never resumed: drop them.
         DownloadManager.cleanPartialFolder()
         if let d = args.firstIndex(of: "--downloads-dir"), d + 1 < args.count {
@@ -60,6 +61,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             wc.showWindow(nil)
             downloadTest = DownloadTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.downloadTest?.run() }
+        } else if let i = args.firstIndex(of: "--find-test"), i + 2 < args.count {
+            let wc = BrowserWindowController(initialURL: nil, initialHTML: "<html></html>")
+            windows.append(wc)
+            wc.showWindow(nil)
+            findTest = FindTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: URL(fileURLWithPath: args[i + 2]))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.findTest?.run() }
         } else if let i = args.firstIndex(of: "--history-test"), i + 1 < args.count {
             let wc = BrowserWindowController(initialURL: nil)
             windows.append(wc)
@@ -127,6 +134,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if event.keyCode == 48 /* Tab */, mods == .control || mods == [.control, .shift] {
             wc.selectTab(offset: mods.contains(.shift) ? -1 : 1); return true
         }
+        // ⌘F, ⌘G, ⇧⌘G: handled here, before the web view, so the page never
+        // gets a keydown telling it you opened find or stepped through it.
+        // (Through the menu alone, WKWebView would deliver it to the page first.)
+        // Layout-aware like the menu; on non-Latin layouts (Russian, Greek,
+        // Hebrew) AppKit falls back to the QWERTY key, so do we.
+        var key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        if !key.isEmpty, !key.unicodeScalars.allSatisfy(\.isASCII) {
+            key = event.keyCode == 3 ? "f" : event.keyCode == 5 ? "g" : key
+        }
+        if key == "f", mods == .command { wc.showFind(nil); return true }
+        if key == "g", mods == .command || mods == [.command, .shift] {
+            mods.contains(.shift) ? wc.findPrevious(nil) : wc.findNext(nil); return true
+        }
         return false
     }
 
@@ -172,6 +192,13 @@ enum MainMenu {
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        edit.addItem(.separator())
+        let findItem = edit.addItem(withTitle: "Find", action: nil, keyEquivalent: "")
+        let find = NSMenu(title: "Find")
+        find.addItem(withTitle: "Find…", action: #selector(BrowserWindowController.showFind(_:)), keyEquivalent: "f")
+        find.addItem(withTitle: "Find Next", action: #selector(BrowserWindowController.findNext(_:)), keyEquivalent: "g")
+        find.addItem(withTitle: "Find Previous", action: #selector(BrowserWindowController.findPrevious(_:)), keyEquivalent: "G")
+        findItem.submenu = find
         editItem.submenu = edit
 
         let viewItem = NSMenuItem(); main.addItem(viewItem)

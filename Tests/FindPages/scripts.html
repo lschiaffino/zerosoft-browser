@@ -1,0 +1,34 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Find: scripts and layouts</title>
+<style>
+  body { font: 16px -apple-system, sans-serif; margin: 24px; max-width: 760px; }
+  /* A page styling its scrollbar must not shift the browser's highlights. */
+  ::-webkit-scrollbar { width: 60px; background: #ccc; }
+  .box { height: 100px; overflow: auto; border: 1px solid #999; }
+  pre { margin: 0; }
+  @media (prefers-color-scheme: dark) { body { background: #1e1e1e; color: #ddd; } }
+</style></head><body>
+<p id="ko">한국 하고 합격 한국어</p>
+<p id="hi">हिंदी भाषा हिंदी</p>
+<p id="th">ภาษาไทย ไทย</p>
+<p id="nfd">ne&#x301;e and née</p>
+<p id="br">alpha<br>omega</p>
+<p id="shy">conver&shy;sation and zero&#x200B;width</p>
+<p><span id="anchor">anchorword</span></p>
+<p>İstanbul</p>
+<p><span style="overflow:hidden">truncword in an inline span with overflow</span></p>
+<span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap">srword for screen readers</span>
+<p style="position:absolute;left:-9999px">offword pushed off the page</p>
+<p id="fade">fadeword</p>
+<x-card id="card"></x-card>
+<div class="box"><pre id="pre"></pre></div>
+<div style="height:1600px"></div>
+<script>
+  document.getElementById('card').attachShadow({ mode: 'open' }).innerHTML = '<p>text in a shadowword component</p>';
+  const lines = [];
+  for (let i = 0; i < 200; i++) lines.push('line ' + i);
+  lines.push('the deepmatch line');
+  document.getElementById('pre').textContent = lines.join('\n');
+  window.anchorRect = () => { const r = document.getElementById('anchor').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; };
+</script>
+</body></html>

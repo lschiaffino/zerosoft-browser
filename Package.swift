@@ -16,7 +16,7 @@ let package = Package(
         .executableTarget(
             name: "ZeroBrowser",
             dependencies: ["AgentCore", "BrowserCore"],
-            resources: [.copy("Resources/blocklist.json"), .copy("Resources/snapshot.js")],
+            resources: [.copy("Resources/blocklist.json"), .copy("Resources/snapshot.js"), .copy("Resources/find.js")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .testTarget(name: "AgentCoreTests", dependencies: ["AgentCore"]),

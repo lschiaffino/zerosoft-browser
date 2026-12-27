@@ -11,6 +11,10 @@ final class Tab: NSObject {
     static let agentWorld = WKContentWorld.world(name: "zerosoft-agent")
 
     var onChange: (() -> Void)?
+    /// Find-in-page highlights reported by find.js: current match, other
+    /// matches on screen, the page's viewport width in CSS pixels, and the
+    /// search generation they belong to.
+    var onFindRects: (([FindGeometry.Rect], [FindGeometry.Rect], Double, Int) -> Void)?
     /// Called for every web view this tab creates (first one and after a resume).
     private let configure: (WKWebView) -> Void
     private let dataStore: WKWebsiteDataStore
@@ -47,6 +51,8 @@ final class Tab: NSObject {
         config.preferences.isFraudulentWebsiteWarningEnabled = true
         config.defaultWebpagePreferences.preferredContentMode = .desktop
         config.upgradeKnownHostsToHTTPS = true
+        // Find-in-page rectangles: a handler that exists in the find world only.
+        config.userContentController.add(FindMessageHandler(tab: self), contentWorld: Tab.findWorld, name: "zsFind")
         let wv = WKWebView(frame: .zero, configuration: config)
         wv.allowsBackForwardNavigationGestures = true
         wv.allowsMagnification = true

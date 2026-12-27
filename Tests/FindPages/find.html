@@ -1,0 +1,53 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Find test needle-in-title</title>
+<style>
+  body { font: 16px -apple-system, sans-serif; margin: 24px; max-width: 760px; }
+  .box { height: 120px; overflow: auto; border: 1px solid #999; padding: 6px; }
+  @media (prefers-color-scheme: dark) { body { background: #1e1e1e; color: #ddd; } }
+</style>
+<script>
+  // Everything a page can observe about the browser's find. The test reads
+  // window.findLog from the page world. Scroll is recorded but expected
+  // (bringing a match into view is visible in every browser).
+  window.findLog = { keys: [], selection: [], mutations: 0, beforematch: 0, focus: [], scrolls: 0 };
+  addEventListener('keydown', e => findLog.keys.push('down:' + e.key + (e.metaKey ? '+meta' : '')), true);
+  addEventListener('keyup', e => findLog.keys.push('up:' + e.key), true);
+  document.addEventListener('selectionchange', () => findLog.selection.push(String(getSelection())));
+  addEventListener('focus', () => findLog.focus.push('focus'));
+  addEventListener('blur', () => findLog.focus.push('blur'));
+  document.addEventListener('focusout', () => findLog.focus.push('focusout'), true);
+  document.addEventListener('scroll', () => findLog.scrolls++, true);
+  document.addEventListener('beforematch', () => findLog.beforematch++, true);
+  addEventListener('DOMContentLoaded', () => {
+    new MutationObserver(r => findLog.mutations += r.length)
+      .observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+  });
+  window.findReport = () => JSON.stringify({
+    ...findLog,
+    selectionNow: String(getSelection()),
+    highlights: (window.CSS && CSS.highlights) ? CSS.highlights.size : -1,
+    sheets: document.styleSheets.length,
+    adopted: document.adoptedStyleSheets ? document.adoptedStyleSheets.length : -1,
+    untilFoundStillHidden: document.getElementById('uf').getAttribute('hidden') === 'until-found',
+    // The find world's handler and functions must not exist in the page world.
+    handler: typeof (window.webkit && webkit.messageHandlers && webkit.messageHandlers.zsFind),
+    findApi: typeof window.zsFind,
+  });
+</script>
+</head><body>
+<h1>Needle report</h1>
+<p>This page has six visible matches for the word in the heading: here is a needle.</p>
+<p>One is split across markup: nee<b>dle</b>, one has an accent and capitals: NEEDLÉ.</p>
+<p>Across blocks must not match:</p><p>nee</p><p>dle</p>
+<div style="display:none">needle hidden by display none</div>
+<div style="visibility:hidden">needle hidden by visibility</div>
+<div style="opacity:0">needle hidden by opacity</div>
+<div id="uf" hidden="until-found">needle hidden until found</div>
+<template>needle in a template</template>
+<script>/* needle in a script */</script>
+<div class="box">
+  <p>Scrollable box.</p><div style="height:300px"></div><p>needle at the bottom of the box</p>
+</div>
+<div style="height:2400px"></div>
+<p id="far">The last needle is far below.</p>
+</body></html>
