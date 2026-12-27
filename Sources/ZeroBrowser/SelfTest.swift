@@ -40,7 +40,10 @@ final class SelfTest {
 
     /// Writes a PNG of the window (chrome + current web view) to `output`.
     /// Works where `screencapture` is not allowed.
-    static func writeWindowPNG(of controller: BrowserWindowController, to output: URL, completion: @escaping (Error?) -> Void) {
+    /// `webImage`: a page snapshot taken earlier, for pages that can't
+    /// answer one now (a JavaScript dialog blocks the page until it closes).
+    static func writeWindowPNG(of controller: BrowserWindowController, to output: URL, webImage: NSImage? = nil,
+                               completion: @escaping (Error?) -> Void) {
         guard let content = controller.window?.contentView, let wv = controller.current?.liveWebView else {
             completion(NSError(domain: "zerosoft", code: 2, userInfo: [NSLocalizedDescriptionKey: "no window or web view"])); return
         }
@@ -50,7 +53,10 @@ final class SelfTest {
         }
         content.cacheDisplay(in: content.bounds, to: rep)
         let webRect = wv.convert(wv.bounds, to: content)
-        wv.takeSnapshot(with: nil) { image, error in
+        let snapshot: (@escaping (NSImage?, Error?) -> Void) -> Void = { done in
+            if let webImage { done(webImage, nil) } else { wv.takeSnapshot(with: nil, completionHandler: done) }
+        }
+        snapshot { image, error in
             if let error { print("selftest: web snapshot error \(error)") }
             let size = content.bounds.size
             let final = NSImage(size: size)

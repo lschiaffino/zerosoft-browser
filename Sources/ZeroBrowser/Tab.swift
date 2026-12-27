@@ -11,6 +11,14 @@ final class Tab: NSObject {
     static let agentWorld = WKContentWorld.world(name: "zerosoft-agent")
 
     var onChange: (() -> Void)?
+    /// JavaScript dialogs: per-page count and sites the user silenced.
+    var dialogGate = PageDialogGate()
+    /// The navigation the user started from the address bar; only its commit
+    /// resets `dialogGate` (compared by identity, so a page's own reload or
+    /// redirect never inherits it).
+    var dialogResetNavigation: WKNavigation?
+    /// The address that navigation loads (its https retry must be for this URL).
+    var dialogResetURL: URL?
     /// Find-in-page highlights reported by find.js: current match, other
     /// matches on screen, the page's viewport width in CSS pixels, and the
     /// search generation they belong to.

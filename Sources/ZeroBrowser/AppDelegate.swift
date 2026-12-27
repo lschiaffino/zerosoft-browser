@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var historyTest: HistoryTest?
     var downloadTest: DownloadTest?
     var findTest: FindTest?
+    var dialogTest: DialogTest?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.build()
@@ -19,7 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         TabSuspender.shared.start()
 
         let args = CommandLine.arguments
-        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--download-test", "--find-test"].contains { args.contains($0) }
+        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--download-test", "--find-test", "--dialog-test"].contains { args.contains($0) }
         // Partial files left by a crash or force-quit are never resumed: drop them.
         DownloadManager.cleanPartialFolder()
         if let d = args.firstIndex(of: "--downloads-dir"), d + 1 < args.count {
@@ -67,6 +68,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             wc.showWindow(nil)
             findTest = FindTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: URL(fileURLWithPath: args[i + 2]))
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.findTest?.run() }
+        } else if let i = args.firstIndex(of: "--dialog-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
+            let wc = BrowserWindowController(initialURL: nil)
+            windows.append(wc)
+            wc.showWindow(nil)
+            dialogTest = DialogTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.dialogTest?.run() }
         } else if let i = args.firstIndex(of: "--history-test"), i + 1 < args.count {
             let wc = BrowserWindowController(initialURL: nil)
             windows.append(wc)
@@ -120,9 +127,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Safari and Chrome) without nine extra menu items.
     private func installTabKeyMonitor() {
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            // A page's dialog is a window sheet: ⌘W and the tab shortcuts still
+            // work under it, so a dialog loop can't trap the user.
+            if let wc = Self.controllerUnderPageDialog(NSApp.keyWindow) {
+                return Self.handleKeyUnderPageDialog(event, in: wc) ? nil : event
+            }
             guard let wc = NSApp.keyWindow?.windowController as? BrowserWindowController else { return event }
             return Self.handleTabKey(event, in: wc) ? nil : event
         }
+    }
+
+    /// The browser window whose page dialog (alert/confirm/prompt or the
+    /// folder question) is the key sheet. Not the system open panel: it has
+    /// its own ⌘1…4 and ⌘W, and a page can't loop it (it needs a click).
+    static func controllerUnderPageDialog(_ keyWindow: NSWindow?) -> BrowserWindowController? {
+        guard let sheet = keyWindow, !(sheet is NSOpenPanel),
+              let wc = sheet.sheetParent?.windowController as? BrowserWindowController, wc.pageDialog?.sheet === sheet else { return nil }
+        return wc
+    }
+
+    /// ⌘W closes the tab (and its dialog); ⌘1…9 / ⌃Tab switch away (the
+    /// dialog is dismissed). Everything else goes to the dialog.
+    static func handleKeyUnderPageDialog(_ event: NSEvent, in wc: BrowserWindowController) -> Bool {
+        let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        // By character, like the menu (⌘Z on AZERTY is key code 13); the
+        // QWERTY key only on non-Latin layouts.
+        var key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        if !key.isEmpty, !key.unicodeScalars.allSatisfy(\.isASCII) { key = event.keyCode == 13 ? "w" : key }
+        if mods == .command, key == "w" { wc.closeTab(nil); return true }
+        if mods == .command, TabNavigation.digit(forKeyCode: event.keyCode) != nil { return handleTabKey(event, in: wc) }
+        if event.keyCode == 48, mods == .control || mods == [.control, .shift] { return handleTabKey(event, in: wc) }
+        return false
     }
 
     /// True if `event` was a tab-switching shortcut and was handled.

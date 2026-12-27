@@ -54,6 +54,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// Bumped on every search so a late answer for an older query is ignored.
     private var findGeneration = 0
     var isFindOpen: Bool { !findBar.isHidden }
+    /// The page's alert/confirm/prompt or file chooser on screen (PageDialogs.swift).
+    var pageDialog: PageDialogState?
 
     /// `restoring`: a window from the saved session; its tabs come back asleep
     /// and only the selected one loads.
@@ -249,6 +251,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     }
 
     func select(_ tab: Tab) {
+        // A dialog belongs to the tab that opened it: never left over another page.
+        if let dialog = pageDialog, dialog.tab !== tab { dismissPageDialog() }
         siteInfoPopover?.close()
         suggestions.close()
         if isFindOpen, current !== tab { current?.findCall("return zsFind.stop();") { _ in } }
@@ -341,6 +345,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         // come back like any other last-closed window.
         if tabs.count == 1 { SessionManager.shared.saveNow() }
         closedTabs.push(tab.closedSnapshot(index: i))
+        dismissPageDialog(for: tab)
         tab.liveWebView?.removeFromSuperview()
         tabs.remove(at: i)
         if tabs.isEmpty { current = nil; window?.close(); return }
@@ -578,7 +583,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         typedPrefix = ""
         guard let tab = current else { return }
         tab.typedNavigation = typed
-        tab.webView.load(URLRequest(url: url))
+        let navigation = tab.webView.load(URLRequest(url: url))
+        tab.dialogResetNavigation = typed ? navigation : nil
+        tab.dialogResetURL = typed ? url : nil
         window?.makeFirstResponder(tab.webView)
         // Show what the web view actually has, not what was typed.
         address.reset(to: Self.addressText(for: tab))
@@ -692,7 +699,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                     tab.nextNavigationCountable = countable
                     var secureRequest = request
                     secureRequest.url = secure
-                    webView.load(secureRequest)
+                    let retry = webView.load(secureRequest)
+                    // A typed address keeps its "typed" standing over https (only
+                    // that exact address: a stale flag can't bless a page's own hop).
+                    if tab.dialogResetNavigation != nil, request.url == tab.dialogResetURL {
+                        tab.dialogResetNavigation = retry
+                        tab.dialogResetURL = secure
+                    }
                     return
                 case .ask:
                     // https bounced back to http (downgrade redirect).
@@ -791,6 +804,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         guard let tab = tabs.first(where: { $0.liveWebView === webView }), let navigation else { return }
         let pending = tab.pendingVisit
         tab.visitNavigation = (navigation, pending?.countable ?? false, pending?.post ?? false, tab.typedNavigation)
+        dismissPageDialog(for: tab) // the page is leaving
         tab.pendingVisit = nil
         tab.typedNavigation = false
     }
@@ -798,11 +812,19 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard let tab = tabs.first(where: { $0.liveWebView === webView }) else { return }
         tab.committedURL = webView.url
+        // A dialog from the old page never stays over the new one (a
+        // cross-site load commits in a new process while the old one waits).
+        dismissPageDialog(for: tab)
         // History: web pages only (History.key drops the rest), started by
         // the user, never the result of a form POST or our start page.
         // A commit we didn't see start (shouldn't happen) is not a visit and
         // keeps the conservative POST flag.
         let visit = tab.visitNavigation.flatMap { $0.navigation === navigation ? $0 : nil }
+        // Only an address the user typed resets the dialog count and silence.
+        if let typed = tab.dialogResetNavigation, typed === navigation {
+            tab.dialogGate.userNavigated()
+            tab.dialogResetNavigation = nil
+        }
         // Only an address the user typed refills the tab's download-question
         // budget (a page reloading itself can't).
         if visit?.typed == true { DownloadManager.shared.pageChanged(in: webView) }
@@ -855,6 +877,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         if let tab = tabs.first(where: { $0.liveWebView === webView }) { onFinishLoad?(tab) }
     }
 
+    /// A crashed page can't answer its dialog: never leave it on screen.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        if let tab = tabs.first(where: { $0.liveWebView === webView }) { dismissPageDialog(for: tab) }
+    }
+
     /// target=_blank and window.open open a new tab instead of a popup window.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
@@ -877,7 +904,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// `HTTPPromptGate` keeps a page from re-triggering it in a loop.
     func askHTTP(_ request: URLRequest, in tab: Tab, httpsFailed: Bool) {
         guard let window, let url = request.url, let host = url.host?.lowercased() else { return }
-        guard tab.httpPromptGate.shouldAsk(host: host) else { return } // declined before: stays blocked
+        guard tab.httpPromptGate.shouldAsk(host: host) else { // declined before: stays blocked
+            tab.typedNavigation = false // so a later page-started load can't inherit it
+            return
+        }
         guard tab === current, window.attachedSheet == nil else { tab.pendingHTTPPrompt = request; return }
         tab.pendingHTTPPrompt = nil
         let alert = NSAlert()
@@ -918,6 +948,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         // Last window: save it as it is (it comes back next launch). Otherwise
         // save at once without it, so a window closed on purpose stays closed.
         if isLastWindow { session.saveNow() }
+        dismissPageDialog()
         tabs.forEach { $0.liveWebView?.removeFromSuperview() }
         tabs.removeAll()
         current = nil
