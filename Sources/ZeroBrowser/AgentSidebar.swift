@@ -98,7 +98,11 @@ final class AgentSidebar: NSObject, NSTextFieldDelegate {
     }
 
     func run(instruction: String?, completion: (() -> Void)?) {
-        finishWaiting() // a read this one replaces still tells its caller
+        // A read this one replaces still tells its caller — after this one
+        // is set up, so a caller that starts another read from it can't lose ours.
+        let replaced = waitingCompletion
+        waitingCompletion = nil
+        defer { replaced?() }
         guard let tab = provider?() else { completion?(); return }
         let read = readGate.begin()
         waitingCompletion = completion
@@ -116,7 +120,12 @@ final class AgentSidebar: NSObject, NSTextFieldDelegate {
         output.string = ""
         DispatchQueue.main.asyncAfter(deadline: .now() + AgentReadGate.timeout) { [weak self] in
             guard let self, self.readGate.timeOut(read) else { return }
-            self.showNotResponding(host: host)
+            if self.provider?() === tab, tab.pageGeneration == pageAtStart {
+                self.showNotResponding(host: host)
+            } else { // don't name a page the user has left
+                self.status.stringValue = "page changed"
+                self.output.string = AgentReadText.tabChanged
+            }
             self.finishWaiting()
         }
         tab.snapshot { [weak self] result in

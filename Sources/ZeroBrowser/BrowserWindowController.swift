@@ -271,6 +271,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         if isFindOpen, current !== tab { current?.findCall("return zsFind.stop();") { _ in } }
         current?.liveWebView?.removeFromSuperview()
         current?.markActive()
+        let switched = current !== tab
         current = tab
         // Shown now: its next dialog may be shown, so nothing waits behind it.
         tab.flushSuppressedDialogs()
@@ -292,7 +293,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         }
         syncCrashPanel()
         syncUnresponsiveBar()
-        sidebar.pageChanged() // what the agent read was another tab
+        if switched { sidebar.pageChanged() } // what the agent read was another tab
         // Another tab: count its matches but don't scroll it.
         if isFindOpen { runFind(findBar.field.stringValue, reveal: false) }
         address.reset(to: Self.addressText(for: tab))

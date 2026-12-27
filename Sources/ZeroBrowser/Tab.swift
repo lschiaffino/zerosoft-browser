@@ -109,7 +109,9 @@ final class Tab: NSObject {
     /// The stopped panel is up for the current stop (shown once per stop).
     var stopShown = false
     /// Bumped on every main-frame commit: the agent uses a page read only
-    /// if the tab still shows the page it read.
+    /// if the tab still shows the page it read. (Same-document changes —
+    /// #fragment, pushState — don't commit; before plans act on pages, each
+    /// step must also re-check the web view's URL.)
     private(set) var pageGeneration = 0
     /// WebKit hasn't reported the stopped process's end yet: that report is
     /// never a crash, even if it comes after the panel's Reload.
