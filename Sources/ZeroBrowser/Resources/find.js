@@ -49,7 +49,10 @@
         const k = d.charCodeAt(i);
         if (k < 0x0300 || k > 0x036F) return l;
       }
-      return d[0];
+      // Lowercase again: Turkish İ lowercases to two units, so it reaches
+      // here as 'İ' → 'I' + U+0307 and must still fold to 'i'.
+      const base = d[0].toLowerCase();
+      return base.length === 1 ? base : d[0];
     }
     return l;
   }
@@ -120,7 +123,7 @@
     for (let n = walker.nextNode(); n && out.total < MAX_TEXT; n = walker.nextNode()) {
       if (n.nodeType === 1) {
         if (n.tagName === 'BR') out.items.push(null);
-        if (n.shadowRoot) collect(n.shadowRoot, out);
+        if (n.shadowRoot) { out.roots.push(n.shadowRoot); collect(n.shadowRoot, out); }
         continue;
       }
       out.items.push(n);
@@ -130,7 +133,7 @@
 
   function build() {
     clearCaches();
-    const out = { items: [], total: 0 };
+    const out = { items: [], total: 0, roots: [] };
     collect(document.body, out);
     const truncated = out.total >= MAX_TEXT;
     const size = Math.min(out.total + out.items.length, MAX_TEXT + 2);
@@ -154,7 +157,7 @@
         parts.push(f); nodeOf[len] = k; offOf[len] = i; len++; last = f;
       }
     }
-    return { text: parts.join(''), nodes, nodeOf, offOf, truncated };
+    return { text: parts.join(''), nodes, nodeOf, offOf, truncated, roots: out.roots };
   }
 
   // A match boundary that is a synthetic space (line break) maps to the
@@ -176,10 +179,51 @@
     let list = clippers(parent);
     if (el !== document.body && el !== document.documentElement) {
       const s = getComputedStyle(el);
-      if (s.overflowX !== 'visible' || s.overflowY !== 'visible') list = list.concat([el]);
+      // overflow doesn't apply to inline or display:contents boxes (their
+      // client size is 0, which would hide every match inside them).
+      if ((s.overflowX !== 'visible' || s.overflowY !== 'visible') && s.display !== 'inline' && s.display !== 'contents') {
+        list = list.concat([el]);
+      }
     }
     clipCache.set(el, list);
     return list;
+  }
+
+  function visibleNow(el) {
+    visCache.delete(el);
+    for (let e = el; e; e = e.parentElement || (e.parentNode && e.parentNode.host) || null) chainCache.delete(e);
+    return !!el && visible(el);
+  }
+
+  // Visible area of a match in document coordinates, after its clipping
+  // ancestors: screen-reader-only text (1px clip boxes) and text pushed off
+  // the page (left:-9999px) can't be seen, so it isn't a match.
+  // Boxes you can scroll (auto/scroll/overlay) don't count here: a match
+  // scrolled out of sight inside one is still reachable.
+  function onPage(r, clips) {
+    const box = clipBox(clips.filter(el => {
+      const s = getComputedStyle(el);
+      return !/(auto|scroll|overlay)/.test(s.overflowX + s.overflowY);
+    }));
+    let area = 0;
+    for (const c of r.getClientRects()) {
+      const left = Math.max(c.left, box.L), top = Math.max(c.top, box.T);
+      const w = Math.min(c.right, box.R) - left, h = Math.min(c.bottom, box.B) - top;
+      if (w <= 0 || h <= 0) continue;
+      if (left + w + scrollX <= 0 || top + h + scrollY <= 0) continue; // before the page's start
+      area += w * h;
+    }
+    return area >= 4;
+  }
+  function clipBox(clips) {
+    let L = -Infinity, T = -Infinity, R = Infinity, B = Infinity;
+    for (const el of clips) {
+      const b = el.getBoundingClientRect();
+      const l = b.left + el.clientLeft, t = b.top + el.clientTop;
+      L = Math.max(L, l); T = Math.max(T, t);
+      R = Math.min(R, l + el.clientWidth); B = Math.min(B, t + el.clientHeight);
+    }
+    return { L, T, R, B };
   }
 
   function search(query, gen) {
@@ -200,12 +244,18 @@
         r.setStart(ix.nodes[ix.nodeOf[s]], ix.offOf[s]);
         r.setEnd(ix.nodes[ix.nodeOf[e]], ix.offOf[e] + 1);
       } catch (err) { continue; }
-      if (r.getClientRects().length === 0) continue; // not rendered (zero size, collapsed)
+      // Visibility can change without a DOM mutation (a CSS animation to
+      // opacity 0, a hover menu, a media query): check it again, uncached,
+      // for the elements this match actually touches.
+      if (!visibleNow(r.startContainer.parentElement) || !visibleNow(r.endContainer.parentElement)) continue;
+      const clips = clippers(r.startContainer.parentElement);
+      if (!onPage(r, clips)) continue;
       ranges.push(r);
-      clipsOf.push(clippers(r.startContainer.parentElement));
+      clipsOf.push(clips);
     }
     if (ranges.length) current = 0;
     listen(true);
+    watchRoots(ix.roots);
     return { count: ranges.length, capped };
   }
 
@@ -215,13 +265,7 @@
   // can't shift the highlights.
   function rectsOf(r, clips, out, vv) {
     // Visible area: the intersection of every clipping ancestor's inner box.
-    let L = -Infinity, T = -Infinity, R = Infinity, B = Infinity;
-    for (const el of clips) {
-      const b = el.getBoundingClientRect();
-      const l = b.left + el.clientLeft, t = b.top + el.clientTop;
-      L = Math.max(L, l); T = Math.max(T, t);
-      R = Math.min(R, l + el.clientWidth); B = Math.min(B, t + el.clientHeight);
-    }
+    const { L, T, R, B } = clipBox(clips);
     for (const c of r.getClientRects()) {
       const left = Math.max(c.left, L), top = Math.max(c.top, T);
       const w = Math.min(c.right, R) - left, h = Math.min(c.bottom, B) - top;
@@ -248,20 +292,28 @@
     requestAnimationFrame(report);
   }
   function dirty() { index = null; }
+  function resized() { index = null; schedule(); } // media queries can show or hide text
+  const OBSERVE = { subtree: true, childList: true, characterData: true, attributes: true };
+  // A MutationObserver on the document doesn't see inside shadow roots:
+  // each indexed root is observed too.
+  function watchRoots(roots) {
+    if (!observer) return;
+    for (const root of roots || []) observer.observe(root, OBSERVE);
+  }
   function listen(on) {
     if (on === listening) return;
     listening = on;
     const opts = { capture: true, passive: true };
     if (on) {
       document.addEventListener('scroll', schedule, opts);
-      window.addEventListener('resize', schedule, opts);
+      window.addEventListener('resize', resized, opts);
       window.addEventListener('pagehide', stop, opts); // back/forward cache: no stale reports on return
       timer = setInterval(schedule, 500); // layout changes (late images, fonts)
       observer = new MutationObserver(dirty);
-      observer.observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+      observer.observe(document, OBSERVE);
     } else {
       document.removeEventListener('scroll', schedule, opts);
-      window.removeEventListener('resize', schedule, opts);
+      window.removeEventListener('resize', resized, opts);
       window.removeEventListener('pagehide', stop, opts);
       clearInterval(timer);
       if (observer) observer.disconnect();
@@ -270,8 +322,14 @@
   }
 
   function scrollableAncestors(node) {
+    // Up to the document's own scroller (window.scrollBy handles that one).
+    // A <body> that scrolls itself (html{overflow:hidden}) is an ordinary
+    // box here. Steps out of shadow roots to their host.
     const list = [];
-    for (let e = node.parentElement; e && e !== document.body && e !== document.documentElement; e = e.parentElement) {
+    const root = document.scrollingElement || document.documentElement;
+    for (let e = node.parentElement || (node.parentNode && node.parentNode.host) || null;
+         e && e !== root && e !== document.documentElement;
+         e = e.parentElement || (e.parentNode && e.parentNode.host) || null) {
       const s = getComputedStyle(e);
       if (/(auto|scroll|overlay)/.test(s.overflowY + s.overflowX) &&
           (e.scrollHeight > e.clientHeight || e.scrollWidth > e.clientWidth)) list.push(e);

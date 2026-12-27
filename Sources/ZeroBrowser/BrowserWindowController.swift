@@ -463,10 +463,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
     }
     private var findDebounce: DispatchWorkItem?
+    /// Generation of a search that hasn't answered yet. Any newer search,
+    /// close or navigation bumps the generation, which clears it.
+    private var inFlightGeneration: Int?
+    private var findInFlight: Bool { inFlightGeneration == findGeneration }
 
     func findStep(forward: Bool) {
         // Return right after typing: search the new text first.
         if let pending = findDebounce, !pending.isCancelled { pending.cancel(); runFind(findBar.field.stringValue); return }
+        // A search is still running: its result will show the first match;
+        // stepping through the old count would flicker and be lost.
+        if findInFlight { return }
         guard let tab = current, let i = find.step(forward: forward) else { NSSound.beep(); return }
         findBar.show(find)
         tab.findCall("return zsFind.show(i);", ["i": i]) { _ in }
@@ -486,8 +493,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             current?.findCall("return zsFind.stop();") { _ in }
             return
         }
+        inFlightGeneration = generation
         tab.findCall("return zsFind.search(q, g);", ["q": q, "g": generation]) { [weak self, weak tab] value in
-            guard let self, let tab, generation == self.findGeneration, tab === self.current, self.isFindOpen else { return }
+            guard let self, generation == self.findGeneration else { return }
+            self.inFlightGeneration = nil
+            guard let tab, tab === self.current, self.isFindOpen else { return }
             let result = value as? [String: Any]
             let count = (result?["count"] as? NSNumber)?.intValue ?? 0
             let capped = (result?["capped"] as? NSNumber)?.boolValue ?? false

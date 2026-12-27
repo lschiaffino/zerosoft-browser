@@ -90,11 +90,13 @@ Swift + AppKit + WKWebView. Private repo, not released.
   Russian/Greek layouts) and no `beforematch`. Hidden text, including
   `hidden=until-found`, is never matched or revealed. What a page can still
   notice: the scroll that brings an off-screen match into view (every
-  browser does that), and focus leaving the page while you type in the bar
-  (as with ⌘L). Case- and accent-insensitive, with Korean, Hindi and Thai
+  browser does that), focus leaving the page while you type in the bar (as
+  with ⌘L), and, if the page has focus, a bare ⌘ press and release around
+  ⌘G (the letter itself never reaches it). Case- and accent-insensitive, with Korean, Hindi and Thai
   kept intact. It matches across inline markup, soft hyphens and zero-width
-  spaces, finds text in open shadow roots, centers matches inside scroll
-  boxes, and stops at 1000 matches ("1 of 1000+"). Typing waits 120 ms
+  spaces, finds text in open shadow roots, and centers matches inside scroll
+  boxes (including pages whose body scrolls). Screen-reader-only and
+  off-page text is not counted. It stops at 1000 matches ("1 of 1000+"). Typing waits 120 ms
   between keys before it searches. Searches are not saved. Not yet: text
   inside iframes and in form fields.
 - Built-in tracker/ad blocking: a starter list compiled to `WKContentRuleList`

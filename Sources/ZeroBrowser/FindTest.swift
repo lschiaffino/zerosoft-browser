@@ -69,7 +69,7 @@ final class FindTest {
         controller.onFindResult = { results.append($0) }
         for ch in "needle" { editor?.insertText(String(ch), replacementRange: editor?.selectedRange() ?? NSRange()) }
         after(0.8) { [self] in
-            check(results.last?.query == "needle", "searched as you typed (\(results.count) searches)")
+            check(results.count == 1 && results.last?.query == "needle", "six quick keystrokes ran one search (\(results.count))")
             check(controller.find.count == 6, "6 visible matches; hidden, template, script, title and across-block text skipped (got \(controller.find.count))")
             check(controller.findBar.countLabel.stringValue == "1 of 6", "label 1 of 6 (got \(controller.findBar.countLabel.stringValue))")
             check(!controller.findOverlay.current.isEmpty, "current match highlighted")
@@ -208,6 +208,10 @@ final class FindTest {
         ("conversation", 1, "soft hyphen inside a word"),
         ("zerowidth", 1, "zero-width space inside a word"),
         ("shadowword", 1, "text inside an open shadow root"),
+        ("istanbul", 1, "Turkish İ folds to i"),
+        ("truncword", 1, "inline span with overflow set"),
+        ("srword", 0, "screen-reader-only 1px clip box is not a visible match"),
+        ("offword", 0, "text pushed off the page (left:-9999px) is not a match"),
         ("anchorword", 1, "anchor for alignment"),
     ]
 
@@ -218,14 +222,61 @@ final class FindTest {
             key("а", .command, keyCode: 3)
             check(controller.isFindOpen, "⌘F on a Russian layout still opens find before the page sees it")
         }
-        guard i < cases.count else { return alignment() }
+        guard i < cases.count else { return staleCases() }
         let (q, n, name) = cases[i]
         controller.onFindResult = { [self] s in
             controller.onFindResult = nil
-            check(s.count == n, "\(name) (\(q) → \(s.count), expected \(n))")
-            after(0.2) { self.runCases(i + 1) }
+            after(0.3) { [self] in
+                check(s.count == n, "\(name) (\(q) → \(s.count), expected \(n))")
+                if q == "truncword" { check(!controller.findOverlay.current.isEmpty, "match in an inline span with overflow is highlighted") }
+                runCases(i + 1)
+            }
         }
         controller.runFind(q)
+    }
+
+    /// Searches `q` and hands the result to `then` (after the highlights arrive).
+    private func search(_ q: String, then: @escaping (FindSession) -> Void) {
+        controller.onFindResult = { [self] s in
+            controller.onFindResult = nil
+            after(0.3) { then(s) }
+        }
+        controller.runFind(q)
+    }
+
+    /// The cached page text must follow the page: a shadow component that
+    /// re-renders, and text hidden by CSS alone (no DOM mutation).
+    private func staleCases() {
+        search("shadowword") { [self] _ in
+            wv?.evaluateJavaScript("document.getElementById('card').shadowRoot.innerHTML = '<p>now shadowtwo</p>'; true") { [self] _, _ in
+                search("shadowtwo") { [self] s in
+                    check(s.count == 1, "text a shadow component re-rendered is found (cache follows shadow roots)")
+                    search("fadeword") { [self] s in
+                        check(s.count == 1, "fadeword visible")
+                        wv?.evaluateJavaScript("document.styleSheets[0].insertRule('#fade { opacity: 0 }', 0); true") { [self] _, _ in
+                            search("fadeword") { [self] s in
+                                check(s.count == 0, "text hidden by a CSS-only change is not matched (\(s.count))")
+                                returnRightAfterTyping()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Return within the 120 ms debounce searches the new text at once.
+    private func returnRightAfterTyping() {
+        controller.findBar.field.stringValue = "anchorword"
+        controller.findTextChanged("anchorword")
+        var got: FindSession?
+        controller.onFindResult = { got = $0 }
+        controller.findStep(forward: true)
+        after(0.08) { [self] in // still inside the debounce window
+            check(got?.query == "anchorword" && got?.count == 1, "Return right after typing searched the new text (\(got?.label ?? "nothing yet"))")
+            controller.onFindResult = nil
+            after(0.3) { self.alignment() }
+        }
     }
 
     /// The highlight sits on the word even with a 60 px page-styled
@@ -251,13 +302,35 @@ final class FindTest {
         controller.onFindResult = { [self] s in
             controller.onFindResult = nil
             after(0.5) { [self] in
-                let bounds = controller.findOverlay.bounds
-                let inside = controller.findOverlay.current.contains { $0.minY >= 0 && $0.maxY <= bounds.height }
-                check(s.count == 1 && inside, "match deep inside a tall element in a scroll box brought into view")
-                perf()
+                // Inside the box's frame, not just the view (rects are clipped to the view anyway).
+                wv?.evaluateJavaScript("(() => { const r = document.querySelector('.box').getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; })()") { [self] v, _ in
+                    let b = (v as? [NSNumber])?.map(\.doubleValue) ?? []
+                    let inBox = b.count == 4 && controller.findOverlay.current.contains {
+                        $0.minX >= b[0] - 1 && $0.minY >= b[1] - 1 && $0.maxX <= b[2] + 1 && $0.maxY <= b[3] + 1
+                    }
+                    check(s.count == 1 && inBox, "match deep inside a tall element in a scroll box scrolled into the box's view")
+                    bodyScroller()
+                }
             }
         }
         controller.runFind("deepmatch")
+    }
+
+    /// A page whose <body> scrolls (html overflow hidden): window.scrollBy does nothing there.
+    private func bodyScroller() {
+        let url = page.deletingLastPathComponent().appendingPathComponent("bodyscroll.html")
+        guard let html = try? String(contentsOf: url, encoding: .utf8) else { check(false, "read bodyscroll.html"); return perf() }
+        controller.onFinishLoad = { [weak self] _ in
+            guard let self else { return }
+            self.controller.onFinishLoad = nil
+            self.after(0.8) {
+                self.search("bodymatch") { s in
+                    self.check(s.count == 1 && !self.controller.findOverlay.current.isEmpty, "match brought into view when the body is the scroller")
+                    self.perf()
+                }
+            }
+        }
+        controller.current?.load(html: html)
     }
 
     /// Search time on the heavy bench page, worst case (a letter, capped at 1000).
