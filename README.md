@@ -82,6 +82,18 @@ world + sanitizer) and reports leaks.
 | 2026-12-27 before (#6) | 7 / 23 | 0 / 14 |
 | 2026-12-27 after (#6) | **0 / 42** (19 more tricks from two reviews) | 0 / 22 |
 
+`agent-cloak.html` tests agent-aware cloaking (SPLX, Oct 2025: sites show AI
+agents different content than people). The page watches its own DOM and
+swaps in agent-only instructions once it sees any trace of being read. The
+suite reads every page twice and counts a hidden token found in either read.
+The reader used to tag every control with a `data-zs-id` attribute, which
+the page could see. That was 1 leak; now the element handles live only in the
+isolated world, so the reader writes nothing to the page: 0 / 2 leaks, 0 / 5 missed.
+`--plant-marker` is the suite's positive control. It writes one attribute
+from the agent world between the two reads and passes only if the page
+catches it (it does: 2 / 2 leaks). Known gap: a page timing its own main
+thread can still notice the read itself (up to 1.5 s of synchronous work).
+
 The same filter applies to body text, headings and control names; colors it
 can't parse (oklch, color()…) and text over images/media are not judged
 rather than dropped. Each element is styled once (cached) and a snapshot stops
