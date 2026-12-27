@@ -292,6 +292,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         }
         syncCrashPanel()
         syncUnresponsiveBar()
+        sidebar.pageChanged() // what the agent read was another tab
         // Another tab: count its matches but don't scroll it.
         if isFindOpen { runFind(findBar.field.stringValue, reveal: false) }
         address.reset(to: Self.addressText(for: tab))
@@ -892,7 +893,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         let hadPanel = tab.crashNotice != nil
         tab.pageCommitted()
         if hadPanel, tab === current { syncCrashPanel() }
-        if tab === current { syncUnresponsiveBar() } // a commit means the process answers
+        if tab === current {
+            syncUnresponsiveBar() // a commit means the process answers
+            sidebar.pageChanged() // what the agent read was the previous page
+        }
         // A dialog from the old page never stays over the new one (a
         // cross-site load commits in a new process while the old one waits).
         dismissPageDialog(for: tab)

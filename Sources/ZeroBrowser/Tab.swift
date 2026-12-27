@@ -108,6 +108,9 @@ final class Tab: NSObject {
     var stoppedByUser = false
     /// The stopped panel is up for the current stop (shown once per stop).
     var stopShown = false
+    /// Bumped on every main-frame commit: the agent uses a page read only
+    /// if the tab still shows the page it read.
+    private(set) var pageGeneration = 0
     /// WebKit hasn't reported the stopped process's end yet: that report is
     /// never a crash, even if it comes after the panel's Reload.
     var stopEndPending = false
@@ -247,6 +250,7 @@ final class Tab: NSObject {
         crashNotice = nil
         reloadOnSelect = false
         popupGate.pageChanged()
+        pageGeneration += 1
         // The new page's process answers (it may be a new process, from which
         // WebKit never reports "responsive again" for the old hang).
         unresponsive.becameResponsive()

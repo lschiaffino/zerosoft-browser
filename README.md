@@ -167,7 +167,11 @@ Swift + AppKit + WKWebView. Private repo, not released.
   `WKContentWorld`, drops text a human can't see (hidden, transparent, tiny,
   off-screen), strips invisible/bidi/tag characters, and shows it as
   untrusted DATA. A mock planner (no model, nothing leaves the Mac) shows
-  which steps the policy would allow, confirm or block.
+  which steps the policy would allow, confirm or block. A page's answer is
+  used only if it is the latest read, came back within 5 seconds, and you
+  are still on the tab it was read from: a frozen page gets "isn't
+  responding" instead of an endless "reading…", and an instruction typed
+  for one tab never runs on content from a tab you just left.
 - `AgentCore`: provenance-tracked values, the action policy (unnamed site →
   confirm, writes → confirm, cross-site data flow → confirm, non-HTTPS and
   local schemes → deny) and a prompt builder that keeps page content out of

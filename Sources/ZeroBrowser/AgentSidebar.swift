@@ -1,5 +1,6 @@
 import AppKit
 import AgentCore
+import BrowserCore
 
 /// Agent panel stub. v0 makes no model calls: it reads a sanitized snapshot
 /// of the current tab and runs the mock planner, which shows the policy
@@ -81,11 +82,58 @@ final class AgentSidebar: NSObject, NSTextFieldDelegate {
     @objc func readPage() { run(instruction: nil, completion: nil) }
     @objc func runInstruction() { run(instruction: instructionField.stringValue, completion: nil) }
 
+    /// Which read's answer may be used (AgentReadGate: latest, in time, same tab).
+    private(set) var readGate = AgentReadGate()
+    /// Test aid: the status line and output text.
+    var statusText: String { status.stringValue }
+    var outputText: String { output.string }
+
+    /// The completion of the read still waiting (called once, whatever ends it).
+    private var waitingCompletion: (() -> Void)?
+
+    private func finishWaiting() {
+        let done = waitingCompletion
+        waitingCompletion = nil
+        done?()
+    }
+
     func run(instruction: String?, completion: (() -> Void)?) {
-        guard let tab = provider?() else { return }
+        finishWaiting() // a read this one replaces still tells its caller
+        guard let tab = provider?() else { completion?(); return }
+        let read = readGate.begin()
+        waitingCompletion = completion
+        lastSnapshot = nil
+        let host = tab.committedURL?.host ?? tab.url?.host ?? ""
+        let pageAtStart = tab.pageGeneration
+        // Known frozen (the "isn't responding" bar is up): say so now.
+        if tab.unresponsive.isUnresponsive {
+            readGate.fail(read)
+            showNotResponding(host: host)
+            finishWaiting()
+            return
+        }
         status.stringValue = "reading snapshot…"
+        output.string = ""
+        DispatchQueue.main.asyncAfter(deadline: .now() + AgentReadGate.timeout) { [weak self] in
+            guard let self, self.readGate.timeOut(read) else { return }
+            self.showNotResponding(host: host)
+            self.finishWaiting()
+        }
         tab.snapshot { [weak self] result in
             guard let self else { return }
+            // Same tab *and* same page: a tab that committed another page
+            // meanwhile (typed address, link, back, reload) counts as another tab.
+            let samePage = self.provider?() === tab && tab.pageGeneration == pageAtStart
+            switch self.readGate.answer(read, sameTab: samePage) {
+            case .use: break
+            case .superseded, .late: return // a newer read reports, or the user was already told
+            case .tabChanged:
+                self.status.stringValue = "page changed"
+                self.output.string = AgentReadText.tabChanged
+                self.finishWaiting()
+                return
+            }
+            defer { self.finishWaiting() }
             switch result {
             case .failure(let error):
                 self.status.stringValue = "error"
@@ -105,8 +153,22 @@ final class AgentSidebar: NSObject, NSTextFieldDelegate {
                     self.output.string = Self.render(clean)
                 }
             }
-            completion?()
         }
+    }
+
+    /// The tab shown or its page changed: what was read no longer describes
+    /// it, so nothing can be planned against it. A read in flight is dropped
+    /// by the gate when it answers.
+    func pageChanged() {
+        guard lastSnapshot != nil else { return }
+        lastSnapshot = nil
+        status.stringValue = "page changed"
+        output.string = AgentReadText.tabChanged
+    }
+
+    private func showNotResponding(host: String) {
+        status.stringValue = "page not responding"
+        output.string = AgentReadText.notResponding(host: host)
     }
 
     static func render(_ s: PageSnapshot) -> String {
