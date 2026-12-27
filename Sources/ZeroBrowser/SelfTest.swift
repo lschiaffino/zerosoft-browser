@@ -52,6 +52,17 @@ final class SelfTest {
             NSRect(origin: .zero, size: size).fill()
             if let cg = rep.cgImage { NSImage(cgImage: cg, size: size).draw(in: NSRect(origin: .zero, size: size)) }
             image?.draw(in: webRect)
+            // A sheet (e.g. the HTTPS-only question) is its own window: draw it
+            // where AppKit shows it, top center.
+            if let sheet = controller.window?.attachedSheet?.contentView,
+               let srep = sheet.bitmapImageRepForCachingDisplay(in: sheet.bounds) {
+                sheet.cacheDisplay(in: sheet.bounds, to: srep)
+                let s = sheet.bounds.size
+                let r = NSRect(x: (size.width - s.width) / 2, y: size.height - s.height - 30, width: s.width, height: s.height)
+                NSColor.windowBackgroundColor.setFill(); r.fill()
+                srep.draw(in: r)
+                NSColor.separatorColor.setStroke(); NSBezierPath(rect: r).stroke()
+            }
             final.unlockFocus()
             guard let tiff = final.tiffRepresentation, let bmp = NSBitmapImageRep(data: tiff),
                   let png = bmp.representation(using: .png, properties: [:]) else {

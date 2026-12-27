@@ -188,6 +188,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         address.reset(to: Self.addressText(for: tab))
         renderTabs()
         syncChrome()
+        if let url = tab.pendingHTTPPrompt { askHTTP(url, in: tab) }
     }
 
     /// Only our own start page shows an empty bar (like Safari). Any other
@@ -341,13 +342,49 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         if navigationAction.targetFrame?.isMainFrame == true,
            let tab = tabs.first(where: { $0.liveWebView === webView }) {
+            if let url = navigationAction.request.url {
+                switch HTTPSOnly.shared.policy.decide(url, upgrading: Set(tab.httpsAttempts.keys)) {
+                case .allow: break
+                case .upgrade(let secure):
+                    // Retry over https before anything is sent in the clear.
+                    decisionHandler(.cancel)
+                    if let host = url.host?.lowercased() { tab.httpsAttempts[host] = url }
+                    var request = navigationAction.request
+                    request.url = secure
+                    webView.load(request)
+                    return
+                case .ask(let insecure):
+                    // https bounced back to http (downgrade redirect).
+                    decisionHandler(.cancel)
+                    askHTTP(insecure, in: tab)
+                    return
+                }
+            }
             tab.lastNavigationWasPost = navigationAction.request.httpMethod?.uppercased() == "POST"
             if navigationAction.request.url?.scheme?.lowercased() != "about" { tab.showsStartPage = false }
         }
         decisionHandler(.allow)
     }
 
+    /// An https attempt we made in place of http answered with an error
+    /// status (some hosts accept TLS but only serve "421 Misdirected Request"
+    /// or similar): treat it like a failed attempt and ask.
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        if navigationResponse.isForMainFrame,
+           let http = navigationResponse.response as? HTTPURLResponse, http.statusCode >= 400,
+           let url = http.url, url.scheme?.lowercased() == "https", let host = url.host?.lowercased(),
+           let tab = tabs.first(where: { $0.liveWebView === webView }), let insecure = tab.httpsAttempts[host] {
+            decisionHandler(.cancel)
+            tab.httpsAttempts[host] = nil
+            askHTTP(insecure, in: tab)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        tabs.first(where: { $0.liveWebView === webView })?.httpsAttempts = [:]
         syncChrome()
         if let tab = tabs.first(where: { $0.liveWebView === webView }) { onFinishLoad?(tab) }
     }
@@ -355,6 +392,19 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { syncChrome() }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        // An https attempt we made in place of http failed: ask before
+        // falling back to the insecure URL.
+        if let tab = tabs.first(where: { $0.liveWebView === webView }),
+           let failed = (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL,
+           failed.scheme?.lowercased() == "https", let host = failed.host?.lowercased(),
+           let insecure = tab.httpsAttempts[host] {
+            if HTTPSOnly.shouldOfferHTTP(after: error) {
+                tab.httpsAttempts[host] = nil
+                askHTTP(insecure, in: tab)
+            } else if (error as NSError).code != NSURLErrorCancelled {
+                tab.httpsAttempts = [:]
+            }
+        }
         syncChrome()
         if let tab = tabs.first(where: { $0.liveWebView === webView }) { onFinishLoad?(tab) }
     }
@@ -366,6 +416,34 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             addTab(url: url)
         }
         return nil
+    }
+
+    // MARK: HTTPS-only
+
+    /// Native sheet (a page can't draw or click it): the site has no working
+    /// https. "Go Back" is the default; continuing allows http for that host
+    /// until the app quits.
+    func askHTTP(_ url: URL, in tab: Tab) {
+        guard let window, let host = url.host?.lowercased() else { return }
+        guard tab === current, window.attachedSheet == nil else { tab.pendingHTTPPrompt = url; return }
+        tab.pendingHTTPPrompt = nil
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "\(host) doesn't support a secure connection"
+        alert.informativeText = "zerosoft browser tried HTTPS and it failed. Over HTTP, anyone on the network can read or change what you see and send, including passwords and forms.\n\n\(url.absoluteString)"
+        alert.addButton(withTitle: "Go Back")
+        alert.addButton(withTitle: "Continue to HTTP Site")
+        alert.buttons[1].hasDestructiveAction = true
+        alert.beginSheetModal(for: window) { [weak self, weak tab] response in
+            guard let self, let tab, self.tabs.contains(where: { $0 === tab }) else { return }
+            if response == .alertSecondButtonReturn {
+                HTTPSOnly.shared.policy.allowHTTP(for: host)
+                tab.httpsAttempts = [:]
+                tab.webView.load(URLRequest(url: url))
+            } else if tab.url == nil {
+                tab.load(nil) // nothing to go back to: start page
+            }
+        }
     }
 
     /// Set by the app delegate to release this controller once it closes.
