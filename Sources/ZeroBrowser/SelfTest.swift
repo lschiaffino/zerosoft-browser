@@ -75,7 +75,7 @@ final class SelfTest {
                 }
             }
             // The site info popover is its own window too: drawn under its button.
-            if let (pop, anchor) = controller.siteInfoForCapture,
+            if let (pop, anchor) = controller.siteInfoForCapture ?? controller.downloadsForCapture,
                let prep = pop.bitmapImageRepForCachingDisplay(in: pop.bounds) {
                 pop.cacheDisplay(in: pop.bounds, to: prep)
                 let a = anchor.convert(anchor.bounds, to: content)

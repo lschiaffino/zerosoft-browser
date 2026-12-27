@@ -13,6 +13,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     private let forwardButton = BrowserWindowController.iconButton("chevron.right", "Forward")
     private let reloadButton = BrowserWindowController.iconButton("arrow.clockwise", "Reload")
     private let agentButton = BrowserWindowController.iconButton("sparkles", "Agent (⌘E)")
+    /// Shown once there is a download; opens the downloads list (⌥⌘L).
+    private let downloadsButton = BrowserWindowController.iconButton("arrow.down.circle", "Downloads (⌥⌘L)")
+    private var downloadsPopover: NSPopover?
+    /// Test aid (in-app screenshots): the open downloads popover and its button.
+    var downloadsForCapture: (NSView, NSView)? {
+        guard let p = downloadsPopover, p.isShown, let v = p.contentViewController?.view else { return nil }
+        return (v, downloadsButton)
+    }
     private let addressField = NSTextField()
     /// Lock / "Not Secure" at the start of the address bar; opens site info.
     private let securityButton = NSButton(title: "", target: nil, action: nil)
@@ -91,6 +99,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         forwardButton.target = self; forwardButton.action = #selector(goForward(_:))
         reloadButton.target = self; reloadButton.action = #selector(reload(_:))
         agentButton.target = self; agentButton.action = #selector(toggleAgent(_:))
+        downloadsButton.target = self; downloadsButton.action = #selector(showDownloads(_:))
+        downloadsButton.isHidden = DownloadManager.shared.items.isEmpty
+        NotificationCenter.default.addObserver(forName: DownloadManager.didChange, object: nil, queue: .main) { [weak self] _ in
+            self?.downloadsButton.isHidden = DownloadManager.shared.items.isEmpty
+        }
 
         securityButton.bezelStyle = .texturedRounded
         securityButton.isBordered = false
@@ -123,7 +136,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         tabRow.spacing = 6
         tabRow.edgeInsets = NSEdgeInsets(top: 0, left: 78, bottom: 0, right: 10)
 
-        let toolbar = NSStackView(views: [backButton, forwardButton, reloadButton, securityButton, addressField, shieldLabel, agentButton])
+        let toolbar = NSStackView(views: [backButton, forwardButton, reloadButton, securityButton, addressField, shieldLabel, downloadsButton, agentButton])
         toolbar.orientation = .horizontal
         toolbar.spacing = 8
         toolbar.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
@@ -340,6 +353,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         if wv.isLoading { wv.stopLoading() } else { wv.reload() }
     }
 
+    /// ⌥⌘L / toolbar: the downloads list (toggles).
+    @objc func showDownloads(_ sender: Any?) {
+        if let p = downloadsPopover, p.isShown { p.close(); return }
+        downloadsButton.isHidden = false
+        window?.contentView?.layoutSubtreeIfNeeded()
+        let p = NSPopover()
+        p.behavior = .transient
+        p.contentViewController = DownloadsViewController()
+        downloadsPopover = p
+        p.show(relativeTo: downloadsButton.bounds, of: downloadsButton, preferredEdge: .minY)
+    }
+
     @objc func toggleAgent(_ sender: Any?) {
         sidebar.view.isHidden.toggle()
         if !sidebar.view.isHidden {
@@ -515,11 +540,41 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                     return
                 }
             }
+            // <a download>: becomes a download (consent + quarantine), and
+            // the page on screen stays as it is.
+            if navigationAction.shouldPerformDownload { decisionHandler(.download); return }
             tab.lastNavigationWasPost = request.httpMethod?.uppercased() == "POST"
             tab.pendingVisit = (countable, tab.lastNavigationWasPost)
             if request.url?.scheme?.lowercased() != "about" { tab.showsStartPage = false }
+        } else if navigationAction.shouldPerformDownload {
+            decisionHandler(.download)
+            return
         }
         decisionHandler(.allow)
+    }
+
+    /// A response the browser can't display, or one the server marks as an
+    /// attachment, is downloaded instead of shown.
+    static func shouldDownload(_ response: WKNavigationResponse) -> Bool {
+        if !response.canShowMIMEType { return true }
+        let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
+        return disposition.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("attachment")
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        startDownload(download, in: webView)
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        startDownload(download, in: webView)
+    }
+
+    private func startDownload(_ download: WKDownload, in webView: WKWebView) {
+        let tab = tabs.first { $0.liveWebView === webView }
+        tab?.typedNavigation = false
+        tab?.pendingVisit = nil
+        // The consent question names the page on screen, not the file's host.
+        DownloadManager.shared.track(download, page: tab?.committedURL ?? webView.url)
     }
 
     /// An https attempt we made in place of http answered with a status that
@@ -536,7 +591,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             askHTTP(original, in: tab, httpsFailed: true)
             return
         }
-        decisionHandler(.allow)
+        decisionHandler(Self.shouldDownload(navigationResponse) ? .download : .allow)
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
