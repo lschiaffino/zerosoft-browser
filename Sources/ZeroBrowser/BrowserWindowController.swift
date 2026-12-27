@@ -19,6 +19,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     private let webContainer = NSView()
     private let split = NSSplitView()
     let sidebar = AgentSidebar()
+    private var address = AddressBarState()
+    var addressBarText: String { addressField.stringValue }
+    private var closedTabs = ClosedTabStack<Tab.Closed>()
 
     init(initialURL: URL?, initialHTML: String? = nil) {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
@@ -137,7 +140,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         return tab
     }
 
-    private func makeTab() -> Tab {
+    private func makeTab(selecting: Bool = true, at index: Int? = nil) -> Tab {
         let tab = Tab(dataStore: dataStore) { [weak self] wv in
             wv.navigationDelegate = self
             wv.uiDelegate = self
@@ -147,8 +150,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             self.renderTabs()
             if tab === self.current { self.syncChrome() }
         }
-        tabs.append(tab)
-        select(tab)
+        if let index { tabs.insert(tab, at: min(max(0, index), tabs.count)) } else { tabs.append(tab) }
+        if selecting { select(tab) }
         return tab
     }
 
@@ -166,8 +169,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             wv.leadingAnchor.constraint(equalTo: webContainer.leadingAnchor),
             wv.trailingAnchor.constraint(equalTo: webContainer.trailingAnchor),
         ])
+        address.reset(to: Self.addressText(for: tab))
         renderTabs()
         syncChrome()
+    }
+
+    /// Only our own start page shows an empty bar (like Safari). Any other
+    /// about:blank page shows its URL, so a scripted blank page can't pose
+    /// as the trusted start page.
+    static func addressText(for tab: Tab) -> String? {
+        if tab.showsStartPage { return nil }
+        return tab.url?.absoluteString
     }
 
     private func renderTabs() {
@@ -195,9 +207,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     private func syncChrome() {
         guard let tab = current else { return }
         let wv = tab.webView
-        if addressField.currentEditor() == nil {
-            addressField.stringValue = wv.url?.absoluteString ?? ""
-        }
+        // Follows the page unless the user is typing (a focused but untouched
+        // field used to freeze on the old URL).
+        address.pageURLChanged(Self.addressText(for: tab))
+        if addressField.stringValue != address.text { addressField.stringValue = address.text }
         backButton.isEnabled = wv.canGoBack
         forwardButton.isEnabled = wv.canGoForward
         reloadButton.image = NSImage(systemSymbolName: wv.isLoading ? "xmark" : "arrow.clockwise", accessibilityDescription: nil)
@@ -217,10 +230,34 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     @objc func closeTab(_ sender: Any?) {
         guard let tab = current, let i = tabs.firstIndex(where: { $0 === tab }) else { return }
+        closedTabs.push(tab.closedSnapshot(index: i))
         tab.liveWebView?.removeFromSuperview()
         tabs.remove(at: i)
         if tabs.isEmpty { current = nil; window?.close(); return }
         select(tabs[min(i, tabs.count - 1)])
+    }
+
+    /// ⌘⇧T: brings back the last closed tab of this window, history included.
+    @objc func reopenClosedTab(_ sender: Any?) {
+        guard let closed = closedTabs.pop() else { NSSound.beep(); return }
+        let tab = makeTab(selecting: false, at: closed.index)
+        tab.restore(from: closed)
+        select(tab)
+    }
+
+    @objc func selectNextTab(_ sender: Any?) { selectTab(offset: 1) }
+    @objc func selectPreviousTab(_ sender: Any?) { selectTab(offset: -1) }
+
+    func selectTab(offset: Int) {
+        guard let cur = current, let i = tabs.firstIndex(where: { $0 === cur }),
+              let j = TabNavigation.index(from: i, offset: offset, count: tabs.count) else { return }
+        if tabs[j] !== cur { select(tabs[j]) }
+    }
+
+    /// ⌘1…⌘8 select that tab, ⌘9 the last one.
+    func selectTab(digit: Int) {
+        guard let j = TabNavigation.index(forDigit: digit, count: tabs.count) else { return }
+        if tabs[j] !== current { select(tabs[j]) }
     }
 
     @objc func focusAddressBar(_ sender: Any?) { window?.makeFirstResponder(addressField) }
@@ -245,12 +282,36 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     // MARK: NSTextFieldDelegate
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-        guard control === addressField, selector == #selector(NSResponder.insertNewline(_:)) else { return false }
+        guard control === addressField else { return false }
+        if selector == #selector(NSResponder.cancelOperation(_:)) {
+            // Escape: drop what was typed and show the page's address again.
+            if let tab = current { address.reset(to: Self.addressText(for: tab)) }
+            addressField.stringValue = address.text
+            window?.makeFirstResponder(current?.liveWebView)
+            return true
+        }
+        guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
         if let url = Omnibox.url(for: addressField.stringValue) {
             current?.webView.load(URLRequest(url: url))
             window?.makeFirstResponder(current?.webView)
+            // Show what the web view actually has, not what was typed.
+            if let tab = current { address.reset(to: Self.addressText(for: tab)) }
+            syncChrome()
         }
         return true
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        guard (obj.object as? NSTextField) === addressField else { return }
+        address.userTyped(addressField.stringValue)
+    }
+
+    /// Focus left the bar without Return (e.g. a click into the page): drop
+    /// the typed text so later navigations always show the real URL.
+    func controlTextDidEndEditing(_ obj: Notification) {
+        guard (obj.object as? NSTextField) === addressField, let tab = current else { return }
+        address.reset(to: Self.addressText(for: tab))
+        addressField.stringValue = address.text
     }
 
     // MARK: WKNavigationDelegate / WKUIDelegate
@@ -262,6 +323,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         if navigationAction.targetFrame?.isMainFrame == true,
            let tab = tabs.first(where: { $0.liveWebView === webView }) {
             tab.lastNavigationWasPost = navigationAction.request.httpMethod?.uppercased() == "POST"
+            if navigationAction.request.url?.scheme?.lowercased() != "about" { tab.showsStartPage = false }
         }
         decisionHandler(.allow)
     }
