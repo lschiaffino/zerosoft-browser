@@ -3,6 +3,7 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var windows: [BrowserWindowController] = []
     var selfTest: SelfTest?
+    var bench: Bench?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.build()
@@ -17,6 +18,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             wc.showWindow(nil)
             selfTest = SelfTest(controller: wc, output: out)
             selfTest?.run()
+        } else if let i = args.firstIndex(of: "--bench") {
+            let n = (i + 1 < args.count) ? Int(args[i + 1]) ?? 1 : 1
+            let wc = BrowserWindowController(initialURL: nil, initialHTML: BenchPage.html(index: 0))
+            windows.append(wc)
+            wc.showWindow(nil)
+            bench = Bench(controller: wc, tabs: n)
+            bench?.run(startupMs: Bench.msSinceProcessStart())
         } else {
             newWindow(nil)
         }

@@ -19,7 +19,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     private let split = NSSplitView()
     let sidebar = AgentSidebar()
 
-    init(initialURL: URL?) {
+    init(initialURL: URL?, initialHTML: String? = nil) {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
@@ -31,7 +31,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         window.delegate = self
         buildUI()
         sidebar.provider = { [weak self] in self?.current }
-        addTab(url: initialURL)
+        if let initialHTML { addTab(html: initialHTML) } else { addTab(url: initialURL) }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -123,6 +123,20 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     @discardableResult
     func addTab(url: URL?) -> Tab {
+        let tab = makeTab()
+        tab.load(url)
+        if url == nil { window?.makeFirstResponder(addressField) }
+        return tab
+    }
+
+    @discardableResult
+    func addTab(html: String) -> Tab {
+        let tab = makeTab()
+        tab.load(html: html)
+        return tab
+    }
+
+    private func makeTab() -> Tab {
         let tab = Tab(dataStore: dataStore)
         tab.webView.navigationDelegate = self
         tab.webView.uiDelegate = self
@@ -133,8 +147,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         }
         tabs.append(tab)
         select(tab)
-        tab.load(url)
-        if url == nil { window?.makeFirstResponder(addressField) }
         return tab
     }
 

@@ -32,4 +32,5 @@ swift build
 .build/debug/ZeroBrowser                     # run
 ./scripts/test.sh                            # AgentCore tests (Swift Testing, no Xcode)
 .build/debug/ZeroBrowser --selftest out.png [url]   # load, read snapshot, screenshot, quit
+scripts/bench.sh [runs] [tab counts]         # memory footprint + startup, results in PERF.md
 ```

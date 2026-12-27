@@ -41,6 +41,13 @@ final class Tab: NSObject {
         }
     }
 
+    /// Loads local HTML (benchmark pages) once the blocker rules are attached.
+    func load(html: String) {
+        ContentBlocker.shared.attach(to: webView.configuration.userContentController) { [weak self] in
+            self?.webView.loadHTMLString(html, baseURL: nil)
+        }
+    }
+
     /// Reads a sanitized snapshot of the page from the isolated agent world.
     func snapshot(completion: @escaping (Result<String, Error>) -> Void) {
         guard let url = Bundle.module.url(forResource: "snapshot", withExtension: "js"),
