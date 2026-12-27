@@ -13,12 +13,15 @@ final class Tab: NSObject {
     var onChange: (() -> Void)?
     /// JavaScript dialogs: per-page count and sites the user silenced.
     var dialogGate = PageDialogGate()
-    /// The navigation the user started from the address bar; only its commit
-    /// resets `dialogGate` (compared by identity, so a page's own reload or
-    /// redirect never inherits it).
-    var dialogResetNavigation: WKNavigation?
-    /// The address that navigation loads (its https retry must be for this URL).
-    var dialogResetURL: URL?
+    /// The load the user started from the address bar or History menu,
+    /// compared by identity, so a page's own reload, redirect or script
+    /// navigation never inherits "typed": history ranking, the
+    /// download-question refill and the dialog-gate reset all depend on it.
+    /// Cleared when it commits, fails, or another load starts.
+    var typedLoad: WKNavigation?
+    /// The next main-frame policy decision belongs to `typedLoad` (used up by
+    /// that decision, even a #fragment-only one that never starts a load).
+    var typedAwaitingPolicy = false
     /// Crashes of this tab's WebContent process (see CrashRecovery).
     var crashRecovery = CrashRecovery()
     /// Set when a crashed page was not reloaded: the tab shows the crash panel.
@@ -141,9 +144,6 @@ final class Tab: NSObject {
     /// Set by the navigation delegate. A page that is the result of a form
     /// POST is never put to sleep: restoring it could re-send the form.
     var lastNavigationWasPost = false
-    /// The next commit was started from the address bar or History menu
-    /// (counts as "typed" in history ranking). Cleared when it fails.
-    var typedNavigation = false
     /// Set when a main-frame navigation is allowed, applied at its commit:
     /// whether it counts as a history visit (started by the user, not a
     /// script/meta-refresh/reload loop a page can run on its own) and

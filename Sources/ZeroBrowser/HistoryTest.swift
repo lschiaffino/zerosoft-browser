@@ -115,11 +115,17 @@ final class HistoryTest {
         check(after?.visits == (before?.visits ?? 0) + 1 && after?.typed == (before?.typed ?? 0) + 1,
               "visit recorded as typed (visits \(before?.visits ?? 0)→\(after?.visits ?? 0))")
         check(after?.title == "Example Domain", "title recorded")
-        // A navigation the page starts by script is not a visit.
-        controller.onFinishLoad = { [weak self] _ in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self?.end() }
+        // A typed address that only changes the #fragment never starts a load:
+        // it must not leave a "typed" mark for the page's next navigation.
+        controller.open(URL(string: "https://example.com/#help")!, typed: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            guard let self else { return }
+            // A navigation the page starts by script is not a visit.
+            self.controller.onFinishLoad = { [weak self] _ in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self?.end() }
+            }
+            self.controller.current?.liveWebView?.evaluateJavaScript("location.href = 'https://example.com/?scripted=1'")
         }
-        controller.current?.liveWebView?.evaluateJavaScript("location.href = 'https://example.com/?scripted=1'")
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.end() }
     }
 
