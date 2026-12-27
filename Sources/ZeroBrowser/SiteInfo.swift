@@ -6,10 +6,15 @@ import WebKit
 /// The lock / "Not Secure" button at the start of the address bar and the
 /// popover it opens (connection, certificate, HTTPS-only exception).
 enum SiteInfo {
+    static let exceptionsChanged = Notification.Name("ZeroBrowser.httpExceptionsChanged")
+
+    /// Judged only from the committed page (what is on screen), and hidden
+    /// while a navigation to another host is in flight, so a page can't put
+    /// its own lock next to another site's address.
     static func security(of tab: Tab) -> SiteSecurity {
-        if tab.showsStartPage { return .none }
-        let live = tab.liveWebView
-        return SiteSecurity.classify(url: tab.url, hasOnlySecureContent: live.map(\.hasOnlySecureContent),
+        guard !tab.showsStartPage, let live = tab.liveWebView, let committed = tab.committedURL else { return .none }
+        if SiteSecurity.displayHost(for: live.url) != SiteSecurity.displayHost(for: committed) { return .none }
+        return SiteSecurity.classify(url: committed, hasOnlySecureContent: live.hasOnlySecureContent,
                                      httpExceptions: HTTPSOnly.shared.policy.exceptions)
     }
 
@@ -21,18 +26,18 @@ enum SiteInfo {
         button.title = state.badge ?? ""
         button.imagePosition = state.badge == nil ? .imageOnly : .imageLeading
         button.contentTintColor = state.isWarning ? .systemRed : .secondaryLabelColor
-        button.toolTip = state.badge ?? "Site information"
-        button.setAccessibilityLabel(state.badge ?? "Site information")
+        button.toolTip = state.accessibilityLabel
+        button.setAccessibilityLabel(state.accessibilityLabel)
     }
 
     /// Popover content. `onRevoke` is offered only for an HTTPS-only exception.
     static func popover(for tab: Tab, onRevoke: @escaping (String) -> Void) -> NSPopover {
         let state = security(of: tab)
-        let host = tab.url?.host ?? ""
+        let host = SiteSecurity.displayHost(for: tab.committedURL)
         let vc = NSViewController()
 
         let icon = NSImageView()
-        if let s = state.symbol { icon.image = NSImage(systemSymbolName: s, accessibilityDescription: nil) }
+        if let s = state.symbol { icon.image = NSImage(systemSymbolName: s, accessibilityDescription: state.accessibilityLabel) }
         icon.contentTintColor = state.isWarning ? .systemRed : .secondaryLabelColor
         icon.symbolConfiguration = .init(pointSize: 18, weight: .regular)
         let headline = NSTextField(wrappingLabelWithString: state.headline(host: host))
@@ -57,8 +62,11 @@ enum SiteInfo {
                 cert.textColor = .secondaryLabelColor
                 cert.preferredMaxLayoutWidth = 300
                 rows.append(cert)
-                let show = ActionButton(title: "Show Certificate") { [weak vc] in
-                    guard let window = vc?.view.window else { return }
+                let browserWindow = tab.liveWebView?.window
+                let show = ActionButton(title: "Show Certificate") { [weak browserWindow, weak vc] in
+                    // On the browser window: the transient popover would close under its own sheet.
+                    vc?.view.window?.close()
+                    guard let window = browserWindow else { return }
                     SFCertificateTrustPanel.shared().beginSheet(for: window, modalDelegate: nil, didEnd: nil,
                                                                  contextInfo: nil, trust: trust, message: host)
                 }

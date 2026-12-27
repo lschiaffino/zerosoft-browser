@@ -44,6 +44,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         super.init(window: window)
         window.delegate = self
         buildUI()
+        NotificationCenter.default.addObserver(forName: SiteInfo.exceptionsChanged, object: nil, queue: .main) { [weak self] _ in
+            self?.syncChrome()
+        }
         sidebar.provider = { [weak self] in self?.current }
         if let restoring, !restoring.tabs.isEmpty {
             for (i, entry) in restoring.tabs.enumerated() {
@@ -188,6 +191,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     }
 
     func select(_ tab: Tab) {
+        siteInfoPopover?.close()
         current?.liveWebView?.removeFromSuperview()
         current?.markActive()
         current = tab
@@ -306,6 +310,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         let popover = SiteInfo.popover(for: tab) { [weak self, weak tab] host in
             self?.siteInfoPopover?.close()
             HTTPSOnly.shared.policy.revokeHTTP(for: host)
+            NotificationCenter.default.post(name: SiteInfo.exceptionsChanged, object: nil)
             // A fresh navigation goes through HTTPS-only again (https first, then ask).
             if let tab, let url = tab.url, url.host?.lowercased() == host.lowercased() { tab.load(url) }
             self?.syncChrome()
@@ -423,6 +428,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             return
         }
         decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        guard let tab = tabs.first(where: { $0.liveWebView === webView }) else { return }
+        tab.committedURL = webView.url
+        if tab === current { siteInfoPopover?.close() }
+        syncChrome()
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

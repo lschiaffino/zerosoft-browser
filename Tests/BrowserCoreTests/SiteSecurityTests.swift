@@ -54,6 +54,14 @@ import Testing
         #expect(SiteSecurity.notSecure(allowedByException: false).headline(host: "") == "This page is not secure")
     }
 
+    @Test func displayHostAndLabels() {
+        #expect(SiteSecurity.displayHost(for: URL(string: "blob:https://Example.com/uuid")) == "example.com")
+        #expect(SiteSecurity.displayHost(for: URL(string: "https://Bank.com/x")) == "bank.com")
+        #expect(SiteSecurity.displayHost(for: nil) == "")
+        let labels: [SiteSecurity] = [.secure, .mixed, .localHTTP, .file, .notSecure(allowedByException: false)]
+        #expect(Set(labels.map(\.accessibilityLabel)).count == 5)
+    }
+
     @Test func revokingAnExceptionMakesHTTPSOnlyAskAgain() {
         var p = HTTPSOnlyPolicy(enabled: true)
         p.allowHTTP(for: "Example.com")

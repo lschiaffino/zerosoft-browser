@@ -47,6 +47,27 @@ public enum SiteSecurity: Equatable, Sendable {
         }
     }
 
+    /// Host shown to the user (and revoked): blob: URLs use their origin's host.
+    public static func displayHost(for url: URL?) -> String {
+        guard let url else { return "" }
+        if url.scheme?.lowercased() == "blob" {
+            return URL(string: String(url.absoluteString.dropFirst("blob:".count)))?.host?.lowercased() ?? ""
+        }
+        return url.host?.lowercased() ?? ""
+    }
+
+    /// VoiceOver label and tooltip for the address bar button.
+    public var accessibilityLabel: String {
+        switch self {
+        case .none: return "Site information"
+        case .secure: return "Secure connection"
+        case .mixed: return "Partly insecure connection"
+        case .notSecure: return "Not Secure"
+        case .localHTTP: return "Local connection, not encrypted"
+        case .file: return "Local file"
+        }
+    }
+
     /// SF Symbol for the address bar button (nil = no button).
     public var symbol: String? {
         switch self {

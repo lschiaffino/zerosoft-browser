@@ -35,6 +35,13 @@ Swift + AppKit + WKWebView. Private repo, not released.
   subresources of an allowed http page are not covered yet (WebKit still
   blocks active mixed content on https pages).
   `defaults write ZeroBrowser httpsOnly -bool false` turns it off.
+- Site security in the address bar: a lock for https, a red "Not Secure" for
+  plain http on public hosts (and `data:` / opaque `blob:` pages), a
+  slashed lock when an https page loaded http content, and an info icon for
+  local http. Click it for the connection details and certificate (Show
+  Certificate opens the system trust panel). If the page is http because you
+  clicked "Continue" in HTTPS-only, it says so and offers "Stop Allowing HTTP
+  for This Site", which retries over https.
 - Built-in tracker/ad blocking: a starter list compiled to `WKContentRuleList`
   (runs inside WebKit; first page load waits for the rules)
 - Agent sidebar (⌘E): reads a snapshot of the current tab from an isolated

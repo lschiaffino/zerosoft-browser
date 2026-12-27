@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-27 | address bar security indicator (#8) | 82.5 | 208.6 | n/a | 237 | 463 |
 | 2026-12-27 | agent reader leaves no DOM trace (#7) | 82.7 | 207.8 | n/a | 286 (5-tab runs: 248) | 556 |
 | 2026-12-27 | injection suite + snapshot hardening (#6) | 81.3 | 207.9 | n/a | 253 | 479 |
 | 2026-12-27 | HTTPS-only mode (#5) | 82.6 | 208.5 | n/a | 244 | 488 |
