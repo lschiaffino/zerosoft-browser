@@ -15,6 +15,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     private let agentButton = BrowserWindowController.iconButton("sparkles", "Agent (⌘E)")
     /// Shown once there is a download; opens the downloads list (⌥⌘L).
     private let downloadsButton = BrowserWindowController.iconButton("arrow.down.circle", "Downloads (⌥⌘L)")
+    /// Shown when the page had pop-ups blocked (or its site is allowed); menu in Popups.swift.
+    let popupButton = BrowserWindowController.iconButton("macwindow.badge.plus", "Pop-up blocked")
+    /// Allowed popups in this window, all tabs together (see PopupBurst).
+    var popupBurst = PopupBurst()
     private var downloadsPopover: NSPopover?
     private var downloadsObserver: NSObjectProtocol?
     deinit { if let downloadsObserver { NotificationCenter.default.removeObserver(downloadsObserver) } }
@@ -114,6 +118,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         reloadButton.target = self; reloadButton.action = #selector(reload(_:))
         agentButton.target = self; agentButton.action = #selector(toggleAgent(_:))
         downloadsButton.target = self; downloadsButton.action = #selector(showDownloads(_:))
+        popupButton.target = self; popupButton.action = #selector(showPopupMenu(_:))
+        popupButton.isHidden = true
         downloadsButton.isHidden = DownloadManager.shared.items.isEmpty
         downloadsObserver = NotificationCenter.default.addObserver(forName: DownloadManager.didChange, object: nil, queue: .main) { [weak self] _ in
             self?.downloadsButton.isHidden = DownloadManager.shared.items.isEmpty
@@ -150,7 +156,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         tabRow.spacing = 6
         tabRow.edgeInsets = NSEdgeInsets(top: 0, left: 78, bottom: 0, right: 10)
 
-        let toolbar = NSStackView(views: [backButton, forwardButton, reloadButton, securityButton, addressField, shieldLabel, downloadsButton, agentButton])
+        let toolbar = NSStackView(views: [backButton, forwardButton, reloadButton, securityButton, addressField, popupButton, shieldLabel, downloadsButton, agentButton])
         toolbar.orientation = .horizontal
         toolbar.spacing = 8
         toolbar.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
@@ -219,8 +225,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     }
 
     @discardableResult
-    private func makeTab(selecting: Bool = true, at index: Int? = nil, restoring: Tab.Closed? = nil) -> Tab {
-        let tab = Tab(dataStore: dataStore, restoring: restoring) { [weak self] wv in
+    func makeTab(selecting: Bool = true, at index: Int? = nil, restoring: Tab.Closed? = nil,
+                 popup: WKWebViewConfiguration? = nil) -> Tab {
+        let tab = Tab(dataStore: dataStore, restoring: restoring, popup: popup) { [weak self] wv in
             wv.navigationDelegate = self
             wv.uiDelegate = self
         }
@@ -334,6 +341,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         reloadButton.image = NSImage(systemSymbolName: wv.isLoading ? "xmark" : "arrow.clockwise", accessibilityDescription: nil)
         window?.title = tab.displayTitle
         SiteInfo.configure(securityButton, for: SiteInfo.security(of: tab))
+        syncPopupButton()
         let blocker = ContentBlocker.shared
         shieldLabel.stringValue = blocker.ruleList != nil ? "shield \(blocker.ruleCount)" : "shield off"
     }
@@ -348,16 +356,30 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     @objc func newTab(_ sender: Any?) { addTab(url: nil) }
 
     @objc func closeTab(_ sender: Any?) {
-        guard let tab = current, let i = tabs.firstIndex(where: { $0 === tab }) else { return }
+        guard let tab = current else { return }
+        close(tab)
+    }
+
+    /// `remember`: ⌘⇧T can bring it back. `returnTo`: the tab to show if
+    /// this one was in front (a popup closing itself goes back to its opener).
+    /// `avoid`: not chosen as the next tab unless it is the only one left
+    /// (an opener a popup may have sent elsewhere).
+    func close(_ tab: Tab, remember: Bool = true, returnTo: Tab? = nil, avoid: Tab? = nil) {
+        guard let i = tabs.firstIndex(where: { $0 === tab }) else { return }
         // Closing the last tab closes the window: record it first so it can
         // come back like any other last-closed window.
         if tabs.count == 1 { SessionManager.shared.saveNow() }
-        closedTabs.push(tab.closedSnapshot(index: i))
+        if remember { closedTabs.push(tab.closedSnapshot(index: i)) }
         dismissPageDialog(for: tab)
         tab.liveWebView?.removeFromSuperview()
         tabs.remove(at: i)
         if tabs.isEmpty { current = nil; window?.close(); return }
-        select(tabs[min(i, tabs.count - 1)])
+        guard tab === current else { renderTabs(); return }
+        if let returnTo, tabs.contains(where: { $0 === returnTo }) { select(returnTo); return }
+        // The tab that took its place, else its left neighbour, else any tab but `avoid`.
+        let order = [min(i, tabs.count - 1), i - 1] + Array(tabs.indices)
+        let pick = order.first { tabs.indices.contains($0) && tabs[$0] !== avoid } ?? min(i, tabs.count - 1)
+        select(tabs[pick])
     }
 
     /// ⌘⇧T: brings back the last closed tab of this window, history included.
@@ -595,6 +617,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         guard let tab = current else { return }
         let navigation = tab.webView.load(URLRequest(url: url))
         tab.typedLoad = typed ? navigation : nil
+        // The user took this tab over: the page that opened it may no
+        // longer close it with window.close().
+        tab.openedByPage = false
         // The next main-frame policy decision is this load's own.
         tab.typedAwaitingPolicy = typed
         window?.makeFirstResponder(tab.webView)
@@ -980,20 +1005,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         } else {
             tab.webView.reload()
         }
-    }
-
-    /// target=_blank and window.open open a new tab instead of a popup window.
-    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
-                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
-            let tab = makeTab()
-            // A link click counts as a visit; a script's window.open doesn't.
-            tab.nextNavigationCountable = navigationAction.navigationType == .linkActivated
-            // Downloads the new tab starts are asked about for its opener.
-            tab.openerHost = (navigationAction.value(forKey: "sourceFrame") as? WKFrameInfo)?.securityOrigin.host ?? ""
-            tab.load(url)
-        }
-        return nil
     }
 
     // MARK: HTTPS-only

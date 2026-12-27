@@ -1,0 +1,38 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Popup test</title>
+<style>
+  body { font: 15px -apple-system, sans-serif; margin: 0; padding: 0; }
+  .b { position: absolute; left: 20px; width: 260px; height: 44px; font-size: 15px; }
+  #one { top: 20px; } #three { top: 80px; } #link { top: 140px; display: block; line-height: 44px; border: 1px solid #888; text-align: center; }
+  #frames { position: absolute; left: 320px; top: 20px; }
+  iframe { width: 300px; height: 60px; border: 1px dashed #888; }
+  #log { position: absolute; left: 20px; top: 220px; color: #555; }
+</style></head>
+<body>
+<button class="b" id="one" onclick="window.__w = window.open('/popup.html', 'login', 'popup,width=480,height=600')">Sign in (one popup)</button>
+<button class="b" id="three" onclick="for (let i = 0; i < 3; i++) window.open('/target.html?burst=' + i)">Open three</button>
+<a class="b" id="link" href="/target.html?link" target="_blank">target=_blank link</a>
+<div id="frames"></div>
+<pre id="log">The page tried to open pop-ups on load, from a timer, from a script click, from an ad frame and from a sandboxed frame.</pre>
+<script>
+  window.__msgs = [];
+  window.__clicks = [];
+  addEventListener('mousedown', e => window.__clicks.push('down ' + e.clientX + ',' + e.clientY), true);
+  addEventListener('click', e => window.__clicks.push('click ' + (e.target.id || e.target.tagName)), true);
+  addEventListener('message', e => window.__msgs.push(String(e.data)));
+  if (!location.search.includes('quiet')) {
+    window.open('/target.html?onload');
+    setTimeout(() => window.open('https://prize.example/you-won\u202Etxt.exe'), 150);
+    setTimeout(() => document.getElementById('link').click(), 250);
+    // A cross-origin "ad" frame (localhost vs 127.0.0.1) that opens a popup on load.
+    const f = document.createElement('iframe');
+    f.src = 'http://localhost:' + location.port + '/frame.html';
+    document.getElementById('frames').append(f);
+    // A sandboxed (opaque-origin) frame allowed to try popups.
+    const s = document.createElement('iframe');
+    s.sandbox = 'allow-scripts allow-popups';
+    s.srcdoc = 'Sandboxed frame<script>window.open("https://sandboxed.example/")<\/script>';
+    document.getElementById('frames').append(s);
+  }
+</script>
+</body></html>

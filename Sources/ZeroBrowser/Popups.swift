@@ -1,0 +1,199 @@
+import AppKit
+import BrowserCore
+import WebKit
+
+/// App-wide popup state: the sites the user allowed (memory only) and how we
+/// learn whether a popup came from a click.
+enum PopupBlocker {
+    static var exceptions = PopupExceptions()
+
+    /// WebKit's own flag on the navigation action ("processing a user
+    /// gesture"). If a future WebKit drops it, we let WebKit block popups
+    /// without a gesture itself (`javaScriptCanOpenWindowsAutomatically`
+    /// off): no "blocked" list then, but still closed by default.
+    static let hasGestureFlag = WKNavigationAction.instancesRespond(to: NSSelectorFromString("_isUserInitiated"))
+
+    /// Value for `javaScriptCanOpenWindowsAutomatically`: on only when we
+    /// can check the gesture ourselves (then every request reaches us).
+    static var letsWebKitAsk: Bool { hasGestureFlag }
+
+    static func isUserInitiated(_ action: WKNavigationAction) -> Bool {
+        // Without the flag, WebKit already dropped requests without a gesture.
+        guard hasGestureFlag else { return true }
+        return (action.value(forKey: "_isUserInitiated") as? Bool) ?? false
+    }
+}
+
+extension BrowserWindowController {
+    /// window.open, target=_blank and form targets. Allowed popups become a
+    /// tab next to the opener with a real web view (window.opener works, so
+    /// "Sign in with…" and 3-D Secure popups can report back); blocked ones
+    /// are listed under the toolbar's popup button.
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        guard navigationAction.targetFrame == nil,
+              let opener = tabs.first(where: { $0.liveWebView === webView }) else { return nil }
+        let gesture = PopupBlocker.isUserInitiated(navigationAction)
+        let site = opener.committedURL?.host?.lowercased() ?? ""
+        // KVC: WebKit can hand us a nil sourceFrame despite the non-optional type.
+        let source = navigationAction.value(forKey: "sourceFrame") as? WKFrameInfo
+        let frameHost = source?.securityOrigin.host ?? ""
+        // No source frame: treated as an unknown (opaque) subframe, never as the page.
+        let fromSubframe = source.map { !$0.isMainFrame } ?? true
+        let url = navigationAction.request.url
+        // The exception is the page's: an ad frame on an allowed site still needs a click.
+        let siteAllowed = PopupBlocker.exceptions.isAllowed(site)
+            && PopupGate.exceptionApplies(site: site, frameHost: fromSubframe ? frameHost : site)
+        let decision = opener.popupGate.decide(userInitiated: gesture, siteAllowed: siteAllowed,
+                                               now: ProcessInfo.processInfo.systemUptime, burst: &popupBurst)
+        guard case .allow(var foreground) = decision else {
+            opener.popupGate.recordBlocked(url: url?.absoluteString ?? "", frameHost: frameHost, fromSubframe: fromSubframe)
+            if opener === current { syncPopupButton() }
+            return nil
+        }
+        // Without WebKit's gesture flag we only know WebKit let it through:
+        // no focus change and no visit credit.
+        let trusted = PopupBlocker.hasGestureFlag
+        if !trusted { foreground = false }
+        let index = tabs.firstIndex(where: { $0 === opener }).map { $0 + 1 }
+        // Rules still compiling (first second after launch): a plain tab
+        // that waits for them, without an opener, rather than an unfiltered page.
+        guard ContentBlocker.shared.isReady else {
+            // Web addresses only: data:/javascript: never load as a page from here.
+            if let url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                let tab = makeTab(selecting: foreground, at: index)
+                tab.openedByPage = true
+                tab.openerHost = frameHost
+                tab.load(url)
+            }
+            return nil
+        }
+        let tab = makeTab(selecting: foreground, at: index, popup: configuration)
+        tab.openedByPage = true
+        tab.opener = opener
+        tab.openerSiteAtOpen = site
+        // window.open popups talk to their opener (OAuth): both stay awake
+        // for a while. Links (implicit noopener) don't keep anyone awake.
+        if navigationAction.navigationType != .linkActivated {
+            tab.linkedUntil = Date().addingTimeInterval(Tab.popupLinkLifetime)
+            opener.popups.add(tab)
+        }
+        // A link the user clicked counts as a visit; a script's window.open doesn't.
+        tab.nextNavigationCountable = trusted && gesture && navigationAction.navigationType == .linkActivated
+        // Downloads the new tab starts are asked about for its opener.
+        tab.openerHost = frameHost
+        return tab.liveWebView
+    }
+
+    /// window.close(): WebKit allows it only for windows a script opened; we
+    /// also close only tabs a page opened, and go back to the opener.
+    func webViewDidClose(_ webView: WKWebView) {
+        guard let tab = tabs.first(where: { $0.liveWebView === webView }), tab.openedByPage, !tab.closing else { return }
+        tab.closing = true
+        // Back to the opener only if it still shows the site that opened the
+        // popup: a popup that sent its opener elsewhere (tabnabbing) and
+        // closed itself doesn't get that page put in front of the user.
+        // `opener.location = …; window.close()` reaches us before the
+        // opener's navigation starts, so decide a moment later, then check
+        // both the committed page and the live URL (which follows a load in
+        // flight). A same-site load (the usual "reload after sign-in") passes.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self, weak tab] in
+            // The user may have typed an address in it meanwhile: then it stays.
+            guard let self, let tab, tab.openedByPage, self.tabs.contains(where: { $0 === tab }) else { tab?.closing = false; return }
+            let opener = tab.opener
+            let unchanged = opener.map { o in
+                let committed = o.committedURL?.host?.lowercased() ?? ""
+                let live = o.liveWebView?.url?.host?.lowercased() ?? ""
+                return committed == tab.openerSiteAtOpen && live == tab.openerSiteAtOpen
+            } ?? false
+            self.close(tab, returnTo: unchanged ? opener : nil, avoid: unchanged ? nil : opener)
+        }
+    }
+
+    // MARK: Toolbar button and menu
+
+    /// Shown when this page had popups blocked, or its site is allowed.
+    func syncPopupButton() {
+        guard let tab = current else { popupButton.isHidden = true; return }
+        let site = tab.committedURL?.host?.lowercased() ?? ""
+        let allowed = PopupBlocker.exceptions.isAllowed(site)
+        let count = tab.popupGate.blockedCount
+        popupButton.isHidden = count == 0 && !allowed
+        let symbol = count > 0 ? "macwindow.badge.plus" : "macwindow"
+        popupButton.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Pop-ups")
+        let blocked = count == 1 ? "Pop-up blocked" : "\(count) pop-ups blocked"
+        let allowedText = "Pop-ups allowed for \(site)"
+        popupButton.toolTip = count == 0 ? allowedText : allowed ? "\(blocked) (embedded frames). \(allowedText)" : blocked
+        popupButton.setAccessibilityLabel(popupButton.toolTip)
+    }
+
+    @objc func showPopupMenu(_ sender: Any?) {
+        guard let tab = current else { return }
+        let menu = popupMenu(for: tab)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: popupButton.bounds.height + 4), in: popupButton)
+    }
+
+    /// The popup button's menu (also driven directly by --popup-test).
+    func popupMenu(for tab: Tab) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let site = tab.committedURL?.host?.lowercased() ?? ""
+        let gate = tab.popupGate
+        if gate.blockedCount > 0 {
+            let header = NSMenuItem(title: gate.blockedCount == 1 ? "Pop-up blocked" : "\(gate.blockedCount) pop-ups blocked",
+                                    action: nil, keyEquivalent: "")
+            header.isEnabled = false
+            menu.addItem(header)
+            for b in gate.blocked.reversed() {
+                var title = "Open " + PopupGate.label(for: b.url)
+                if b.fromSubframe {
+                    title += b.frameHost.isEmpty ? " (from a sandboxed frame)"
+                        : b.frameHost != site ? " (from \(PopupGate.host(b.frameHost, max: 40)))" : ""
+                }
+                let item = NSMenuItem(title: title, action: #selector(openBlockedPopup(_:)), keyEquivalent: "")
+                item.toolTip = PopupGate.host(URLComponents(string: b.url)?.host ?? "")
+                item.target = self
+                item.tag = b.id
+                item.isEnabled = b.canOpen
+                if !b.canOpen { item.toolTip = "Only web addresses can be opened" }
+                menu.addItem(item)
+            }
+            let hidden = gate.blockedCount - gate.blocked.count
+            if hidden > 0 {
+                let more = NSMenuItem(title: "and \(hidden) more", action: nil, keyEquivalent: "")
+                more.isEnabled = false
+                menu.addItem(more)
+            }
+        }
+        if !site.isEmpty {
+            if menu.numberOfItems > 0 { menu.addItem(.separator()) }
+            let allowed = PopupBlocker.exceptions.isAllowed(site)
+            let item = NSMenuItem(title: allowed ? "Block Pop-ups from \(site)" : "Always Allow Pop-ups from \(site)",
+                                  action: #selector(togglePopupException(_:)), keyEquivalent: "")
+            item.target = self
+            item.toolTip = allowed ? nil : "Until you quit. Pop-ups this site opens without a click open in the background."
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    /// Opens a blocked popup the user picked: a plain new tab after the
+    /// current one, with no opener (the user chose the address; the page
+    /// gets no handle on it).
+    @objc func openBlockedPopup(_ sender: NSMenuItem) {
+        guard let tab = current, let entry = tab.popupGate.entry(id: sender.tag),
+              entry.canOpen, let url = URL(string: entry.url) else { return }
+        tab.popupGate.remove(id: entry.id)
+        let index = tabs.firstIndex(where: { $0 === tab }).map { $0 + 1 }
+        let new = makeTab(selecting: true, at: index)
+        new.nextNavigationCountable = true
+        new.openerHost = entry.frameHost
+        new.load(url)
+    }
+
+    @objc func togglePopupException(_ sender: Any?) {
+        guard let site = current?.committedURL?.host?.lowercased(), !site.isEmpty else { return }
+        if PopupBlocker.exceptions.isAllowed(site) { PopupBlocker.exceptions.revoke(site) } else { PopupBlocker.exceptions.allow(site) }
+        syncPopupButton()
+    }
+}
