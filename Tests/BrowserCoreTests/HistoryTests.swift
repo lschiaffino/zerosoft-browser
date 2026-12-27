@@ -100,6 +100,21 @@ import Testing
         #expect(h.inlineCompletion(for: "pay", now: now) == "pal.test")
     }
 
+    @Test func aHostCantFloodHistoryWithUntypedPages() {
+        var h = History()
+        h.record(u("https://flood.test/typed"), title: nil, typed: true, at: daysAgo(1))
+        for i in 0..<500 { h.record(u("https://flood.test/p\(i)"), title: nil, typed: false, at: now.addingTimeInterval(Double(i))) }
+        let onHost = h.entries.values.filter { $0.host == "flood.test" }
+        #expect(onHost.filter { $0.typed == 0 }.count == History.maxUntypedPerHost)
+        #expect(h.entries["https://flood.test/typed"] != nil)          // typed pages are never evicted by the cap
+        #expect(h.entries["https://flood.test/p499"] != nil && h.entries["https://flood.test/p0"] == nil)
+        // Pruning keeps typed pages before untyped ones, even older ones.
+        var p = History()
+        p.record(u("https://old-typed.test/"), title: nil, typed: true, at: daysAgo(80))
+        for i in 0...History.maxEntries { p.record(u("https://n\(i).test/"), title: nil, typed: false, at: now) }
+        #expect(p.entries["https://old-typed.test/"] != nil)
+    }
+
     @Test func longURLsAreNotKeptAndTheFileAlwaysFits() throws {
         var h = History()
         let long = u("https://a.test/?q=" + String(repeating: "a", count: History.maxURLLength))

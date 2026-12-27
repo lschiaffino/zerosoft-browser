@@ -81,6 +81,7 @@ public struct History: Codable, Equatable, Sendable {
     @discardableResult
     public mutating func record(_ url: URL?, title: String?, typed: Bool, at now: Date) -> Bool {
         guard let key = History.key(url) else { return false }
+        if entries[key] == nil, !typed { makeRoomForUntyped(onHostOf: key) }
         var e = entries[key] ?? HistoryEntry(url: key, title: nil, visits: 0, typed: 0, lastVisit: now)
         e.visits += 1
         if typed { e.typed += 1 }
@@ -89,6 +90,23 @@ public struct History: Codable, Equatable, Sendable {
         entries[key] = e
         if entries.count > Self.maxEntries { prune(now: now) }
         return true
+    }
+
+    /// Pages per host the user never typed or picked in the address bar. A
+    /// page can script "clicks" through endless URLs on its own host; past
+    /// this many, its oldest untyped page makes room, so it can't push the
+    /// rest of the history out.
+    public static let maxUntypedPerHost = 200
+
+    private mutating func makeRoomForUntyped(onHostOf key: String) {
+        let host = History.bareHost(URL(string: key))
+        var count = 0
+        var oldest: HistoryEntry?
+        for e in entries.values where e.typed == 0 && e.host == host {
+            count += 1
+            if oldest == nil || (e.lastVisit, e.url) < (oldest!.lastVisit, oldest!.url) { oldest = e }
+        }
+        if count >= Self.maxUntypedPerHost, let oldest { entries[oldest.url] = nil }
     }
 
     /// The page's title arrived after the visit was recorded.
@@ -127,9 +145,34 @@ public struct History: Codable, Equatable, Sendable {
         let cutoff = now.addingTimeInterval(-Double(Self.retentionDays) * 86_400)
         entries = entries.filter { $0.value.lastVisit >= cutoff }
         if entries.count > Self.maxEntries {
-            let keep = entries.values.sorted { $0.lastVisit > $1.lastVisit }.prefix(Self.maxEntries * 9 / 10)
+            let keep = byKeepPriority().prefix(Self.maxEntries * 9 / 10)
             entries = Dictionary(uniqueKeysWithValues: keep.map { ($0.url, $0) })
         }
+    }
+
+    /// Pages the user typed first, then most recent first: what is kept
+    /// when something has to go.
+    func byKeepPriority() -> [HistoryEntry] {
+        entries.values.sorted { a, b in
+            if (a.typed > 0) != (b.typed > 0) { return a.typed > 0 }
+            return (a.lastVisit, a.url) > (b.lastVisit, b.url)
+        }
+    }
+
+    /// Drops lowest-priority pages until the file would fit `maxFileBytes`
+    /// (estimated in one pass; JSON escapes each "/" so URLs count ×1.3).
+    public mutating func trimToFileLimit() {
+        let budget = Self.maxFileBytes * 8 / 10
+        func size(_ e: HistoryEntry) -> Int { e.url.utf8.count * 13 / 10 + (e.title?.utf8.count ?? 0) + 100 }
+        guard entries.values.reduce(0, { $0 + size($1) }) > budget else { return }
+        var used = 0
+        var keep: [String: HistoryEntry] = [:]
+        for e in byKeepPriority() {
+            used += size(e)
+            if used > budget { break }
+            keep[e.url] = e
+        }
+        entries = keep
     }
 
     // MARK: Suggestions
@@ -276,10 +319,12 @@ public struct History: Codable, Equatable, Sendable {
     /// it fits `maxFileBytes`, so the next launch never rejects it as oversized.
     public func encodedForFile() throws -> Data {
         var h = self
+        h.trimToFileLimit()
         while true {
             let data = try h.encoded()
+            // The estimate has headroom; this loop is only a safety net.
             if data.count <= Self.maxFileBytes || h.entries.isEmpty { return data }
-            let keep = h.entries.values.sorted { $0.lastVisit > $1.lastVisit }.prefix(h.entries.count * 9 / 10)
+            let keep = h.byKeepPriority().prefix(h.entries.count * 9 / 10)
             h.entries = Dictionary(uniqueKeysWithValues: keep.map { ($0.url, $0) })
         }
     }

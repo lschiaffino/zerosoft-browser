@@ -482,12 +482,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             // A visit counts for history only if the user started it. Script
             // navigations, meta refreshes and reloads (.other/.reload) don't,
             // so a page can't loop through URLs to flood history or rig the
-            // address bar's completion. An in-flight countable navigation
-            // stays countable through its redirects and our https retry.
+            // address bar's completion. (Script clicks still report
+            // .linkActivated: History caps untyped pages per host for that.)
+            // The result is bound to the navigation in didStartProvisional;
+            // server redirects keep the navigation, so they keep its value.
             let userStarted: Set<WKNavigationType> = [.linkActivated, .backForward, .formSubmitted]
             let countable = userStarted.contains(navigationAction.navigationType) || tab.typedNavigation
-                || tab.openedByLink || (tab.pendingVisit?.countable ?? false)
-            tab.openedByLink = false
+                || tab.nextNavigationCountable
+            tab.nextNavigationCountable = false
             if let url = request.url, let host = url.host?.lowercased() {
                 switch HTTPSOnly.shared.policy.decide(url, upgrading: Set(tab.httpsAttempts.keys)) {
                 case .allow: break
@@ -500,7 +502,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                     }
                     // Retry over https before anything is sent in the clear.
                     tab.httpsAttempts[host] = request
-                    tab.pendingVisit = (countable, false)
+                    tab.nextNavigationCountable = countable
                     var secureRequest = request
                     secureRequest.url = secure
                     webView.load(secureRequest)
@@ -537,18 +539,27 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         decisionHandler(.allow)
     }
 
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        guard let tab = tabs.first(where: { $0.liveWebView === webView }), let navigation else { return }
+        let pending = tab.pendingVisit
+        tab.visitNavigation = (navigation, pending?.countable ?? false, pending?.post ?? false, tab.typedNavigation)
+        tab.pendingVisit = nil
+        tab.typedNavigation = false
+    }
+
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard let tab = tabs.first(where: { $0.liveWebView === webView }) else { return }
         tab.committedURL = webView.url
         // History: web pages only (History.key drops the rest), started by
         // the user, never the result of a form POST or our start page.
-        let visit = tab.pendingVisit
-        tab.committedWasPost = visit?.post ?? false
+        // A commit we didn't see start (shouldn't happen) is not a visit and
+        // keeps the conservative POST flag.
+        let visit = tab.visitNavigation.flatMap { $0.navigation === navigation ? $0 : nil }
+        tab.visitNavigation = nil
+        tab.committedWasPost = visit?.post ?? tab.lastNavigationWasPost
         if let visit, visit.countable, !visit.post, !tab.showsStartPage {
-            HistoryManager.shared.recordVisit(webView.url, title: webView.title, typed: tab.typedNavigation)
+            HistoryManager.shared.recordVisit(webView.url, title: webView.title, typed: visit.typed)
         }
-        tab.pendingVisit = nil
-        tab.typedNavigation = false
         if tab === current { siteInfoPopover?.close() }
         syncChrome()
     }
@@ -568,11 +579,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         // An https attempt we made in place of http ended. Always forget it
         // (also on Stop/cancel, so a later click tries https again); ask
         // before falling back only if plain http could plausibly work.
-        if let tab = tabs.first(where: { $0.liveWebView === webView }), tab.httpsAttempts.isEmpty {
-            // A failed or stopped load: its "typed" mark must not credit
-            // whatever commits next in this tab.
-            tab.typedNavigation = false
-            tab.pendingVisit = nil
+        // Only this navigation's own visit state is dropped (a cancelled older
+        // load reports its failure after a newer one has started).
+        if let tab = tabs.first(where: { $0.liveWebView === webView }), tab.visitNavigation?.navigation === navigation {
+            tab.visitNavigation = nil
         }
         if let tab = tabs.first(where: { $0.liveWebView === webView }),
            let failed = (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL,
@@ -591,7 +601,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
             let tab = makeTab()
             // A link click counts as a visit; a script's window.open doesn't.
-            tab.openedByLink = navigationAction.navigationType == .linkActivated
+            tab.nextNavigationCountable = navigationAction.navigationType == .linkActivated
             tab.load(url)
         }
         return nil
@@ -626,11 +636,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             if response == .alertSecondButtonReturn {
                 HTTPSOnly.shared.policy.allowHTTP(for: host)
                 tab.httpsAttempts = [:]
+                tab.nextNavigationCountable = true // the user chose to go there
                 tab.webView.load(request)
             } else {
                 tab.httpPromptGate.declined(host: host)
                 tab.typedNavigation = false
-                tab.pendingVisit = nil
+                tab.nextNavigationCountable = false
                 if tab.url == nil { tab.load(nil) } // nothing to go back to: start page
             }
         }

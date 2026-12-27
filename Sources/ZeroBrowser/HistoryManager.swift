@@ -62,10 +62,13 @@ final class HistoryManager {
         if let parsed {
             history = parsed
         } else if fileExisted {
-            // Corrupt, oversized or newer: kept aside for inspection, not overwritten.
-            try? FileManager.default.removeItem(at: badFile)
-            try? FileManager.default.moveItem(at: file, to: badFile)
-            NSLog("zerosoft: history file unusable, moved to history.bad.json")
+            // Corrupt, oversized or newer: kept aside for inspection; an
+            // earlier set-aside copy is not overwritten.
+            let aside = FileManager.default.fileExists(atPath: badFile.path)
+                ? file.deletingLastPathComponent().appendingPathComponent("history.bad-\(Int(Date().timeIntervalSince1970)).json")
+                : badFile
+            try? FileManager.default.moveItem(at: file, to: aside)
+            NSLog("zerosoft: history file unusable, moved to \(aside.lastPathComponent)")
         }
         loaded = true
         if let cleared = clearedBeforeLoad {
@@ -126,17 +129,25 @@ final class HistoryManager {
             history.removeVisits(since: date)
         } else {
             history.removeAll()
-            // The set-aside copy of an unreadable file is history too.
-            try? FileManager.default.removeItem(at: badFile)
+            // Set-aside copies of an unreadable file are history too.
+            deleteSetAsideCopies()
+        }
+    }
+
+    private func deleteSetAsideCopies() {
+        let dir = file.deletingLastPathComponent()
+        io.async {
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+            for n in names where n.hasPrefix("history.bad") && n.hasSuffix(".json") {
+                try? FileManager.default.removeItem(at: dir.appendingPathComponent(n))
+            }
         }
     }
 
     private func deleteFiles() {
-        let (f, bad) = (file, badFile)
-        io.async {
-            try? FileManager.default.removeItem(at: f)
-            try? FileManager.default.removeItem(at: bad)
-        }
+        let f = file
+        io.async { try? FileManager.default.removeItem(at: f) }
+        deleteSetAsideCopies()
     }
 
     // MARK: Saving
@@ -158,6 +169,8 @@ final class HistoryManager {
         pending?.cancel(); pending = nil
         if enabled, loaded, dirty {
             dirty = false
+            // Trimmed in memory too, so each save doesn't re-trim the same pages.
+            history.trimToFileLimit()
             let snapshot = history, url = file // a value copy: safe to hand off
             io.async {
                 if snapshot.isEmpty { try? FileManager.default.removeItem(at: url); return }

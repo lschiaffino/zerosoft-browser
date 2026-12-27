@@ -51,7 +51,11 @@ Swift + AppKit + WKWebView. Private repo, not released.
   a bare click in the empty bar, so history doesn't pop up during a screen
   share. History keeps only http(s) URLs, with credentials and token-looking
   parameters stripped and fragments dropped; form POST results and the start
-  page are not recorded. 90 days, 10,000 pages max, in a 0600 file in
+  page are not recorded. Only navigations you start count (typed, clicked,
+  back/forward), not script redirects or reload loops; a site keeps at most
+  200 pages you never typed, and inline completion only offers sites you
+  typed before, so a page can't flood history or steer the completion to a
+  lookalike host. 90 days, 10,000 pages max, in a 0600 file in
   `~/Library/Application Support/ZeroBrowser`. History menu: recent pages and
   Clear History… (last hour, today, today and yesterday, all).
   `defaults write ZeroBrowser saveHistory -bool false` turns it off and deletes the file.
