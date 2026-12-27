@@ -25,7 +25,7 @@ import Testing
         let p = HTTPSOnlyPolicy()
         for s in ["http://localhost:3000/", "http://app.localhost/", "http://127.0.0.1:8765/page.html", "http://10.0.0.1/",
                   "http://192.168.1.1/", "http://172.16.0.1/", "http://172.31.255.255/", "http://169.254.1.1/",
-                  "http://100.100.1.1/", "http://printer.local/", "http://nas.home.arpa/", "http://router/",
+                  "http://printer.local/", "http://nas.home.arpa/", "http://router/",
                   "http://[::1]:8080/", "http://[fe80::1]/", "http://[fd00::1]/", "http://wiki.internal/"] {
             #expect(p.decide(u(s), upgrading: []) == .allow, "\(s)")
         }
@@ -69,6 +69,37 @@ import Testing
         #expect(!offer(NSURLErrorNotConnectedToInternet))
         // WebKit's own errors (e.g. "frame load interrupted" 102) never trigger it.
         #expect(!HTTPSOnlyPolicy.shouldOfferHTTP(afterErrorDomain: "WebKitErrorDomain", code: 102))
+    }
+
+    @Test func onlyBrokenHTTPSStatusesCountAsFailure() {
+        #expect(HTTPSOnlyPolicy.isBrokenHTTPSStatus(421))
+        #expect(HTTPSOnlyPolicy.isBrokenHTTPSStatus(526))
+        for code in [200, 301, 401, 403, 404, 500, 503] { #expect(!HTTPSOnlyPolicy.isBrokenHTTPSStatus(code), "\(code)") }
+    }
+
+    @Test func formPostsAreNotResentSilently() {
+        #expect(HTTPSOnlyPolicy.canUpgradeSilently(method: "GET"))
+        #expect(HTTPSOnlyPolicy.canUpgradeSilently(method: nil))
+        #expect(HTTPSOnlyPolicy.canUpgradeSilently(method: "head"))
+        #expect(!HTTPSOnlyPolicy.canUpgradeSilently(method: "POST"))
+        #expect(!HTTPSOnlyPolicy.canUpgradeSilently(method: "PUT"))
+    }
+
+    @Test func carrierGradeNATIsNotTreatedAsLocal() {
+        #expect(!HTTPSOnlyPolicy.isLocal("100.64.0.1"))
+        #expect(!HTTPSOnlyPolicy.isLocal("100.100.1.1"))
+    }
+
+    @Test func promptGateStopsAPageFromNaggingTheUser() {
+        // A hostile page loops location = "http://victim-N/…" hoping for Continue.
+        var g = HTTPPromptGate()
+        #expect(g.shouldAsk(host: "shop.example"))
+        g.declined(host: "Shop.Example")
+        #expect(!g.shouldAsk(host: "shop.example")) // same host: never again in this tab
+        #expect(g.shouldAsk(host: "b.example"))
+        g.declined(host: "b.example")
+        g.declined(host: "c.example")
+        #expect(!g.shouldAsk(host: "d.example")) // three declines: the tab stops asking
     }
 
     @Test func disabledAllowsEverything() {

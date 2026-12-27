@@ -85,9 +85,13 @@ final class Tab: NSObject {
 
     /// HTTPS-only: hosts this tab is trying over https right now, mapped to
     /// the http URL to offer if the secure attempt fails.
-    var httpsAttempts: [String: URL] = [:]
+    /// The original request is kept so "Continue" re-sends it as it was.
+    var httpsAttempts: [String: URLRequest] = [:]
     /// An "insecure site" question waiting for this tab to be selected.
-    var pendingHTTPPrompt: URL?
+    /// Dropped by any newer navigation in the tab.
+    var pendingHTTPPrompt: URLRequest?
+    /// Limits how often a page can make this tab ask (see HTTPPromptGate).
+    var httpPromptGate = HTTPPromptGate()
 
     /// True while this tab shows our own start page (local HTML). Cleared by
     /// the first navigation to anything else.

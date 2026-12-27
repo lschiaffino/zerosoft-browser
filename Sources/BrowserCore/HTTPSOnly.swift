@@ -51,6 +51,19 @@ public struct HTTPSOnlyPolicy: Sendable {
         return !noFallback.contains(code)
     }
 
+    /// Status codes on the https attempt that mean "this host's HTTPS is
+    /// broken" rather than "this page has an error": 421 Misdirected Request
+    /// (TLS terminates but the vhost isn't served) and Cloudflare's 525/526
+    /// (origin TLS failure). A normal 404/401/503 is shown as is: treating it
+    /// as "no HTTPS" would let any page aim the http question at any host.
+    public static func isBrokenHTTPSStatus(_ code: Int) -> Bool { [421, 525, 526].contains(code) }
+
+    /// Methods that are re-issued over https as is. Anything else (a form
+    /// POST to an http URL) is not resent silently: the user is asked first.
+    public static func canUpgradeSilently(method: String?) -> Bool {
+        ["GET", "HEAD"].contains((method ?? "GET").uppercased())
+    }
+
     /// Same URL over https; the default http port (80) is dropped, any other
     /// explicit port is kept.
     public static func secureURL(for url: URL) -> URL? {
@@ -72,7 +85,7 @@ public struct HTTPSOnlyPolicy: Sendable {
             switch (v4[0], v4[1]) {
             case (127, _), (10, _), (192, 168), (169, 254), (0, _): return true
             case (172, 16...31): return true
-            case (100, 64...127): return true // carrier-grade NAT / Tailscale
+            // 100.64/10 (carrier-grade NAT) is NOT exempt: it crosses the ISP's network.
             default: return false
             }
         }
@@ -91,4 +104,21 @@ public struct HTTPSOnlyPolicy: Sendable {
         }
         return nums.count == 4 ? nums : nil
     }
+}
+
+/// Per-tab limit on the "insecure site" question, so a page can't nag the
+/// user into clicking Continue by navigating to http URLs in a loop: a host
+/// declined once is never asked about again in that tab, and after
+/// `maxDeclines` declines the tab stops asking at all (http stays blocked).
+public struct HTTPPromptGate: Sendable {
+    public static let maxDeclines = 3
+    public private(set) var declinedHosts: Set<String> = []
+
+    public init() {}
+
+    public func shouldAsk(host: String) -> Bool {
+        declinedHosts.count < Self.maxDeclines && !declinedHosts.contains(host.lowercased())
+    }
+
+    public mutating func declined(host: String) { declinedHosts.insert(host.lowercased()) }
 }

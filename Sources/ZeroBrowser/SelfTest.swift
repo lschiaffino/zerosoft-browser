@@ -59,9 +59,13 @@ final class SelfTest {
                 sheet.cacheDisplay(in: sheet.bounds, to: srep)
                 let s = sheet.bounds.size
                 let r = NSRect(x: (size.width - s.width) / 2, y: size.height - s.height - 30, width: s.width, height: s.height)
-                NSColor.windowBackgroundColor.setFill(); r.fill()
-                srep.draw(in: r)
-                NSColor.separatorColor.setStroke(); NSBezierPath(rect: r).stroke()
+                // Resolve colors in the sheet's appearance (dark sheets are
+                // drawn over a dark background, as on screen).
+                sheet.effectiveAppearance.performAsCurrentDrawingAppearance {
+                    NSColor.windowBackgroundColor.setFill(); r.fill()
+                    srep.draw(in: r)
+                    NSColor.separatorColor.setStroke(); NSBezierPath(rect: r).stroke()
+                }
             }
             final.unlockFocus()
             guard let tiff = final.tiffRepresentation, let bmp = NSBitmapImageRep(data: tiff),
