@@ -38,11 +38,17 @@ extension BrowserWindowController {
     /// page's text is plain, capped and cleaned (`PageDialogText`).
     private func presentPageDialog(message: String, defaultText: String?, buttons: Int, frame: WKFrameInfo, in webView: WKWebView,
                                    completion: @escaping (Bool, String?) -> Void) {
-        guard let window, let tab = tabs.first(where: { $0.liveWebView === webView }) else { completion(false, nil); return }
+        guard let window, let tab = tabs.first(where: { $0.liveWebView === webView }) else {
+            // A web view no longer in a tab (closed, window gone) still gets
+            // its answer, slowly, so a loop in it can't spin.
+            DispatchQueue.main.asyncAfter(deadline: .now() + DialogThrottle.maxDelay) { completion(false, nil) }
+            return
+        }
         let site = tab.committedURL?.host?.lowercased() ?? ""
         let decision = tab.dialogGate.decide(site: site, isFrontTab: tab === current && window.isVisible,
                                              busy: window.attachedSheet != nil || pageDialog != nil)
-        guard case .show(let offerBlock) = decision else { completion(false, nil); return }
+        // Not shown: answered "cancelled", paced so a loop can't flood the main thread.
+        guard case .show(let offerBlock) = decision else { tab.answerSuppressedDialog { completion(false, nil) }; return }
         tab.dialogGate.didShow()
 
         let alert = NSAlert()

@@ -114,8 +114,78 @@ final class DialogTest {
         after(0.6) { [self] in
             check(controller.window?.attachedSheet == nil, "background tab's dialog is not shown")
             controller.closeTab(nil) // back to the main tab
-            expectLast(["confirm", "false"], "and the page gets the cancelled answer") { [self] in frameStep() }
+            expectLast(["confirm", "false"], "and the page gets the cancelled answer") { [self] in throttleStep() }
         }
+    }
+
+    /// `for (;;) confirm()` in a background tab: each answer waits longer,
+    /// so the loop can't flood the browser's main thread, and closing the
+    /// tab answers what is still waiting.
+    private func throttleStep() {
+        guard mainTab != nil else { return finish() }
+        let loop = controller.makeTab(selecting: false)
+        var started = false
+        controller.onFinishLoad = { [self] loaded in
+            guard !started, loaded === loop, loaded.liveWebView?.url == page else { return }
+            started = true
+            self.controller.onFinishLoad = nil
+            loop.liveWebView?.evaluateJavaScript("setTimeout(() => { for (;;) confirm('You won! Call now'); }, 0)")
+            let t0 = ProcessInfo.processInfo.systemUptime
+            after(2.0) { [self] in
+                let n = loop.suppressedDialogCount
+                let dt = ProcessInfo.processInfo.systemUptime - t0
+                print("dialog-test: endless confirm() loop in a background tab: \(n) round trips in \(String(format: "%.1f", dt)) s")
+                check(n > 0 && n < 20, "a background dialog loop is paced (\(n) answers in 2 s)")
+                check(loop.pendingSuppressedCount == 1, "one answer is waiting")
+                // A load in the tab (address bar, HTTPS-only Continue, revoke…)
+                // sends the waiting answer first, so WebKit doesn't hold it.
+                var other = URLComponents(url: page, resolvingAgainstBaseURL: false)!; other.host = "localhost"; other.path = "/frame.html"
+                loop.load(other.url!) // another site: a new process, as when the user leaves a hung page
+                check(loop.pendingSuppressedCount == 0, "a new load answers what was waiting")
+                after(0.8) { [self] in
+                    // Observed in WebKit, with or without pacing: a page that
+                    // never yields can't be navigated away from. Pacing must
+                    // hold meanwhile (no spinning while the load waits).
+                    print("dialog-test: load away from the loop committed: \(loop.committedURL?.host == "localhost")")
+                    let left = loop.suppressedDialogCount
+                    after(1.0) { [self] in
+                        let more = loop.suppressedDialogCount - left
+                        check(more < 5, "still paced while the load waits (\(more) answers in 1 s)")
+                        controller.close(loop, remember: false)
+                        loopClose()
+                    }
+                }
+            }
+        }
+        loop.load(page)
+    }
+
+    /// Closing a tab answers what is waiting.
+    private func loopClose() {
+        // The same site as the loop closed above: its process was ended on
+        // close, so this tab's script runs (before, the closed page kept
+        // spinning in a process WebKit could hand to this tab).
+        let otherPage = page
+        let loop = controller.makeTab(selecting: false)
+        var started = false
+        controller.onFinishLoad = { [self] loaded in
+            guard !started, loaded === loop, loaded.liveWebView?.url == otherPage else { return }
+            started = true
+            controller.onFinishLoad = nil
+            loop.liveWebView?.evaluateJavaScript("setTimeout(() => { for (;;) confirm('again'); }, 0)")
+            after(1.0) { [self] in
+                check(loop.pendingSuppressedCount == 1, "a second loop: one answer waiting")
+                let pid = Tab.processID(of: loop.liveWebView) ?? 0
+                check(pid > 0 && kill(pid, 0) == 0, "the looping page's process is alive before the close")
+                controller.close(loop, remember: false)
+                check(loop.pendingSuppressedCount == 0, "closing the tab answers what was waiting")
+                after(0.5) { [self] in
+                    check(pid > 0 && kill(pid, 0) != 0, "and ends the looping page's process (pid \(pid))")
+                    frameStep()
+                }
+            }
+        }
+        loop.load(otherPage)
     }
 
     private func frameStep() {

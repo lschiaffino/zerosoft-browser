@@ -268,6 +268,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         current?.liveWebView?.removeFromSuperview()
         current?.markActive()
         current = tab
+        // Shown now: its next dialog may be shown, so nothing waits behind it.
+        tab.flushSuppressedDialogs()
         tab.markActive()
         let wv = tab.webView // resumes a suspended tab
         wv.translatesAutoresizingMaskIntoConstraints = false
@@ -371,6 +373,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         if tabs.count == 1 { SessionManager.shared.saveNow() }
         if remember { closedTabs.push(tab.closedSnapshot(index: i)) }
         dismissPageDialog(for: tab)
+        tab.closeOutDialogs(otherTabPIDs: otherTabPIDs(excluding: tab))
         tab.liveWebView?.removeFromSuperview()
         tabs.remove(at: i)
         if tabs.isEmpty { current = nil; window?.close(); return }
@@ -380,6 +383,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         let order = [min(i, tabs.count - 1), i - 1] + Array(tabs.indices)
         let pick = order.first { tabs.indices.contains($0) && tabs[$0] !== avoid } ?? min(i, tabs.count - 1)
         select(tabs[pick])
+    }
+
+    /// WebContent processes of every live tab but `tab`, in all windows.
+    func otherTabPIDs(excluding tab: Tab) -> Set<Int32> {
+        let all = (NSApp.delegate as? AppDelegate)?.windows.flatMap(\.tabs) ?? tabs
+        return Set((all + tabs).filter { $0 !== tab }.compactMap { Tab.processID(of: $0.liveWebView) })
     }
 
     /// ⌘⇧T: brings back the last closed tab of this window, history included.
@@ -420,13 +429,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     }
 
     @objc func focusAddressBar(_ sender: Any?) { window?.makeFirstResponder(addressField) }
-    @objc func goBack(_ sender: Any?) { current?.webView.goBack() }
-    @objc func goForward(_ sender: Any?) { current?.webView.goForward() }
+    @objc func goBack(_ sender: Any?) { current?.flushSuppressedDialogs(); current?.webView.goBack() }
+    @objc func goForward(_ sender: Any?) { current?.flushSuppressedDialogs(); current?.webView.goForward() }
     @objc func reload(_ sender: Any?) {
         // ⌘R on a crashed page goes through the panel's Reload (a form
         // result is never re-posted).
         if current?.crashNotice != nil { reloadCrashedPage(sender); return }
         guard let wv = current?.webView else { return }
+        current?.flushSuppressedDialogs()
         if wv.isLoading { wv.stopLoading() } else { wv.reload() }
     }
 
@@ -615,6 +625,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         suggestions.close()
         typedPrefix = ""
         guard let tab = current else { return }
+        // WebKit holds the load while a dialog waits for its answer.
+        tab.flushSuppressedDialogs()
+        tab.dialogThrottle.reset()
         let navigation = tab.webView.load(URLRequest(url: url))
         tab.typedLoad = typed ? navigation : nil
         // The user took this tab over: the page that opened it may no
@@ -706,6 +719,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             // The result is bound to the navigation in didStartProvisional;
             // server redirects keep the navigation, so they keep its value.
             let userStarted: Set<WKNavigationType> = [.linkActivated, .backForward, .formSubmitted]
+            // A swipe back/forward: nothing may wait behind a paced dialog answer.
+            if navigationAction.navigationType == .backForward { tab.flushSuppressedDialogs() }
             // KVC: WebKit can hand us a nil sourceFrame despite the non-optional type.
             let source = navigationAction.value(forKey: "sourceFrame") as? WKFrameInfo
             // The typed load's own decision: the first main-frame one after
@@ -1040,6 +1055,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                 HTTPSOnly.shared.policy.allowHTTP(for: host)
                 tab.httpsAttempts = [:]
                 tab.nextNavigationCountable = true // the user chose to go there
+                tab.flushSuppressedDialogs() // WebKit holds the load behind a waiting dialog
                 tab.webView.load(request)
             } else {
                 tab.httpPromptGate.declined(host: host)
@@ -1060,7 +1076,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         // save at once without it, so a window closed on purpose stays closed.
         if isLastWindow { session.saveNow() }
         dismissPageDialog()
-        tabs.forEach { $0.liveWebView?.removeFromSuperview() }
+        tabs.forEach { $0.closeOutDialogs(otherTabPIDs: otherTabPIDs(excluding: $0)); $0.liveWebView?.removeFromSuperview() }
         tabs.removeAll()
         current = nil
         if !isLastWindow { session.saveNow() }

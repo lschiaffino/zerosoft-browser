@@ -13,6 +13,78 @@ final class Tab: NSObject {
     var onChange: (() -> Void)?
     /// JavaScript dialogs: per-page count and sites the user silenced.
     var dialogGate = PageDialogGate()
+    /// Pace of the answers to dialogs that aren't shown (see DialogThrottle).
+    var dialogThrottle = DialogThrottle()
+    /// Answers to suppressed dialogs still waiting for their delay. Sent at
+    /// once when the user acts on the tab (WebKit holds a navigation while a
+    /// dialog is unanswered) or the tab closes.
+    private var pendingSuppressed: [Int: () -> Void] = [:]
+    private var nextPendingID = 0
+    /// Test aid: suppressed dialogs so far, and answers still waiting.
+    private(set) var suppressedDialogCount = 0
+    var pendingSuppressedCount: Int { pendingSuppressed.count }
+
+    /// Answers a dialog that isn't shown, after the throttle's delay.
+    /// `answer` runs exactly once: on time, or earlier from a flush.
+    func answerSuppressedDialog(_ answer: @escaping () -> Void) {
+        suppressedDialogCount += 1
+        let now = ProcessInfo.processInfo.systemUptime
+        let delay = dialogThrottle.delay(now: now)
+        guard delay > 0 else { answer(); return }
+        let id = nextPendingID
+        nextPendingID += 1
+        pendingSuppressed[id] = answer
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            self?.pendingSuppressed.removeValue(forKey: id)?()
+        }
+    }
+
+    /// Sends every waiting answer now (user navigation, tab shown or closed),
+    /// so a page that yields between dialogs lets the navigation through.
+    /// (A page that never yields, `for (;;) confirm()`, can't be navigated
+    /// away from in WebKit, paced or not; closing the tab always works.)
+    func flushSuppressedDialogs() {
+        let waiting = pendingSuppressed
+        pendingSuppressed = [:]
+        for id in waiting.keys.sorted() { waiting[id]?() }
+    }
+
+    /// Closing a tab: answers what waits and, if the page is looping on
+    /// dialogs (an answer is waiting, or the throttle is mid-streak: between
+    /// an answer and the next request nothing waits), ends its WebContent
+    /// process. Observed: a closed page's script keeps running in its
+    /// process, which WebKit may then hand to the next tab opened.
+    /// `otherTabPIDs`: processes of every other live tab, all windows.
+    func closeOutDialogs(otherTabPIDs: Set<Int32>) {
+        let looping = !pendingSuppressed.isEmpty || dialogThrottle.isPacing(now: ProcessInfo.processInfo.systemUptime)
+        flushSuppressedDialogs()
+        guard let wv = liveWebView else { return }
+        let related = popups.allObjects.contains { $0.liveWebView != nil } || (openedByPage && opener?.liveWebView != nil)
+        let pid = Self.processID(of: wv)
+        guard HungPagePolicy.shouldEndProcess(looping: looping, pid: pid, otherTabPIDs: otherTabPIDs, hasRelatedTabs: related),
+              let pid else { return }
+        wv.navigationDelegate = nil
+        wv.uiDelegate = nil
+        let kill = NSSelectorFromString("_killWebContentProcessAndResetState")
+        if wv.responds(to: kill) { wv.perform(kill) } else { Darwin.kill(pid, SIGKILL) }
+    }
+
+    /// The tab's WebContent process id (WebKit SPI), nil if unknown.
+    static func processID(of wv: WKWebView?) -> Int32? {
+        let key = NSSelectorFromString("_webProcessIdentifier")
+        guard let wv, wv.responds(to: key), let n = wv.value(forKey: "_webProcessIdentifier") as? NSNumber, n.int32Value > 0 else { return nil }
+        return n.int32Value
+    }
+
+    /// A Tab that goes away with answers still waiting: WebKit requires
+    /// every dialog completion handler to be called.
+    /// Normally already flushed (close, window close); this is a backstop,
+    /// sent on the main thread whichever thread releases the tab last.
+    deinit {
+        let waiting = pendingSuppressed.sorted { $0.key < $1.key }.map(\.value)
+        guard !waiting.isEmpty else { return }
+        if Thread.isMainThread { waiting.forEach { $0() } } else { DispatchQueue.main.async { waiting.forEach { $0() } } }
+    }
     /// The load the user started from the address bar or History menu,
     /// compared by identity, so a page's own reload, redirect or script
     /// navigation never inherits "typed": history ranking, the
@@ -145,6 +217,8 @@ final class Tab: NSObject {
     /// Brings a crashed page back: reload, or load the remembered address
     /// when nothing had committed yet (a reload would load nothing).
     func recoverAfterCrash() {
+        flushSuppressedDialogs() // answers to the dead page
+        dialogThrottle.reset() // the reloaded page starts unpaced
         if committedURL == nil { load(url) } else { webView.reload() }
     }
 
@@ -322,6 +396,7 @@ final class Tab: NSObject {
     }
 
     func load(_ url: URL?) {
+        flushSuppressedDialogs() // WebKit holds the load behind a waiting dialog
         let wv = webView
         ContentBlocker.shared.attach(to: wv.configuration.userContentController) {
             if let url { wv.load(URLRequest(url: url)) }
