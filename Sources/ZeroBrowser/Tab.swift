@@ -54,6 +54,7 @@ final class Tab: NSObject {
             wv.observe(\.title) { [weak self] _, _ in DispatchQueue.main.async { self?.onChange?() } },
             wv.observe(\.url) { [weak self] _, _ in DispatchQueue.main.async { self?.onChange?() } },
             wv.observe(\.isLoading) { [weak self] _, _ in DispatchQueue.main.async { self?.onChange?() } },
+            wv.observe(\.hasOnlySecureContent) { [weak self] _, _ in DispatchQueue.main.async { self?.onChange?() } },
         ]
         configure(wv)
         return wv
@@ -96,6 +97,10 @@ final class Tab: NSObject {
     /// True while this tab shows our own start page (local HTML). Cleared by
     /// the first navigation to anything else.
     var showsStartPage = false
+    /// URL of the page actually on screen (set when a main-frame navigation
+    /// commits). `url` already points at an in-flight navigation, while
+    /// `hasOnlySecureContent` and `serverTrust` still describe this page.
+    var committedURL: URL?
 
     /// Snapshot for `SuspensionPolicy`. Camera/mic capture counts as media.
     func activity(id: Int, isCurrent: Bool) -> TabActivity {
@@ -149,6 +154,7 @@ final class Tab: NSObject {
         wv.uiDelegate = nil
         wv.removeFromSuperview()
         liveWebView = nil
+        committedURL = nil
         onChange?()
         completion?(true)
     }

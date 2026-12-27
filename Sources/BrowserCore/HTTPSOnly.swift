@@ -26,6 +26,11 @@ public struct HTTPSOnlyPolicy: Sendable {
         exceptions.insert(host.lowercased())
     }
 
+    /// Undo "Continue" from the site info popover.
+    public mutating func revokeHTTP(for host: String) {
+        exceptions.remove(host.lowercased())
+    }
+
     public func isAllowedOverHTTP(_ host: String) -> Bool {
         exceptions.contains(host.lowercased())
     }

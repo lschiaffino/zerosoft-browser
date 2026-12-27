@@ -14,6 +14,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     private let reloadButton = BrowserWindowController.iconButton("arrow.clockwise", "Reload")
     private let agentButton = BrowserWindowController.iconButton("sparkles", "Agent (⌘E)")
     private let addressField = NSTextField()
+    /// Lock / "Not Secure" at the start of the address bar; opens site info.
+    private let securityButton = NSButton(title: "", target: nil, action: nil)
+    private var siteInfoPopover: NSPopover?
+    /// Test aid (in-app screenshots): the open popover's view and its button.
+    var siteInfoForCapture: (NSView, NSView)? {
+        guard let p = siteInfoPopover, p.isShown, let v = p.contentViewController?.view else { return nil }
+        return (v, securityButton)
+    }
     private let shieldLabel = NSTextField(labelWithString: "")
     private let tabStrip = NSStackView()
     private let webContainer = NSView()
@@ -36,6 +44,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         super.init(window: window)
         window.delegate = self
         buildUI()
+        NotificationCenter.default.addObserver(forName: SiteInfo.exceptionsChanged, object: nil, queue: .main) { [weak self] _ in
+            self?.syncChrome()
+        }
         sidebar.provider = { [weak self] in self?.current }
         if let restoring, !restoring.tabs.isEmpty {
             for (i, entry) in restoring.tabs.enumerated() {
@@ -74,6 +85,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         reloadButton.target = self; reloadButton.action = #selector(reload(_:))
         agentButton.target = self; agentButton.action = #selector(toggleAgent(_:))
 
+        securityButton.bezelStyle = .texturedRounded
+        securityButton.isBordered = false
+        securityButton.font = .systemFont(ofSize: 12, weight: .medium)
+        securityButton.target = self; securityButton.action = #selector(showSiteInfo(_:))
+        securityButton.setContentHuggingPriority(.required, for: .horizontal)
+        securityButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        securityButton.isHidden = true
+
         addressField.placeholderString = "Search or enter address"
         addressField.delegate = self
         addressField.bezelStyle = .roundedBezel
@@ -97,7 +116,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         tabRow.spacing = 6
         tabRow.edgeInsets = NSEdgeInsets(top: 0, left: 78, bottom: 0, right: 10)
 
-        let toolbar = NSStackView(views: [backButton, forwardButton, reloadButton, addressField, shieldLabel, agentButton])
+        let toolbar = NSStackView(views: [backButton, forwardButton, reloadButton, securityButton, addressField, shieldLabel, agentButton])
         toolbar.orientation = .horizontal
         toolbar.spacing = 8
         toolbar.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
@@ -172,6 +191,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     }
 
     func select(_ tab: Tab) {
+        siteInfoPopover?.close()
         current?.liveWebView?.removeFromSuperview()
         current?.markActive()
         current = tab
@@ -236,6 +256,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         forwardButton.isEnabled = wv.canGoForward
         reloadButton.image = NSImage(systemSymbolName: wv.isLoading ? "xmark" : "arrow.clockwise", accessibilityDescription: nil)
         window?.title = tab.displayTitle
+        SiteInfo.configure(securityButton, for: SiteInfo.security(of: tab))
         let blocker = ContentBlocker.shared
         shieldLabel.stringValue = blocker.ruleList != nil ? "shield \(blocker.ruleCount)" : "shield off"
     }
@@ -280,6 +301,22 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     func selectTab(digit: Int) {
         guard let j = TabNavigation.index(forDigit: digit, count: tabs.count) else { return }
         if tabs[j] !== current { select(tabs[j]) }
+    }
+
+    /// Site info popover (connection, certificate, HTTPS-only exception).
+    @objc func showSiteInfo(_ sender: Any?) {
+        guard let tab = current, !securityButton.isHidden else { return }
+        siteInfoPopover?.close()
+        let popover = SiteInfo.popover(for: tab) { [weak self, weak tab] host in
+            self?.siteInfoPopover?.close()
+            HTTPSOnly.shared.policy.revokeHTTP(for: host)
+            NotificationCenter.default.post(name: SiteInfo.exceptionsChanged, object: nil)
+            // A fresh navigation goes through HTTPS-only again (https first, then ask).
+            if let tab, let url = tab.url, url.host?.lowercased() == host.lowercased() { tab.load(url) }
+            self?.syncChrome()
+        }
+        siteInfoPopover = popover
+        popover.show(relativeTo: securityButton.bounds, of: securityButton, preferredEdge: .minY)
     }
 
     @objc func focusAddressBar(_ sender: Any?) { window?.makeFirstResponder(addressField) }
@@ -391,6 +428,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             return
         }
         decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        guard let tab = tabs.first(where: { $0.liveWebView === webView }) else { return }
+        tab.committedURL = webView.url
+        if tab === current { siteInfoPopover?.close() }
+        syncChrome()
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
