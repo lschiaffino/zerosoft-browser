@@ -160,21 +160,31 @@ public struct SessionFile: Sendable {
     /// Writes atomically (temp file + rename), so a crash mid-write keeps the
     /// previous session. The file is readable by the owner only.
     public func save(_ snapshot: SessionSnapshot) throws {
+        try PrivateFile.write(try snapshot.encoded(), to: url)
+    }
+
+    public func delete() { try? FileManager.default.removeItem(at: url) }
+}
+
+/// Owner-only files in our Application Support folder (session, history).
+public enum PrivateFile {
+    /// Writes atomically (temp file + rename), so a crash mid-write keeps the
+    /// previous file. Folder 0700; the file is created 0600 (never
+    /// world-readable) and flushed to disk before the rename, so a power cut
+    /// can't leave an empty file.
+    public static func write(_ data: Data, to url: URL) throws {
         let fm = FileManager.default
         let dir = url.deletingLastPathComponent()
         try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
-        let data = try snapshot.encoded()
-        let tmp = dir.appendingPathComponent(".session-\(UUID().uuidString).tmp")
-        // Created 0600 from the start (never world-readable) and flushed to
-        // disk before the rename, so a power cut can't leave an empty file.
+        let tmp = dir.appendingPathComponent(".\(url.deletingPathExtension().lastPathComponent)-\(UUID().uuidString).tmp")
         let fd = open(tmp.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
         guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
         let ok = data.withUnsafeBytes { buf -> Bool in
             guard let base = buf.baseAddress else { return true }
             var off = 0
             while off < buf.count {
-                let n = write(fd, base + off, buf.count - off)
+                let n = Darwin.write(fd, base + off, buf.count - off)
                 if n <= 0 { return false }
                 off += n
             }
@@ -191,5 +201,10 @@ public struct SessionFile: Sendable {
         try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
-    public func delete() { try? FileManager.default.removeItem(at: url) }
+    /// Contents if the file exists and is at most `maxBytes`.
+    public static func read(_ url: URL, maxBytes: Int) -> Data? {
+        guard let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int,
+              size <= maxBytes else { return nil }
+        return try? Data(contentsOf: url)
+    }
 }

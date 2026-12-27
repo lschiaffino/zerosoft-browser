@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var bench: Bench?
     var keyTest: KeyTest?
     var injectionTest: InjectionTest?
+    var historyTest: HistoryTest?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.build()
@@ -16,10 +17,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         TabSuspender.shared.start()
 
         let args = CommandLine.arguments
-        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite"].contains { args.contains($0) }
+        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test"].contains { args.contains($0) }
         let sessionFile = args.firstIndex(of: "--session-file").flatMap { $0 + 1 < args.count ? URL(fileURLWithPath: args[$0 + 1]) : nil }
         SessionManager.shared.windows = { [weak self] in self?.windows ?? [] }
         SessionManager.shared.configure(testMode: testMode, customFile: sessionFile)
+        let historyFile = args.firstIndex(of: "--history-file").flatMap { $0 + 1 < args.count ? URL(fileURLWithPath: args[$0 + 1]) : nil }
+        HistoryManager.shared.configure(testMode: testMode, customFile: historyFile)
         // Test aid for light/dark screenshots: --appearance dark|light.
         if let i = args.firstIndex(of: "--appearance"), i + 1 < args.count {
             NSApp.appearance = NSAppearance(named: args[i + 1] == "dark" ? .darkAqua : .aqua)
@@ -45,6 +48,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             injectionTest = test
             // Starts once the placeholder page has loaded (blocker rules attached).
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { test.run() }
+        } else if let i = args.firstIndex(of: "--history-test"), i + 1 < args.count {
+            let wc = BrowserWindowController(initialURL: nil)
+            windows.append(wc)
+            wc.showWindow(nil)
+            historyTest = HistoryTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]))
+            // After the history file has loaded and the start page is up.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.historyTest?.run() }
         } else if let i = args.firstIndex(of: "--keytest"), i + 1 < args.count {
             let wc = BrowserWindowController(initialURL: nil, initialHTML: BenchPage.html(index: 0))
             windows.append(wc)
@@ -83,6 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         SessionManager.shared.saveNow()
+        HistoryManager.shared.saveNow()
     }
 
     /// ⌘1…⌘9 and ⌃Tab / ⌃⇧Tab, handled before the web view sees them (like
@@ -153,12 +164,14 @@ enum MainMenu {
         let viewItem = NSMenuItem(); main.addItem(viewItem)
         let view = NSMenu(title: "View")
         view.addItem(withTitle: "Reload", action: #selector(BrowserWindowController.reload(_:)), keyEquivalent: "r")
-        view.addItem(withTitle: "Back", action: #selector(BrowserWindowController.goBack(_:)), keyEquivalent: "[")
-        view.addItem(withTitle: "Forward", action: #selector(BrowserWindowController.goForward(_:)), keyEquivalent: "]")
         view.addItem(withTitle: "Toggle Agent", action: #selector(BrowserWindowController.toggleAgent(_:)), keyEquivalent: "e")
         view.addItem(.separator())
         view.addItem(withTitle: "Sleep Background Tabs", action: #selector(BrowserWindowController.suspendBackgroundTabsNow(_:)), keyEquivalent: "")
         viewItem.submenu = view
+
+        // Back/Forward live here, like Safari.
+        let historyItem = NSMenuItem(); main.addItem(historyItem)
+        historyItem.submenu = HistoryMenu.shared.build()
 
         let windowItem = NSMenuItem(); main.addItem(windowItem)
         let win = NSMenu(title: "Window")

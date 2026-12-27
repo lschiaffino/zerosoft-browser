@@ -91,6 +91,20 @@ final class SelfTest {
                     NSColor.separatorColor.setStroke(); path.stroke()
                 }
             }
+            // The address bar suggestions are a child window too.
+            if let (list, screenFrame) = controller.suggestions.viewForCapture, let win = controller.window,
+               let lrep = list.bitmapImageRepForCachingDisplay(in: list.bounds) {
+                list.cacheDisplay(in: list.bounds, to: lrep)
+                let r = win.convertFromScreen(screenFrame)
+                let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+                list.effectiveAppearance.performAsCurrentDrawingAppearance {
+                    NSColor(white: dark ? 0.17 : 0.98, alpha: 1).setFill()
+                    let path = NSBezierPath(roundedRect: r, xRadius: 8, yRadius: 8)
+                    path.fill()
+                    lrep.draw(in: r)
+                    NSColor.separatorColor.setStroke(); path.stroke()
+                }
+            }
             final.unlockFocus()
             guard let tiff = final.tiffRepresentation, let bmp = NSBitmapImageRep(data: tiff),
                   let png = bmp.representation(using: .png, properties: [:]) else {

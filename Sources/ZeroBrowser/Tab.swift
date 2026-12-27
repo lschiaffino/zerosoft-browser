@@ -83,6 +83,9 @@ final class Tab: NSObject {
     /// Set by the navigation delegate. A page that is the result of a form
     /// POST is never put to sleep: restoring it could re-send the form.
     var lastNavigationWasPost = false
+    /// The next commit was started from the address bar or History menu
+    /// (counts as "typed" in history ranking).
+    var typedNavigation = false
 
     /// HTTPS-only: hosts this tab is trying over https right now, mapped to
     /// the http URL to offer if the secure attempt fails.

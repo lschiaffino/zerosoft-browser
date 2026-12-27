@@ -1,0 +1,235 @@
+import Foundation
+
+/// One page in the local browsing history. Titles come from pages and are
+/// untrusted display text (capped, control characters removed).
+public struct HistoryEntry: Codable, Equatable, Sendable {
+    public var url: String
+    public var title: String?
+    /// Times the page was visited, and how many of those were typed or
+    /// picked in the address bar (a stronger signal of intent).
+    public var visits: Int
+    public var typed: Int
+    public var lastVisit: Date
+
+    public init(url: String, title: String?, visits: Int, typed: Int, lastVisit: Date) {
+        self.url = url; self.title = title; self.visits = visits; self.typed = typed; self.lastVisit = lastVisit
+    }
+
+    /// The URL as the address bar list shows it and as queries match it:
+    /// no scheme, no leading "www.", lowercased host.
+    public var display: String { History.displayForm(url) }
+    public var host: String { History.bareHost(URL(string: url)) }
+}
+
+/// Local browsing history behind the address bar's suggestions. Pure data:
+/// it never touches the network, and suggestions are computed from this
+/// struct alone, so typing in the address bar sends nothing anywhere.
+///
+/// What is kept follows the session file's rules: http(s) only, credentials
+/// and token-looking parameters stripped (`SessionSnapshot.persistableURL`).
+public struct History: Codable, Equatable, Sendable {
+    public static let currentVersion = 1
+    public static let maxEntries = 10_000
+    public static let retentionDays = 90
+    public static let maxTitleLength = 300
+    /// Larger files are ignored before parsing (10k entries ≈ 3 MB).
+    public static let maxFileBytes = 8 * 1024 * 1024
+
+    public var version = currentVersion
+    /// Keyed by the stored (sanitized) URL string.
+    public private(set) var entries: [String: HistoryEntry] = [:]
+
+    public init() {}
+
+    public var isEmpty: Bool { entries.isEmpty }
+    public var count: Int { entries.count }
+
+    // MARK: Recording
+
+    /// Records a visit. Returns false (nothing stored) for URLs that are never
+    /// kept: non-web schemes, the start page, overlong URLs.
+    @discardableResult
+    public mutating func record(_ url: URL?, title: String?, typed: Bool, at now: Date) -> Bool {
+        guard let key = History.key(url) else { return false }
+        var e = entries[key] ?? HistoryEntry(url: key, title: nil, visits: 0, typed: 0, lastVisit: now)
+        e.visits += 1
+        if typed { e.typed += 1 }
+        e.lastVisit = now
+        if let t = Self.cleanTitle(title) { e.title = t }
+        entries[key] = e
+        if entries.count > Self.maxEntries { prune(now: now) }
+        return true
+    }
+
+    /// The page's title arrived after the visit was recorded.
+    public mutating func updateTitle(_ url: URL?, title: String?) {
+        guard let key = History.key(url), entries[key] != nil, let t = Self.cleanTitle(title) else { return }
+        entries[key]?.title = t
+    }
+
+    static func cleanTitle(_ title: String?) -> String? {
+        guard let title else { return nil }
+        let scalars = title.unicodeScalars.map { s -> Character in
+            // Line breaks and other controls would break the one-line list.
+            (s.value < 0x20 || (0x7F...0x9F).contains(s.value) || (0x202A...0x202E).contains(s.value)
+             || (0x2066...0x2069).contains(s.value)) ? " " : Character(s)
+        }
+        let t = String(String(scalars).prefix(maxTitleLength)).trimmingCharacters(in: .whitespaces)
+        return t.isEmpty ? nil : t
+    }
+
+    // MARK: Forgetting
+
+    public mutating func remove(url: String) { entries[url] = nil }
+
+    /// Removes every page visited at or after `date` (a page visited both
+    /// before and after it goes too: "Clear last hour" errs on forgetting).
+    public mutating func removeVisits(since date: Date) {
+        entries = entries.filter { $0.value.lastVisit < date }
+    }
+
+    public mutating func removeAll() { entries = [:] }
+
+    /// Drops pages not visited in `retentionDays`; past `maxEntries`, keeps
+    /// the most recently visited 90% (so the sort runs once per 1,000 new
+    /// pages, not on every visit).
+    public mutating func prune(now: Date) {
+        let cutoff = now.addingTimeInterval(-Double(Self.retentionDays) * 86_400)
+        entries = entries.filter { $0.value.lastVisit >= cutoff }
+        if entries.count > Self.maxEntries {
+            let keep = entries.values.sorted { $0.lastVisit > $1.lastVisit }.prefix(Self.maxEntries * 9 / 10)
+            entries = Dictionary(uniqueKeysWithValues: keep.map { ($0.url, $0) })
+        }
+    }
+
+    // MARK: Suggestions
+
+    /// Most recent pages first (History menu).
+    public func recent(limit: Int) -> [HistoryEntry] {
+        Array(entries.values.sorted { ($0.lastVisit, $0.url) > ($1.lastVisit, $1.url) }.prefix(limit))
+    }
+
+    /// Pages matching what was typed, best first. Every whitespace-separated
+    /// term must appear in the URL (without scheme/www) or the title. An empty
+    /// query returns nothing: the list never shows history on a bare focus.
+    public func suggestions(for query: String, limit: Int = 8, now: Date) -> [HistoryEntry] {
+        let q = Self.normalizedQuery(query)
+        guard !q.isEmpty, limit > 0 else { return [] }
+        let terms = q.split(whereSeparator: \.isWhitespace).map(String.init)
+        var scored: [(Double, HistoryEntry)] = []
+        for e in entries.values {
+            let display = e.display
+            let title = e.title?.lowercased() ?? ""
+            guard terms.allSatisfy({ display.contains($0) || title.contains($0) }) else { continue }
+            var score = Self.frecency(e, now: now)
+            if display.hasPrefix(q) {
+                score *= 3
+            } else if let first = terms.first, Self.words(title).contains(where: { $0.hasPrefix(first) })
+                        || Self.words(display).contains(where: { $0.hasPrefix(first) }) {
+                score *= 1.5
+            }
+            scored.append((score, e))
+        }
+        scored.sort { $0.0 != $1.0 ? $0.0 > $1.0 : $0.1.url < $1.1.url }
+        return scored.prefix(limit).map(\.1)
+    }
+
+    /// Safari-style inline completion: the rest of the best visited host that
+    /// starts with what was typed ("git" → "hub.com"), or nil. Only whole
+    /// hosts are completed, and only when the query has no space or path.
+    public func inlineCompletion(for query: String, now: Date) -> String? {
+        let q = Self.normalizedQuery(query)
+        guard !q.isEmpty, !q.contains(where: { $0.isWhitespace || $0 == "/" || $0 == "?" || $0 == "#" }) else { return nil }
+        var best: (Double, String)?
+        var hostScores: [String: Double] = [:]
+        for e in entries.values {
+            let h = e.host
+            guard h.hasPrefix(q), h.count > q.count else { continue }
+            hostScores[h, default: 0] += Self.frecency(e, now: now)
+        }
+        for (h, s) in hostScores where best == nil || s > best!.0 || (s == best!.0 && h < best!.1) { best = (s, h) }
+        guard let host = best?.1 else { return nil }
+        return String(host.dropFirst(q.count))
+    }
+
+    /// (visits + 2 × typed) × recency weight.
+    static func frecency(_ e: HistoryEntry, now: Date) -> Double {
+        let days = max(0, now.timeIntervalSince(e.lastVisit) / 86_400)
+        let recency: Double = days < 4 ? 1 : days < 14 ? 0.7 : days < 31 ? 0.5 : days < 91 ? 0.3 : 0.1
+        return Double(e.visits + 2 * e.typed) * recency
+    }
+
+    static func words(_ s: String) -> [Substring] {
+        s.split { !$0.isLetter && !$0.isNumber }
+    }
+
+    /// Lowercased, trimmed, without a leading scheme or "www." — so
+    /// "https://www.Git" and "git" mean the same thing.
+    public static func normalizedQuery(_ query: String) -> String {
+        var q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        for p in ["https://", "http://"] where q.hasPrefix(p) { q.removeFirst(p.count) }
+        if q.hasPrefix("www.") { q.removeFirst(4) }
+        return q
+    }
+
+    static func bareHost(_ url: URL?) -> String {
+        var h = url?.host?.lowercased() ?? ""
+        if h.hasPrefix("www.") { h.removeFirst(4) }
+        return h
+    }
+
+    /// "https://www.Example.com/a?b" → "example.com/a?b"; a bare root drops its "/".
+    static func displayForm(_ s: String) -> String {
+        guard let c = URLComponents(string: s) else { return s.lowercased() }
+        var out = bareHost(c.url)
+        if let port = c.port { out += ":\(port)" }
+        let path = c.percentEncodedPath
+        if path != "/" { out += path }
+        if let q = c.percentEncodedQuery { out += "?" + q }
+        return out
+    }
+
+    // MARK: Encoding
+
+    private enum CodingKeys: String, CodingKey { case version, entries }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decode(Int.self, forKey: .version)
+        let list = try c.decode([HistoryEntry].self, forKey: .entries)
+        entries = Dictionary(list.map { ($0.url, $0) }, uniquingKeysWith: { a, b in a.lastVisit >= b.lastVisit ? a : b })
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(version, forKey: .version)
+        try c.encode(entries.values.sorted { $0.url < $1.url }, forKey: .entries)
+    }
+
+    /// Parses a history file. Nil for corrupt files or an unknown version.
+    /// Every entry is re-validated: the file could have been edited.
+    public static func decode(_ data: Data, now: Date) -> History? {
+        guard let raw = try? JSONDecoder().decode(History.self, from: data), raw.version == currentVersion else { return nil }
+        var h = History()
+        for e in raw.entries.values {
+            guard let k = Self.key(URL(string: e.url)), e.visits > 0 else { continue }
+            let clean = HistoryEntry(url: k, title: cleanTitle(e.title), visits: min(e.visits, 1_000_000),
+                                     typed: min(max(0, e.typed), e.visits), lastVisit: min(e.lastVisit, now))
+            if let old = h.entries[k], old.lastVisit >= clean.lastVisit { continue }
+            h.entries[k] = clean
+        }
+        h.prune(now: now)
+        return h
+    }
+
+    /// The URL as stored: `SessionSnapshot.persistableURL` (web only, no
+    /// credentials or secret parameters) without the fragment, so `page#a`
+    /// and `page#b` are one entry.
+    public static func key(_ url: URL?) -> String? {
+        guard let s = SessionSnapshot.persistableURL(url), var c = URLComponents(string: s) else { return nil }
+        c.fragment = nil
+        return c.url?.absoluteString
+    }
+
+    public func encoded() throws -> Data { try JSONEncoder().encode(self) }
+}

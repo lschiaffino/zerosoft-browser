@@ -29,6 +29,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     let sidebar = AgentSidebar()
     private var address = AddressBarState()
     var addressBarText: String { addressField.stringValue }
+    /// Test aid (--history-test): drives the real field and its delegate.
+    var addressFieldForTest: NSTextField { addressField }
+    /// History suggestions under the address bar (local only).
+    let suggestions = SuggestionsPopup()
+    /// What the user typed, without the inline completion after it.
+    private(set) var typedPrefix = ""
     private var closedTabs = ClosedTabStack<Tab.Closed>()
 
     /// `restoring`: a window from the saved session; its tabs come back asleep
@@ -48,6 +54,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             self?.syncChrome()
         }
         sidebar.provider = { [weak self] in self?.current }
+        suggestions.onPick = { [weak self] row in self?.pick(row) }
         if let restoring, !restoring.tabs.isEmpty {
             for (i, entry) in restoring.tabs.enumerated() {
                 makeTab(selecting: false, restoring: Tab.Closed(index: i, url: URL(string: entry.url), title: entry.title, state: nil))
@@ -184,6 +191,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             guard let self, let tab else { return }
             self.renderTabs()
             if tab === self.current { self.syncChrome() }
+            // Titles usually arrive after the commit that recorded the visit.
+            if !tab.lastNavigationWasPost, let wv = tab.liveWebView, wv.url == tab.committedURL {
+                HistoryManager.shared.updateTitle(tab.committedURL, title: wv.title)
+            }
         }
         if let index { tabs.insert(tab, at: min(max(0, index), tabs.count)) } else { tabs.append(tab) }
         if selecting { select(tab) }
@@ -192,6 +203,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     func select(_ tab: Tab) {
         siteInfoPopover?.close()
+        suggestions.close()
         current?.liveWebView?.removeFromSuperview()
         current?.markActive()
         current = tab
@@ -342,36 +354,97 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         guard control === addressField else { return false }
-        if selector == #selector(NSResponder.cancelOperation(_:)) {
+        switch selector {
+        case #selector(NSResponder.cancelOperation(_:)):
             // Escape: drop what was typed and show the page's address again.
+            suggestions.close()
             if let tab = current { address.reset(to: Self.addressText(for: tab)) }
             addressField.stringValue = address.text
+            typedPrefix = ""
             window?.makeFirstResponder(current?.liveWebView)
             return true
+        case #selector(NSResponder.moveDown(_:)), #selector(NSResponder.moveUp(_:)):
+            guard suggestions.isShown else { return false }
+            suggestions.move(selector == #selector(NSResponder.moveDown(_:)) ? 1 : -1)
+            return true
+        case #selector(NSResponder.deleteBackward(_:)), #selector(NSResponder.deleteForward(_:)):
+            // ⇧⌫ on a highlighted page forgets it (Chrome's gesture).
+            guard NSApp.currentEvent?.modifierFlags.contains(.shift) == true,
+                  case .page(let e)? = suggestions.selectedRow else { return false }
+            forgetSuggestion(e)
+            return true
+        case #selector(NSResponder.insertNewline(_:)):
+            if let row = suggestions.selectedRow { pick(row); return true }
+            if let url = Omnibox.url(for: addressField.stringValue) { open(url, typed: true) }
+            return true
+        default:
+            return false
         }
-        guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
-        if let url = Omnibox.url(for: addressField.stringValue) {
-            current?.webView.load(URLRequest(url: url))
-            window?.makeFirstResponder(current?.webView)
-            // Show what the web view actually has, not what was typed.
-            if let tab = current { address.reset(to: Self.addressText(for: tab)) }
-            syncChrome()
+    }
+
+    /// Loads `url` in the current tab from the address bar or History menu.
+    func open(_ url: URL, typed: Bool) {
+        suggestions.close()
+        typedPrefix = ""
+        guard let tab = current else { return }
+        tab.typedNavigation = typed
+        tab.webView.load(URLRequest(url: url))
+        window?.makeFirstResponder(tab.webView)
+        // Show what the web view actually has, not what was typed.
+        address.reset(to: Self.addressText(for: tab))
+        syncChrome()
+    }
+
+    private func pick(_ row: SuggestionsPopup.Row) {
+        switch row {
+        case .page(let e): if let url = URL(string: e.url) { open(url, typed: true) }
+        case .search(let q): if let url = Omnibox.url(for: q) { open(url, typed: true) }
         }
-        return true
+    }
+
+    func forgetSuggestion(_ e: HistoryEntry) {
+        HistoryManager.shared.remove(url: e.url)
+        refreshSuggestions()
     }
 
     func controlTextDidChange(_ obj: Notification) {
         guard (obj.object as? NSTextField) === addressField else { return }
+        let text = addressField.stringValue
+        // Complete inline only when the user added text at the end (never
+        // after a delete, so Delete removes the completion like Safari).
+        let grew = text.count > typedPrefix.count && text.hasPrefix(typedPrefix)
+        typedPrefix = text
+        if grew, let editor = addressField.currentEditor() as? NSTextView,
+           editor.selectedRange().location == (text as NSString).length,
+           HistoryManager.shared.enabled,
+           let rest = HistoryManager.shared.history.inlineCompletion(for: text, now: Date()) {
+            let full = text + rest
+            editor.string = full
+            editor.setSelectedRange(NSRange(location: (text as NSString).length, length: (rest as NSString).length))
+        }
         address.userTyped(addressField.stringValue)
+        refreshSuggestions()
+    }
+
+    private func refreshSuggestions() {
+        let mgr = HistoryManager.shared
+        guard mgr.enabled, addressField.currentEditor() != nil else { suggestions.close(); return }
+        suggestions.show(SuggestionsPopup.rows(for: typedPrefix, history: mgr.history, now: Date()), below: addressField)
     }
 
     /// Focus left the bar without Return (e.g. a click into the page): drop
     /// the typed text so later navigations always show the real URL.
     func controlTextDidEndEditing(_ obj: Notification) {
-        guard (obj.object as? NSTextField) === addressField, let tab = current else { return }
+        guard (obj.object as? NSTextField) === addressField else { return }
+        suggestions.close()
+        typedPrefix = ""
+        guard let tab = current else { return }
         address.reset(to: Self.addressText(for: tab))
         addressField.stringValue = address.text
     }
+
+    func windowDidResignKey(_ notification: Notification) { suggestions.close() }
+    func windowDidResize(_ notification: Notification) { suggestions.close() }
 
     // MARK: WKNavigationDelegate / WKUIDelegate
 
@@ -433,6 +506,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard let tab = tabs.first(where: { $0.liveWebView === webView }) else { return }
         tab.committedURL = webView.url
+        // History: web pages only (History.key drops the rest), never the
+        // result of a form POST or our start page.
+        if !tab.lastNavigationWasPost, !tab.showsStartPage {
+            HistoryManager.shared.recordVisit(webView.url, title: webView.title, typed: tab.typedNavigation)
+        }
+        tab.typedNavigation = false
         if tab === current { siteInfoPopover?.close() }
         syncChrome()
     }
