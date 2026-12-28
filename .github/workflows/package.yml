@@ -1,0 +1,105 @@
+name: Package
+
+# Pull requests and main: build, test, package and launch the app.
+# A v* tag or a manual run: also publish ZeroBrowser-mac.zip as a prerelease.
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to create (e.g. v0.1.0-preview.1)
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: package-${{ github.ref }}-${{ inputs.tag || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  package:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Pick version
+        id: v
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [ -n "$INPUT_TAG" ]; then TAG="$INPUT_TAG"
+          elif [ "${GITHUB_REF_TYPE}" = tag ]; then TAG="${GITHUB_REF_NAME}"
+          else TAG="v0.0.0-ci.${GITHUB_RUN_NUMBER}"; fi
+          case "$TAG" in v[0-9]*) ;; *) echo "tag must look like v0.1.0-preview.1"; exit 1;; esac
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Test
+        run: swift test
+
+      - name: Package
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: scripts/package-app.sh "${{ steps.v.outputs.tag }}"
+
+      - name: Check the zip holds a launchable app
+        run: |
+          rm -rf /tmp/zbcheck && mkdir /tmp/zbcheck
+          ditto -x -k dist/ZeroBrowser-mac.zip /tmp/zbcheck
+          APP=/tmp/zbcheck/ZeroBrowser.app
+          test -x "$APP/Contents/MacOS/ZeroBrowser"
+          plutil -p "$APP/Contents/Info.plist"
+          codesign --verify --strict --verbose=2 "$APP"
+          lipo -info "$APP/Contents/MacOS/ZeroBrowser"
+          open "$APP"
+          sleep 15
+          if ! pgrep -x ZeroBrowser; then
+            echo "ZeroBrowser is not running 15 s after launch"
+            ls -t ~/Library/Logs/DiagnosticReports 2>/dev/null | head -3
+            f=$(ls -t ~/Library/Logs/DiagnosticReports/ZeroBrowser* 2>/dev/null | head -1)
+            [ -n "$f" ] && head -80 "$f"
+            exit 1
+          fi
+          pkill -x ZeroBrowser || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ZeroBrowser-mac
+          path: dist/ZeroBrowser-mac.zip
+
+      - name: Publish prerelease
+        if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.v.outputs.tag }}
+        run: |
+          cat > notes.md <<NOTES
+          Preview build of ZeroBrowser for macOS 14 or later on Apple silicon.
+
+          **Not signed with a Developer ID and not notarized by Apple.** It is ad-hoc signed only, so macOS
+          blocks the first launch. To open it the first time:
+
+          1. Unzip \`ZeroBrowser-mac.zip\` and move \`ZeroBrowser.app\` to Applications.
+          2. Right-click (or Control-click) the app and choose **Open**, then **Open** again.
+             On macOS 15 or later, if there is no Open button: System Settings > Privacy & Security > **Open Anyway**.
+          3. Or, in Terminal: \`xattr -dr com.apple.quarantine /Applications/ZeroBrowser.app\`
+
+          Settings live in the \`ai.zerosoft.browser\` defaults domain
+          (e.g. \`defaults write ai.zerosoft.browser httpsOnly -bool false\`).
+
+          Built from ${GITHUB_SHA} by run ${GITHUB_RUN_ID}.
+          NOTES
+          gh release create "$TAG" dist/ZeroBrowser-mac.zip \
+            --prerelease --target "$GITHUB_SHA" \
+            --title "ZeroBrowser ${TAG#v} (preview)" --notes-file notes.md

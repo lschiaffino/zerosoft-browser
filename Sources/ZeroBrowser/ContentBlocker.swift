@@ -13,7 +13,7 @@ final class ContentBlocker {
     var isReady: Bool { finished }
 
     func prepare() {
-        guard let url = Bundle.module.url(forResource: "blocklist", withExtension: "json"),
+        guard let url = AppResources.url(forResource: "blocklist", withExtension: "json"),
               let json = try? String(contentsOf: url, encoding: .utf8) else {
             lastError = "blocklist.json missing"; return
         }
