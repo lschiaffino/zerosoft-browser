@@ -130,8 +130,9 @@ final class Tab: NSObject {
     /// Called for every web view this tab creates (first one and after a resume).
     private let configure: (WKWebView) -> Void
     private let dataStore: WKWebsiteDataStore
-    /// In a private window (its data store lives in memory only).
-    var isPrivate: Bool { !dataStore.isPersistent }
+    /// In a private window. Set by the window, not guessed from the store
+    /// (the v1 agent profile will be in memory too, without being private).
+    let isPrivate: Bool
     /// Pop-ups this tab's pages asked for: blocked list and click budget.
     var popupGate = PopupGate()
     /// The page opened this tab (window.open, target=_blank): only such a
@@ -168,9 +169,10 @@ final class Tab: NSObject {
     /// `restoring`: start asleep as a copy of a closed or saved tab (no web
     /// view, no WebContent process, no network) until it is selected.
     /// `popup`: the configuration WebKit passed to `createWebViewWith`.
-    init(dataStore: WKWebsiteDataStore, restoring: Closed? = nil, popup: WKWebViewConfiguration? = nil,
+    init(dataStore: WKWebsiteDataStore, isPrivate: Bool = false, restoring: Closed? = nil, popup: WKWebViewConfiguration? = nil,
          configure: @escaping (WKWebView) -> Void) {
         self.dataStore = dataStore
+        self.isPrivate = isPrivate
         self.configure = configure
         self.popupConfiguration = popup
         super.init()

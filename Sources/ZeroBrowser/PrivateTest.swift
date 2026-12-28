@@ -38,9 +38,9 @@ final class PrivateTest {
     }
 
     private func url(_ q: String) -> URL {
-        var c = URLComponents(url: page, resolvingAgainstBaseURL: false)!
-        c.queryItems = [URLQueryItem(name: "w", value: q)]
-        return c.url!
+        var c = URLComponents(url: page, resolvingAgainstBaseURL: false)
+        c?.queryItems = [URLQueryItem(name: "w", value: q)]
+        return c?.url ?? page
     }
 
     func run() {
@@ -66,6 +66,9 @@ final class PrivateTest {
         check(p1.window?.title.hasSuffix(" — Private") == true && normal.window?.title.hasSuffix("Private") == false,
               "the window title says Private (Window menu, Mission Control): \(p1.window?.title ?? "nil")")
         check(p1.privateBadgeVisibleForTest && !normal.privateBadgeVisibleForTest, "the Private badge shows only in the private window")
+        check(p1.window?.isRestorable == false && normal.window?.isRestorable == true,
+              "macOS window restoration is off for the private window only")
+        check(p1.current?.isPrivate == true && normal.current?.isPrivate == false, "its tabs know they are private")
         p1.current?.liveWebView?.evaluateJavaScript("document.body.innerText") { [self] v, _ in
             let text = v as? String ?? ""
             check(text.contains("Private window") && text.contains("erased"), "its start page explains what private keeps and erases")
@@ -97,13 +100,31 @@ final class PrivateTest {
         check(abs(mgr.factor(for: page) - 1) < 0.001, "the shared zoom settings don't change")
         check(abs((normal.current?.liveWebView?.pageZoom ?? 0) - 1) < 0.001, "the normal window's tab on the same site stays at 100%")
         // Another tab of the private window, same site: follows its window.
-        let other = p1.tabs.first { $0 !== p1.current }
-        p1.select(other!)
-        check(abs((other?.liveWebView?.pageZoom ?? 0) - 1.1) < 0.001, "the private window's other tab on that site follows (\(other?.liveWebView?.pageZoom ?? 0))")
+        guard let other = p1.tabs.first(where: { $0 !== p1.current }) else { check(false, "the private window has two tabs"); return finish() }
+        p1.select(other)
+        check(abs((other.liveWebView?.pageZoom ?? 0) - 1.1) < 0.001, "the private window's other tab on that site follows (\(other.liveWebView?.pageZoom ?? 0))")
         after(1.0) { [self] in // past the zoom save delay
             mgr.flush()
             check(!FileManager.default.fileExists(atPath: zoomFile.path), "no zoom file is written")
-            shoot(p1, suffix: "-page") { [self] in secondPrivate(p1) }
+            shoot(p1, suffix: "-page") { [self] in titleStaysOut(p1) }
+        }
+    }
+
+    /// A page already in history, opened in a private window, whose title
+    /// changes there: the history entry keeps the normal title.
+    private func titleStaysOut(_ p1: BrowserWindowController) {
+        let normalURL = url("normal")
+        let before = HistoryManager.shared.history.entries.values.first { $0.url == normalURL.absoluteString }?.title
+        check(before == "Private window test page", "history has the normal visit's title (\(before ?? "nil"))")
+        load(normalURL, in: p1) { [self] in
+            js(p1, "document.title = 'secret-\(token)'") { [self] _ in
+                after(0.6) { [self] in
+                    check(p1.current?.title?.contains(token) == true, "control: the private tab took the new title (\(p1.current?.title ?? "nil"))")
+                    let titles = HistoryManager.shared.history.entries.values.compactMap(\.title)
+                    check(!titles.contains { $0.contains(token) }, "a title from a private window never reaches history")
+                    secondPrivate(p1)
+                }
+            }
         }
     }
 
@@ -153,10 +174,22 @@ final class PrivateTest {
                     check(!m.contains(token), "a new private window after closing the others starts empty (\(m))")
                     let urls = HistoryManager.shared.history.entries.values.map(\.url)
                     check(!urls.contains { $0.contains("w=p") }, "still no private page in history")
-                    p3.window?.performClose(nil)
-                    after(0.5) { [self] in finish() }
+                    lastNormalClosed()
                 }
             }
+        }
+    }
+
+    /// The last normal window closes while a private one stays open: like
+    /// any last window, it must come back next launch.
+    private func lastNormalClosed() {
+        normal.window?.performClose(nil)
+        after(0.8) { [self] in
+            SessionManager.shared.saveNow() // as on quit
+            let saved = (try? String(contentsOf: sessionFile, encoding: .utf8)) ?? ""
+            check(saved.contains("w=normal") && !saved.contains("w=p"),
+                  "closing the last normal window with a private one open keeps it in the session")
+            finish()
         }
     }
 

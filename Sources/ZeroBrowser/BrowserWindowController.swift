@@ -110,6 +110,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         window.titlebarAppearsTransparent = true
         window.minSize = NSSize(width: 640, height: 420)
         window.center()
+        // macOS window restoration would write its state (title included)
+        // under ~/Library/Saved Application State: never for a private window.
+        if mode.isPrivate { window.isRestorable = false }
         super.init(window: window)
         window.delegate = self
         buildUI()
@@ -297,7 +300,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     @discardableResult
     func makeTab(selecting: Bool = true, at index: Int? = nil, restoring: Tab.Closed? = nil,
                  popup: WKWebViewConfiguration? = nil) -> Tab {
-        let tab = Tab(dataStore: dataStore, restoring: restoring, popup: popup) { [weak self] wv in
+        let tab = Tab(dataStore: dataStore, isPrivate: isPrivate, restoring: restoring, popup: popup) { [weak self] wv in
             wv.navigationDelegate = self
             wv.uiDelegate = self
         }
