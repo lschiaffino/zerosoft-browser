@@ -701,10 +701,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             return true
         case #selector(NSResponder.deleteBackward(_:)), #selector(NSResponder.deleteForward(_:)):
             // ⇧⌫ on a highlighted page forgets it (Chrome's gesture).
-            guard NSApp.currentEvent?.modifierFlags.contains(.shift) == true,
-                  case .page(let e)? = suggestions.selectedRow else { return false }
-            forgetSuggestion(e)
-            return true
+            guard NSApp.currentEvent?.modifierFlags.contains(.shift) == true else { return false }
+            return forgetHighlightedSuggestion()
         case #selector(NSResponder.insertNewline(_:)):
             if let row = suggestions.selectedRow { pick(row); return true }
             if let url = Omnibox.url(for: addressField.stringValue) { open(url, typed: true) }
@@ -737,9 +735,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     private func pick(_ row: SuggestionsPopup.Row) {
         switch row {
+        case .bookmark(let b): if let url = URL(string: b.url) { open(url, typed: true) }
         case .page(let e): if let url = URL(string: e.url) { open(url, typed: true) }
         case .search(let q): if let url = Omnibox.url(for: q) { open(url, typed: true) }
         }
+    }
+
+    /// ⇧⌫: forgets the highlighted history page. Bookmarks and the search
+    /// row are never removed this way (false: the key edits the text).
+    func forgetHighlightedSuggestion() -> Bool {
+        guard case .page(let e)? = suggestions.selectedRow else { return false }
+        forgetSuggestion(e)
+        return true
     }
 
     func forgetSuggestion(_ e: HistoryEntry) {
@@ -776,9 +783,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     }
 
     private func refreshSuggestions() {
-        let mgr = HistoryManager.shared
-        guard mgr.enabled, addressField.currentEditor() != nil else { suggestions.close(); return }
-        suggestions.show(SuggestionsPopup.rows(for: typedPrefix, history: mgr.history, now: Date()), below: addressField)
+        let mgr = HistoryManager.shared, marks = BookmarkManager.shared.bookmarks
+        // Bookmarks are suggested even with history off: they were saved on purpose.
+        guard mgr.enabled || !marks.isEmpty, addressField.currentEditor() != nil else { suggestions.close(); return }
+        suggestions.show(SuggestionsPopup.rows(for: typedPrefix, history: mgr.enabled ? mgr.history : nil, bookmarks: marks, now: Date()),
+                         below: addressField)
     }
 
     /// Focus left the bar without Return (e.g. a click into the page): drop

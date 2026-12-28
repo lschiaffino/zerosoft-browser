@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-28 | bookmark suggestions (#21), median of 5 | 77.1 | 203.9 | n/a | 261 (5-tab runs: 266) | 492 |
 | 2026-12-28 | bookmarks (#20), median of 5 | 77.6 | 203.4 | n/a | 264 (5-tab runs: 265) | 445 |
 | 2026-12-27 | agent read gate (#19), median of 5 | 77.8 | 203.3 | n/a | 268 (5-tab runs: 264) | 458 |
 | 2026-12-27 | unresponsive pages (#18), median of 5 (main same session: 77.1 / 202.8 / 265 / 475) | 77.0 | 203.1 | n/a | 261 (5-tab runs: 264) | 472 |
@@ -72,6 +73,14 @@ fixes: a reload of a page stuck in `for (;;) {}` never finished before (the
 tab stayed dead until closed); now Stop Page or ⌘R gets a working tab back
 in about 3 s, and a closed frozen tab no longer leaves its process burning a
 CPU core (`--hang-test`).
+
+Bookmark suggestions (#21): matching runs on every keystroke, on the main
+thread, over a cached search text per bookmark (UTF-8 `memmem`, as history
+does, newest first with a running top 3): 11.2 ms per keystroke with 10,000
+bookmarks in a debug build, average of 6 queries, most matching everything
+(`BookmarkSuggestionsTests.fastWithManyBookmarks`, budget 50 ms; 41 ms before
+caching the address form, matching bytes and the top-3 early exit). Nothing
+is sent while typing.
 
 Bookmarks (#20): nothing on the page-load path. The star's lookup on each
 page change is a dictionary hit (adding 10,000 bookmarks takes 0.04 s in

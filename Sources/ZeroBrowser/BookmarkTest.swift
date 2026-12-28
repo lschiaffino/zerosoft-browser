@@ -202,7 +202,42 @@ final class BookmarkTest {
                 check(text.contains("view=2") && text.contains("index.html"), "file has both bookmarks")
                 check(!text.contains("SECRET123"), "file never has the token")
                 check(perms == 0o600, "file is 0600 (got \(String(perms ?? 0, radix: 8)))")
-                menuShot()
+                addressBar()
+            }
+        }
+    }
+
+    /// Typing in the address bar suggests bookmarks, here with history off
+    /// (test mode keeps none): saved pages are found by name or address.
+    private func addressBar() {
+        load(page.deletingLastPathComponent().appendingPathComponent("other.html")) { [self] in
+            let field = controller.addressFieldForTest
+            controller.window?.makeFirstResponder(field)
+            field.stringValue = ""
+            guard let editor = field.currentEditor() as? NSTextView else { check(false, "address field editing"); return finish() }
+            for ch in "paypal" { editor.insertText(String(ch), replacementRange: editor.selectedRange()) }
+            let rows = controller.suggestions.rows
+            let first: Bookmark? = { if case .bookmark(let b)? = rows.first { return b } else { return nil } }()
+            check(!HistoryManager.shared.enabled, "history is off in this test")
+            check(first?.title == "PayPal — Log in", "typing a bookmark's name suggests it first (rows: \(rows.count))")
+            check(rows.last == .search("paypal"), "the search row is still last")
+            shoot(suffix: "-suggestions") { [self] in
+                editor.doCommand(by: #selector(NSResponder.moveDown(_:)))
+                // ⇧⌫ forgets history pages, never a bookmark.
+                let count = mgr.bookmarks.count
+                let highlighted: Bool = { if case .bookmark? = controller.suggestions.selectedRow { return true } else { return false } }()
+                check(highlighted, "↓ highlights the bookmark row")
+                check(!controller.forgetHighlightedSuggestion() && mgr.bookmarks.count == count, "⇧⌫ on a bookmark row doesn't delete the bookmark")
+                field.stringValue = ""
+                for ch in "8791/index" { editor.insertText(String(ch), replacementRange: editor.selectedRange()) }
+                let byAddress: Bookmark? = { if case .bookmark(let b)? = controller.suggestions.rows.first { return b } else { return nil } }()
+                check(byAddress?.url == page.absoluteString, "typing part of the address finds it too")
+                editor.doCommand(by: #selector(NSResponder.moveDown(_:)))
+                whenLoaded { [self] in
+                    check(controller.current?.url == page, "Return on the bookmark row opens it")
+                    menuShot()
+                }
+                _ = controller.control(field, textView: editor, doCommandBy: #selector(NSResponder.insertNewline(_:)))
             }
         }
     }
