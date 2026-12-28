@@ -145,7 +145,7 @@ private final class SuggestionRowView: NSView {
             // The name is the page's (or the user's); the address next to it is the truth.
             icon = "star"
             title = Bookmarks.menuTitle(b)
-            detail = History.displayForm(b.url)
+            detail = b.host
             hostFirst = true
         case .page(let e):
             icon = "clock"
@@ -167,8 +167,11 @@ private final class SuggestionRowView: NSView {
         detailLabel.font = .systemFont(ofSize: 12)
         detailLabel.lineBreakMode = .byTruncatingTail
         detailLabel.textColor = highlighted ? .alternateSelectedControlTextColor : .secondaryLabelColor
-        detailLabel.setContentCompressionResistancePriority(hostFirst ? .defaultHigh : .defaultLow - 1, for: .horizontal)
-        if hostFirst { detailLabel.lineBreakMode = .byTruncatingMiddle }
+        // Bookmark rows show the bare host (at most 253 characters): it never
+        // shrinks, and if it ever must, it is cut from the start so the
+        // registrable end ("…evil.example") stays.
+        detailLabel.setContentCompressionResistancePriority(hostFirst ? .required : .defaultLow - 1, for: .horizontal)
+        if hostFirst { detailLabel.lineBreakMode = .byTruncatingHead }
         self.detailLabel = detailLabel
         let h = NSStackView(views: [image, titleLabel, detailLabel])
         h.orientation = .horizontal

@@ -169,7 +169,7 @@ Swift + AppKit + WKWebView. Private repo, not released.
   in gray: a page titled "PayPal — Log in" on another host shows that host,
   and international lookalike hosts show as punycode (`xn--pple-43d.com`).
   Typing in the address bar suggests matching bookmarks (by name or
-  address, up to 3, star icon; the address keeps its room and a long name
+  address, up to 3, star icon; the site's host always shows in full and a long name
   truncates first): strong matches (address or a word starts with what you
   typed) above history, weak ones below it; this works with history turned off too, and ⇧⌫ never
   deletes a bookmark. ⌘-click opens a bookmark in a background tab. The menu lists the first

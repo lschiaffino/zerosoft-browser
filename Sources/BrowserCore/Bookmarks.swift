@@ -212,9 +212,13 @@ public struct Bookmarks: Codable, Equatable, Sendable {
         -> (strong: [Bookmark], pages: [HistoryEntry], weak: [Bookmark]) {
         let shown = bookmarks.prefix(min(maxBookmarks, total))
         let strong = shown.filter(\.strong).map(\.bookmark)
-        let keys = Set(shown.compactMap { History.key(URL(string: $0.bookmark.url)) })
-        let rest = Array(pages.filter { !keys.contains($0.url) }.prefix(total - strong.count))
-        let weak = shown.filter { !$0.strong }.map(\.bookmark).prefix(total - strong.count - rest.count)
+        // History rows give way only to bookmark rows that are sure to show;
+        // a weak bookmark gives way to its own page already in the list.
+        let strongKeys = Set(strong.compactMap { History.key(URL(string: $0.url)) })
+        let rest = Array(pages.filter { !strongKeys.contains($0.url) }.prefix(total - strong.count))
+        let restKeys = Set(rest.map(\.url))
+        let weak = shown.filter { !$0.strong && !restKeys.contains(History.key(URL(string: $0.bookmark.url)) ?? "") }
+            .map(\.bookmark).prefix(total - strong.count - rest.count)
         return (strong, rest, Array(weak))
     }
 
@@ -227,9 +231,15 @@ public struct Bookmarks: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         version = try c.decode(Int.self, forKey: .version)
-        for b in try c.decode([Bookmark].self, forKey: .items) where byURL[b.url] == nil && searchText[b.id] == nil {
-            items.append(b)
-            index(b)
+        // Every entry is re-validated (the file could have been edited)
+        // before it is indexed: web URLs only, secrets stripped, names
+        // cleaned and capped, one entry per id and per page, 10,000 at most.
+        for b in try c.decode([Bookmark].self, forKey: .items) {
+            guard items.count < Self.maxCount, let k = Self.key(URL(string: b.url)),
+                  byURL[k] == nil, searchText[b.id] == nil else { continue }
+            let clean = Bookmark(id: b.id, url: k, title: Self.title(b.title, for: k), added: b.added)
+            items.append(clean)
+            index(clean)
         }
     }
 
@@ -243,22 +253,17 @@ public struct Bookmarks: Codable, Equatable, Sendable {
     }
 
     /// Parses a bookmarks file. nil for corrupt files or an unknown version
-    /// (the caller sets the file aside instead of overwriting it). Every
-    /// entry is re-validated: the file could have been edited.
+    /// (the caller sets the file aside instead of overwriting it). Entries
+    /// are re-validated in `init(from:)`.
     public static func decode(_ data: Data, now: Date) -> Bookmarks? {
         guard data.count <= maxFileBytes else { return nil }
         let d = JSONDecoder()
         d.dateDecodingStrategy = .iso8601
-        guard let raw = try? d.decode(Bookmarks.self, from: data), raw.version == currentVersion else { return nil }
-        var out = Bookmarks()
-        var ids = Set<UUID>(), urls = Set<String>()
-        for b in raw.items {
-            guard out.items.count < maxCount, let k = key(URL(string: b.url)),
-                  !ids.contains(b.id), !urls.contains(k) else { continue }
-            ids.insert(b.id); urls.insert(k)
-            let clean = Bookmark(id: b.id, url: k, title: title(b.title, for: k), added: min(b.added, now))
-            out.items.append(clean)
-            out.index(clean)
+        guard var out = try? d.decode(Bookmarks.self, from: data), out.version == currentVersion else { return nil }
+        // Dates from the future are clamped (same id and URL: indexes stay valid).
+        for i in out.items.indices where out.items[i].added > now {
+            let b = out.items[i]
+            out.items[i] = Bookmark(id: b.id, url: b.url, title: b.title, added: now)
         }
         return out
     }

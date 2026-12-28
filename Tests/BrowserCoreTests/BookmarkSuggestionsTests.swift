@@ -102,4 +102,32 @@ import Testing
         print("bookmark suggestions: \(perQueryMs) ms per keystroke with 10k bookmarks")
         #expect(perQueryMs < 50, "\(perQueryMs) ms per keystroke with 10k bookmarks")
     }
+
+    @Test func historyPageForACutWeakBookmarkStays() {
+        var b = Bookmarks()
+        b.add(URL(string: "https://x.test/a"), title: "has zz inside", at: now)  // a word starts with "zz": strong
+        b.add(URL(string: "https://y.test/fizzbuzz"), title: "Fizz", at: now)
+        b.add(URL(string: "https://w.test/buzzard"), title: "Bird", at: now)
+        let marks = b.suggestions(for: "zz", limit: 3).filter { !$0.strong }
+        #expect(marks.count == 2)
+        let pages = (0..<6).map { HistoryEntry(url: "https://h\($0).test/zz", title: nil, visits: 1, typed: 0, lastVisit: now) }
+            + [HistoryEntry(url: "https://y.test/fizzbuzz", title: "Fizz", visits: 9, typed: 3, lastVisit: now)]
+        let m = Bookmarks.merge(bookmarks: marks, pages: pages, total: 7)
+        #expect(m.pages.contains { $0.url == "https://y.test/fizzbuzz" }, "the page stays as history")
+        #expect(m.pages.count + m.weak.count == 7)
+        #expect(!m.weak.contains { $0.url == "https://y.test/fizzbuzz" })
+    }
+
+    @Test func decodeValidatesBeforeDedupingIds() throws {
+        let id = UUID()
+        let json = """
+        {"version":1,"items":[
+          {"id":"\(id)","url":"javascript:alert(1)","title":"bad","added":"2027-01-01T00:00:00Z"},
+          {"id":"\(id)","url":"https://good.test/","title":"Good","added":"2027-01-01T00:00:00Z"}
+        ]}
+        """
+        let b = try #require(Bookmarks.decode(Data(json.utf8), now: now))
+        #expect(b.items.map(\.url) == ["https://good.test/"])
+        #expect(b.suggestions(for: "good").count == 1)
+    }
 }
