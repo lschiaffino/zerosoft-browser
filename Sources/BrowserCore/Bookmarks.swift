@@ -43,6 +43,32 @@ public struct Bookmarks: Codable, Equatable, Sendable {
     /// Stored URL → id, so the star's lookup on every page change is O(1)
     /// with 10,000 bookmarks. Not written to the file.
     private var byURL: [String: UUID] = [:]
+    /// id → (address as the bar shows it, lowercased name), for address bar
+    /// matching without re-parsing every URL on each keystroke. Not stored.
+    private var searchText: [UUID: SearchText] = [:]
+
+    struct SearchText: Sendable {
+        var display: String
+        var title: String
+        /// display + "\n" + title as UTF-8, for byte matching (like history).
+        var haystack: [UInt8]
+        init(display: String, title: String) {
+            self.display = display; self.title = title
+            haystack = Array((display + "\n" + title).utf8)
+        }
+        func contains(all terms: [[UInt8]]) -> Bool {
+            haystack.withUnsafeBytes { hay in
+                terms.allSatisfy { t in t.withUnsafeBytes { memmem(hay.baseAddress, hay.count, $0.baseAddress, $0.count) != nil } }
+            }
+        }
+    }
+
+    private mutating func index(_ b: Bookmark) {
+        byURL[b.url] = b.id
+        searchText[b.id] = SearchText(display: History.displayForm(b.url), title: b.title.lowercased())
+    }
+
+    public static func == (a: Bookmarks, b: Bookmarks) -> Bool { a.version == b.version && a.items == b.items }
 
     public init() {}
 
@@ -74,7 +100,7 @@ public struct Bookmarks: Codable, Equatable, Sendable {
         guard items.count < Self.maxCount else { return nil }
         let b = Bookmark(url: k, title: Self.title(title, for: k), added: now)
         items.append(b)
-        byURL[k] = b.id
+        index(b)
         return b
     }
 
@@ -86,6 +112,7 @@ public struct Bookmarks: Codable, Equatable, Sendable {
         let t = Self.title(title, for: items[i].url)
         guard t != items[i].title else { return false }
         items[i].title = t
+        if let d = searchText[items[i].id]?.display { searchText[items[i].id] = SearchText(display: d, title: t.lowercased()) }
         return true
     }
 
@@ -93,6 +120,7 @@ public struct Bookmarks: Codable, Equatable, Sendable {
     public mutating func remove(id: UUID) -> Bookmark? {
         guard let i = items.firstIndex(where: { $0.id == id }) else { return nil }
         byURL[items[i].url] = nil
+        searchText[items[i].id] = nil
         return items.remove(at: i)
     }
 
@@ -100,7 +128,7 @@ public struct Bookmarks: Codable, Equatable, Sendable {
     public mutating func restore(_ b: Bookmark, at index: Int) {
         guard byURL[b.url] == nil, !items.contains(where: { $0.id == b.id }), items.count < Self.maxCount else { return }
         items.insert(b, at: min(max(0, index), items.count))
-        byURL[b.url] = b.id
+        self.index(b)
     }
 
     public func index(of id: UUID) -> Int? { items.firstIndex { $0.id == id } }
@@ -126,6 +154,44 @@ public struct Bookmarks: Codable, Equatable, Sendable {
     /// host is shown separately (see `siteLabel`) and never truncated away.
     public static func menuTitle(_ b: Bookmark, limit: Int = 60) -> String {
         b.title.count > limit ? String(b.title.prefix(limit - 1)) + "…" : b.title
+    }
+
+    // MARK: Address bar
+
+    /// Bookmarks matching what was typed in the address bar: every term in
+    /// the name or the address (no scheme, no "www."). Addresses that start
+    /// with the query come first, then a word of the name or address
+    /// starting with the first term, then any match; newest first within
+    /// each. Local only, like history suggestions.
+    public func suggestions(for query: String, limit: Int = 3) -> [Bookmark] {
+        let q = History.normalizedQuery(query)
+        guard !q.isEmpty, limit > 0 else { return [] }
+        let terms = q.split(whereSeparator: \.isWhitespace).map(String.init)
+        let termBytes = terms.map { Array($0.utf8) }
+        var scored: [(rank: Int, index: Int, b: Bookmark)] = []
+        for (i, b) in items.enumerated() {
+            guard let st = searchText[b.id], st.contains(all: termBytes) else { continue }
+            let display = st.display, title = st.title
+            let rank: Int
+            if display.hasPrefix(q) { rank = 0 }
+            else if let first = terms.first, History.words(title).contains(where: { $0.hasPrefix(first) })
+                        || History.words(display).contains(where: { $0.hasPrefix(first) }) { rank = 1 }
+            else { rank = 2 }
+            scored.append((rank, i, b))
+        }
+        scored.sort { $0.rank != $1.rank ? $0.rank < $1.rank : $0.index > $1.index }
+        return scored.prefix(limit).map(\.b)
+    }
+
+    /// The address bar list: up to `maxBookmarks` bookmarks first, then
+    /// history pages that aren't the same page as a bookmark shown, `total`
+    /// rows at most.
+    public static func merge(bookmarks: [Bookmark], pages: [HistoryEntry], maxBookmarks: Int = 3, total: Int)
+        -> (bookmarks: [Bookmark], pages: [HistoryEntry]) {
+        let shown = Array(bookmarks.prefix(min(maxBookmarks, total)))
+        let keys = Set(shown.compactMap { History.key(URL(string: $0.url)) })
+        let rest = pages.filter { !keys.contains($0.url) }.prefix(total - shown.count)
+        return (shown, Array(rest))
     }
 
     // MARK: File
@@ -155,8 +221,9 @@ public struct Bookmarks: Codable, Equatable, Sendable {
             guard out.items.count < maxCount, let k = key(URL(string: b.url)),
                   !ids.contains(b.id), !urls.contains(k) else { continue }
             ids.insert(b.id); urls.insert(k)
-            out.items.append(Bookmark(id: b.id, url: k, title: title(b.title, for: k), added: min(b.added, now)))
-            out.byURL[k] = b.id
+            let clean = Bookmark(id: b.id, url: k, title: title(b.title, for: k), added: min(b.added, now))
+            out.items.append(clean)
+            out.index(clean)
         }
         return out
     }

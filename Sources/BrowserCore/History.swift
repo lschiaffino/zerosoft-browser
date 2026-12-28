@@ -258,7 +258,7 @@ public struct History: Codable, Equatable, Sendable {
     }
 
     /// "https://www.Example.com/a?b" → "example.com/a?b"; a bare root drops its "/".
-    static func displayForm(_ s: String) -> String {
+    public static func displayForm(_ s: String) -> String {
         guard let c = URLComponents(string: s) else { return s.lowercased() }
         var out = bareHost(c.url)
         if let port = c.port { out += ":\(port)" }

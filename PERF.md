@@ -73,6 +73,13 @@ tab stayed dead until closed); now Stop Page or ⌘R gets a working tab back
 in about 3 s, and a closed frozen tab no longer leaves its process burning a
 CPU core (`--hang-test`).
 
+Bookmark suggestions (#21): matching runs on every keystroke, on the main
+thread, over a cached search text per bookmark (UTF-8 `memmem`, as history
+does): 22.7 ms per keystroke with 10,000 bookmarks in a debug build, worst
+of 6 queries that match everything (`BookmarkSuggestionsTests.fastWithManyBookmarks`;
+41 ms before caching the address form and matching bytes). Nothing is sent
+while typing.
+
 Bookmarks (#20): nothing on the page-load path. The star's lookup on each
 page change is a dictionary hit (adding 10,000 bookmarks takes 0.04 s in
 `BookmarksTests.testListIsCapped`; 7.5 s before the URL index). The file is

@@ -1,14 +1,15 @@
 import AppKit
 import BrowserCore
 
-/// The list under the address bar while typing: matching pages from the local
-/// history, then "Search DuckDuckGo for …". Everything comes from this Mac;
+/// The list under the address bar while typing: matching bookmarks, then
+/// pages from the local history, then "Search DuckDuckGo for …". Everything comes from this Mac;
 /// nothing is sent while typing.
 ///
 /// A borderless child panel that never becomes key, so the address field
 /// keeps focus and the page can't draw over it (it is our own window).
 final class SuggestionsPopup {
     enum Row: Equatable {
+        case bookmark(Bookmark)
         case page(HistoryEntry)
         case search(String)
     }
@@ -23,6 +24,7 @@ final class SuggestionsPopup {
     private let stack = NSStackView()
     static let rowHeight: CGFloat = 28
     static let maxPages = 7
+    static let maxBookmarks = 3
 
     init() {
         panel = SuggestionsPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
@@ -58,13 +60,16 @@ final class SuggestionsPopup {
     var viewForCapture: (NSView, NSRect)? { isShown ? (background, panel.frame) : nil }
 
     /// Rows for `typed` (the user's own text, without inline completion).
-    static func rows(for typed: String, history: History, now: Date) -> [Row] {
-        let pages = history.suggestions(for: typed, limit: maxPages, now: now)
-        guard !pages.isEmpty else { return [] }
+    /// `history` nil: history is off (bookmarks still show).
+    static func rows(for typed: String, history: History?, bookmarks: Bookmarks, now: Date) -> [Row] {
+        let merged = Bookmarks.merge(bookmarks: bookmarks.suggestions(for: typed, limit: maxBookmarks),
+                                     pages: history?.suggestions(for: typed, limit: maxPages, now: now) ?? [],
+                                     maxBookmarks: maxBookmarks, total: maxPages)
+        guard !merged.bookmarks.isEmpty || !merged.pages.isEmpty else { return [] }
         let q = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         // A search row only when Return would search (not for "example.com").
         let isSearch = Omnibox.url(for: q)?.host == "duckduckgo.com" && !q.lowercased().contains("duckduckgo.com")
-        return pages.map { .page($0) } + (isSearch ? [.search(q)] : [])
+        return merged.bookmarks.map { .bookmark($0) } + merged.pages.map { .page($0) } + (isSearch ? [.search(q)] : [])
     }
 
     func show(_ rows: [Row], below field: NSView) {
@@ -130,6 +135,11 @@ private final class SuggestionRowView: NSView {
         super.init(frame: .zero)
         let icon: String, title: String, detail: String
         switch row {
+        case .bookmark(let b):
+            // The name is the page's (or the user's); the address next to it is the truth.
+            icon = "star"
+            title = b.title
+            detail = History.displayForm(b.url)
         case .page(let e):
             icon = "clock"
             title = e.title ?? e.display

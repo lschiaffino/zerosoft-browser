@@ -737,6 +737,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     private func pick(_ row: SuggestionsPopup.Row) {
         switch row {
+        case .bookmark(let b): if let url = URL(string: b.url) { open(url, typed: true) }
         case .page(let e): if let url = URL(string: e.url) { open(url, typed: true) }
         case .search(let q): if let url = Omnibox.url(for: q) { open(url, typed: true) }
         }
@@ -776,9 +777,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     }
 
     private func refreshSuggestions() {
-        let mgr = HistoryManager.shared
-        guard mgr.enabled, addressField.currentEditor() != nil else { suggestions.close(); return }
-        suggestions.show(SuggestionsPopup.rows(for: typedPrefix, history: mgr.history, now: Date()), below: addressField)
+        let mgr = HistoryManager.shared, marks = BookmarkManager.shared.bookmarks
+        // Bookmarks are suggested even with history off: they were saved on purpose.
+        guard mgr.enabled || !marks.isEmpty, addressField.currentEditor() != nil else { suggestions.close(); return }
+        suggestions.show(SuggestionsPopup.rows(for: typedPrefix, history: mgr.enabled ? mgr.history : nil, bookmarks: marks, now: Date()),
+                         below: addressField)
     }
 
     /// Focus left the bar without Return (e.g. a click into the page): drop
