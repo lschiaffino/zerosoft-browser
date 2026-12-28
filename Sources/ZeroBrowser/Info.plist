@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Embedded in the executable's __TEXT,__info_plist section (see Package.swift).
+  WebKit only exposes navigator.mediaDevices (getUserMedia: video calls) to apps
+  that declare why they use the camera and microphone. No CFBundleIdentifier on
+  purpose: UserDefaults keeps the "ZeroBrowser" domain that `defaults write
+  ZeroBrowser ...` uses.
+-->
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>ZeroBrowser</string>
+	<key>NSCameraUsageDescription</key>
+	<string>A website you allow can use the camera, for example for a video call. The browser asks you first for each site.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>A website you allow can use the microphone, for example for a call. The browser asks you first for each site.</string>
+</dict>
+</plist>

@@ -16,8 +16,13 @@ let package = Package(
         .executableTarget(
             name: "ZeroBrowser",
             dependencies: ["AgentCore", "BrowserCore"],
+            exclude: ["Info.plist"],
             resources: [.copy("Resources/blocklist.json"), .copy("Resources/snapshot.js"), .copy("Resources/find.js")],
-            swiftSettings: [.swiftLanguageMode(.v5)]
+            swiftSettings: [.swiftLanguageMode(.v5)],
+            // Camera/microphone usage strings: without them WebKit hides
+            // navigator.mediaDevices and no video call works.
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist",
+                                           "-Xlinker", Context.packageDirectory + "/Sources/ZeroBrowser/Info.plist"])]
         ),
         .testTarget(name: "AgentCoreTests", dependencies: ["AgentCore"]),
         .testTarget(name: "BrowserCoreTests", dependencies: ["BrowserCore"]),

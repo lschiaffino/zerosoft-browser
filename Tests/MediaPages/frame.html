@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Embedded video widget</title>
+<p>Embedded widget on another site.</p>
+<script>
+window.addEventListener('message', (e) => {
+  const d = e.data || {};
+  if (!d.id) return;
+  const reply = (result) => e.source.postMessage({ id: d.id, result: result }, '*');
+  navigator.mediaDevices.getUserMedia({ audio: d.kind !== 'video', video: d.kind !== 'audio' })
+    .then(s => { s.getTracks().forEach(t => t.stop()); reply('granted'); })
+    .catch(err => reply(err.name));
+});
+</script>

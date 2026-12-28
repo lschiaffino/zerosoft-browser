@@ -13,6 +13,8 @@ final class Tab: NSObject {
     var onChange: (() -> Void)?
     /// JavaScript dialogs: per-page count and sites the user silenced.
     var dialogGate = PageDialogGate()
+    /// Camera/microphone refusals and questions since the last typed address.
+    var media = MediaTabState()
     /// Pace of the answers to dialogs that aren't shown (see DialogThrottle).
     var dialogThrottle = DialogThrottle()
     /// Answers to suppressed dialogs still waiting for their delay. Sent at
