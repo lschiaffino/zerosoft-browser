@@ -104,11 +104,22 @@ final class HistoryManager {
 
     func remove(url: String) {
         history.remove(url: url)
+        // The last page of a site forgotten: its zoom goes too.
+        if let key = SiteZoom.siteKey(URL(string: url)),
+           !history.entries.values.contains(where: { SiteZoom.siteKey(URL(string: $0.url)) == key }) {
+            ZoomManager.shared.forget(site: URL(string: url))
+        }
         changed(saveNow: true)
     }
 
     /// nil = everything.
     func clear(since date: Date?) {
+        // Which sites you zoomed is history too.
+        ZoomManager.shared.clear(since: date)
+        // History off (or a test mode without its own file): nothing on disk
+        // is ours to delete. Without this, a test's Clear History deleted the
+        // real history.json, which `file` still points at.
+        guard enabled else { return }
         if let date { early.removeAll { $0.at >= date } } else { early = [] }
         if !loaded {
             // Merge with an earlier pending clear: the wider one wins.
@@ -243,7 +254,7 @@ final class HistoryMenu: NSObject, NSMenuDelegate {
     @objc func clearHistory(_ sender: Any?) {
         let alert = NSAlert()
         alert.messageText = "Clear History"
-        alert.informativeText = "Removes the pages you visited from this Mac's history and address bar suggestions. Open tabs, cookies and website data are not affected."
+        alert.informativeText = "Removes the pages you visited from this Mac's history and address bar suggestions, and the zoom you set on those sites. Open tabs, cookies and website data are not affected."
         let range = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 220, height: 26), pullsDown: false)
         range.addItems(withTitles: ["the last hour", "today", "today and yesterday", "all history"])
         range.selectItem(at: 3)

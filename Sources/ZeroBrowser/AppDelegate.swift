@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var popupTest: PopupTest?
     var hangTest: HangTest?
     var bookmarkTest: BookmarkTest?
+    var zoomTest: ZoomTest?
 
     /// Back from ⌘H: front tabs whose process died meanwhile reload now.
     func applicationDidUnhide(_ notification: Notification) {
@@ -29,7 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         TabSuspender.shared.start()
 
         let args = CommandLine.arguments
-        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test"].contains { args.contains($0) }
+        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test"].contains { args.contains($0) }
         // Partial files left by a crash or force-quit are never resumed: drop them.
         DownloadManager.cleanPartialFolder()
         if let d = args.firstIndex(of: "--downloads-dir"), d + 1 < args.count {
@@ -39,6 +40,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SessionManager.shared.windows = { [weak self] in self?.windows ?? [] }
         SessionManager.shared.configure(testMode: testMode, customFile: sessionFile)
         let historyFile = args.firstIndex(of: "--history-file").flatMap { $0 + 1 < args.count ? URL(fileURLWithPath: args[$0 + 1]) : nil }
+        // The zoom test starts from an empty throwaway history file, never the real one.
+        if args.contains("--zoom-test"), let historyFile {
+            guard historyFile.standardizedFileURL.resolvingSymlinksInPath() != HistoryManager.defaultURL.standardizedFileURL.resolvingSymlinksInPath() else {
+                print("zoom-test: refusing to use the real history file"); exit(2)
+            }
+            try? FileManager.default.removeItem(at: historyFile)
+        }
         HistoryManager.shared.configure(testMode: testMode, customFile: historyFile)
         let bookmarksFile = args.firstIndex(of: "--bookmarks-file").flatMap { $0 + 1 < args.count ? URL(fileURLWithPath: args[$0 + 1]) : nil }
         // The bookmark test starts from an empty throwaway file every run.
@@ -50,6 +58,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             try? FileManager.default.removeItem(at: bookmarksFile)
         }
         BookmarkManager.shared.configure(testMode: testMode, customFile: bookmarksFile)
+        let zoomFile = args.firstIndex(of: "--zoom-file").flatMap { $0 + 1 < args.count ? URL(fileURLWithPath: args[$0 + 1]) : nil }
+        if let zoomFile, zoomFile.standardizedFileURL.resolvingSymlinksInPath() == ZoomManager.defaultURL.standardizedFileURL.resolvingSymlinksInPath() {
+            print("refusing to use the real zoom file in a test"); exit(2)
+        }
+        // The zoom test starts from an empty throwaway file every run.
+        if args.contains("--zoom-test"), let zoomFile { try? FileManager.default.removeItem(at: zoomFile) }
+        ZoomManager.shared.configure(testMode: testMode, customFile: zoomFile)
         // Test aid for light/dark screenshots: --appearance dark|light.
         if let i = args.firstIndex(of: "--appearance"), i + 1 < args.count {
             NSApp.appearance = NSAppearance(named: args[i + 1] == "dark" ? .darkAqua : .aqua)
@@ -105,6 +120,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             wc.showWindow(nil)
             bookmarkTest = BookmarkTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.bookmarkTest?.run() }
+        } else if let i = args.firstIndex(of: "--zoom-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
+            let wc = BrowserWindowController(initialURL: nil)
+            windows.append(wc)
+            wc.showWindow(nil)
+            zoomTest = ZoomTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page, file: zoomFile)
+            zoomTest?.hangURL = args.firstIndex(of: "--zoom-hang-url").flatMap { $0 + 1 < args.count ? URL(string: args[$0 + 1]) : nil }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.zoomTest?.run() }
         } else if let i = args.firstIndex(of: "--hang-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
             let wc = BrowserWindowController(initialURL: nil)
             windows.append(wc)
@@ -164,6 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SessionManager.shared.saveNow()
         HistoryManager.shared.saveNow(wait: true)
         BookmarkManager.shared.flush()
+        ZoomManager.shared.flush()
         DownloadManager.shared.cancelAll()
     }
 
@@ -223,6 +246,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var key = event.charactersIgnoringModifiers?.lowercased() ?? ""
         if !key.isEmpty, !key.unicodeScalars.allSatisfy(\.isASCII) {
             key = event.keyCode == 3 ? "f" : event.keyCode == 5 ? "g" : event.keyCode == 2 ? "d" : key
+        }
+        // ⌘+ / ⌘− / ⌘0 too: the page can't block zooming or see the keys.
+        if let z = ZoomKey.match(characters: event.charactersIgnoringModifiers, keyCode: event.keyCode,
+                                 command: mods.contains(.command), shift: mods.contains(.shift),
+                                 other: mods.contains(.control) || mods.contains(.option)) {
+            wc.zoom(z); return true
         }
         // ⌘D the same way: a page can't swallow it or learn you bookmarked it.
         if key == "d", mods == .command { wc.bookmarkPage(nil); return true }
@@ -290,6 +319,10 @@ enum MainMenu {
         view.addItem(withTitle: "Toggle Agent", action: #selector(BrowserWindowController.toggleAgent(_:)), keyEquivalent: "e")
         let downloads = view.addItem(withTitle: "Show Downloads", action: #selector(BrowserWindowController.showDownloads(_:)), keyEquivalent: "l")
         downloads.keyEquivalentModifierMask = [.command, .option]
+        view.addItem(.separator())
+        view.addItem(withTitle: "Actual Size", action: #selector(BrowserWindowController.actualSize(_:)), keyEquivalent: "0")
+        view.addItem(withTitle: "Zoom In", action: #selector(BrowserWindowController.zoomIn(_:)), keyEquivalent: "+")
+        view.addItem(withTitle: "Zoom Out", action: #selector(BrowserWindowController.zoomOut(_:)), keyEquivalent: "-")
         view.addItem(.separator())
         view.addItem(withTitle: "Sleep Background Tabs", action: #selector(BrowserWindowController.suspendBackgroundTabsNow(_:)), keyEquivalent: "")
         viewItem.submenu = view

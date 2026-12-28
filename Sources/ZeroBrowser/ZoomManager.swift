@@ -1,0 +1,154 @@
+import AppKit
+import BrowserCore
+import WebKit
+
+/// Page zoom (⌘+ / ⌘− / ⌘0, View menu, the percentage in the address bar).
+///
+/// Remembered per site in ~/Library/Application Support/ZeroBrowser/zoom.json
+/// (0600), only while history is on: which sites you zoomed is browsing
+/// history, so Clear History clears it too (same range) and
+/// `saveHistory false` keeps it in memory only and deletes the file. Pages
+/// without a site (start page, file:) zoom for that tab only. Test modes
+/// never touch the real file.
+final class ZoomManager {
+    static let shared = ZoomManager()
+    static let didChange = Notification.Name("ZeroZoomDidChange")
+
+    private(set) var zoom = SiteZoom()
+    /// Where settings are written; nil = memory only.
+    private var file: URL?
+    private var pending: DispatchWorkItem?
+    private let io = DispatchQueue(label: "zerosoft.zoom.io", qos: .utility)
+
+    static var defaultURL: URL {
+        HistoryManager.defaultURL.deletingLastPathComponent().appendingPathComponent("zoom.json")
+    }
+
+    /// The file is small (≤ 512 KB, ~100 bytes a site): read at launch so
+    /// the first page already opens at its zoom.
+    func configure(testMode: Bool, customFile: URL?) {
+        let realFile = customFile == nil
+        if testMode && realFile { file = nil; return }
+        guard HistoryManager.userWantsHistory else {
+            file = nil
+            if realFile { deleteFile(Self.defaultURL) }
+            return
+        }
+        let url = customFile ?? Self.defaultURL
+        file = url
+        // Unreadable or corrupt: start empty; the next change replaces it.
+        if let data = PrivateFile.read(url, maxBytes: SiteZoom.maxFileBytes), var z = SiteZoom.decode(data) {
+            let before = z.sites.count
+            z.expire(now: Date())
+            zoom = z
+            if z.sites.count != before { save() }
+        }
+    }
+
+    // MARK: Zooming
+
+    /// The zoom a page at `url` opens with.
+    func factor(for url: URL?) -> Double { zoom.factor(for: url) }
+
+    /// The page on screen. Not `wv.url`: during a load that is already the
+    /// next page, so ⌘+ while a slow link loads would be filed under a site
+    /// you haven't seen (and a page could make that a host it never commits).
+    private static func shownURL(_ tab: Tab) -> URL? { tab.committedURL }
+
+    /// The tab's page at its site's zoom (after a commit or a wake-up).
+    func apply(to tab: Tab) {
+        guard let wv = tab.liveWebView else { return }
+        // Pages without a site keep whatever zoom the tab gave them until
+        // they navigate (pageCommitted resets them).
+        let url = Self.shownURL(tab)
+        guard SiteZoom.siteKey(url) != nil else { return }
+        set(wv, to: factor(for: url))
+    }
+
+    /// After `tab.committedURL` is set. A new page without a site starts at 100%.
+    func pageCommitted(in tab: Tab) {
+        guard let wv = tab.liveWebView else { return }
+        let url = Self.shownURL(tab)
+        if SiteZoom.siteKey(url) == nil { set(wv, to: 1); return }
+        apply(to: tab)
+        if zoom.touch(url, at: Date()) { scheduleSave() }
+    }
+
+    func zoom(_ key: ZoomKey, in tab: Tab) {
+        let wv = tab.webView
+        let url = Self.shownURL(tab)
+        let now = wv.pageZoom
+        let next: Double
+        switch key {
+        case .zoomIn: next = SiteZoom.step(from: now, by: 1)
+        case .zoomOut: next = SiteZoom.step(from: now, by: -1)
+        case .actualSize: next = 1
+        }
+        guard SiteZoom.siteKey(url) != nil else {
+            set(wv, to: next)
+            NotificationCenter.default.post(name: Self.didChange, object: nil)
+            return
+        }
+        if zoom.set(next, for: url, at: Date()) { scheduleSave() }
+        // Every open tab on the same site follows (Safari and Chrome do).
+        applyToAllTabs()
+        set(wv, to: next) // even if unchanged (already at a limit)
+    }
+
+    /// Clear History: settings made since `date` (nil: all) go, and open
+    /// tabs drop back to what is left.
+    func clear(since date: Date?) {
+        if let date { zoom.removeChanges(since: date) } else { zoom.removeAll() }
+        pending?.cancel(); pending = nil
+        save()
+        applyToAllTabs()
+    }
+
+    /// The last history page of a site was forgotten (⇧⌫ in suggestions).
+    func forget(site url: URL?) {
+        guard zoom.set(1, for: url, at: Date()) else { return }
+        pending?.cancel(); pending = nil
+        save()
+        applyToAllTabs()
+    }
+
+    private func applyToAllTabs() {
+        let windows = (NSApp.delegate as? AppDelegate)?.windows ?? []
+        for w in windows { for t in w.tabs { apply(to: t) } }
+        NotificationCenter.default.post(name: Self.didChange, object: nil)
+    }
+
+    private func set(_ wv: WKWebView, to factor: Double) {
+        let f = SiteZoom.clamp(factor)
+        if abs(wv.pageZoom - f) > 0.0001 { wv.pageZoom = f }
+    }
+
+    // MARK: Saving
+
+    /// Holding ⌘+ repeats: one write after the keys settle.
+    private func scheduleSave() {
+        pending?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.pending = nil; self?.save() }
+        pending = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+    }
+
+    private func save() {
+        guard let url = file else { return }
+        let snapshot = zoom
+        io.async {
+            if snapshot.isEmpty { try? FileManager.default.removeItem(at: url); return }
+            do { try PrivateFile.write(try snapshot.encoded(), to: url) } catch {
+                NSLog("zerosoft: zoom save failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func deleteFile(_ url: URL) { io.async { try? FileManager.default.removeItem(at: url) } }
+
+    /// App quit: pending writes reach the disk.
+    func flush() {
+        if pending != nil { pending?.cancel(); pending = nil; save() }
+        io.sync {}
+    }
+}
