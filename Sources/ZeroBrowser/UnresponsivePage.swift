@@ -132,6 +132,51 @@ extension BrowserWindowController {
         }
     }
 
+    /// Not visible to the page: no globals, no DOM, no events.
+    static let probeWorld = WKContentWorld.world(name: "zerosoft-probe")
+
+    /// Asks the tab's page process for an empty answer. None within
+    /// UnresponsiveState.probeTimeout: the bar, as if WebKit had reported
+    /// it; the answer, whenever it comes, takes it away.
+    /// Only for a committed page in a window that is shown and not
+    /// minimized (WebKit throttles pages in hidden windows, which could look
+    /// like a hang).
+    func probeResponsiveness(_ tab: Tab) {
+        guard let wv = tab.liveWebView, tab.committedURL != nil, tab.crashNotice == nil, !tab.stoppedByUser,
+              !tab.unresponsive.isUnresponsive, let window, window.isVisible, !window.isMiniaturized
+        else { return }
+        tab.probeID += 1
+        let id = tab.probeID, generation = tab.pageGeneration
+        var answered = false
+        wv.evaluateJavaScript("0", in: nil, in: Self.probeWorld) { [weak self, weak tab] _ in
+            // Any completion counts, errors included (the page went away or
+            // its process ended: either way nothing is hung any more). Only
+            // for the same page: a late answer from the previous page's
+            // process says nothing about the new one.
+            answered = true
+            guard let self, let tab, tab.liveWebView === wv, tab.pageGeneration == generation,
+                  tab.unresponsive.fromProbe else { return }
+            tab.unresponsive.probeAnswered()
+            let c = self.owner(of: tab)
+            if tab === c.current { c.syncUnresponsiveBar() }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + UnresponsiveState.probeTimeout) { [weak self, weak tab] in
+            // One more turn: if this app's own main thread was stalled, the
+            // answer may be queued right behind this timer.
+            DispatchQueue.main.async { [weak self, weak tab] in
+                guard let self, let tab, !answered, tab.probeID == id, tab.liveWebView === wv,
+                      tab.pageGeneration == generation, tab.crashNotice == nil, !tab.stoppedByUser else { return }
+                let c = self.owner(of: tab)
+                // A page waiting for you to answer its alert/confirm (shown,
+                // or held back by dialog pacing) isn't hung: WebKit pauses its
+                // own check then too.
+                guard c.pageDialog?.tab !== tab, tab.pendingSuppressedCount == 0 else { return }
+                tab.unresponsive.probeTimedOut(now: Self.uptime)
+                if tab === c.current { c.syncUnresponsiveBar() }
+            }
+        }
+    }
+
     static func host(of tab: Tab) -> String { tab.committedURL?.host ?? tab.url?.host ?? "" }
 
     /// Every tab of every window (processes are shared across windows).

@@ -104,6 +104,9 @@ final class Tab: NSObject {
     var crashNotice: CrashRecovery.Reason?
     /// The page stopped responding (WebKit SPI report); see UnresponsiveState.
     var unresponsive = UnresponsiveState()
+    /// Bumped per responsiveness probe (UnresponsivePage.swift): only the
+    /// latest one may raise the bar.
+    var probeID = 0
     /// The user chose Stop Page: its process ending is not a crash.
     var stoppedByUser = false
     /// The stopped panel is up for the current stop (shown once per stop).

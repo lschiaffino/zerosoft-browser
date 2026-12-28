@@ -34,7 +34,7 @@ final class HangTest {
 
     func run() {
         setvbuf(stdout, nil, _IOLBF, 0)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 160) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 200) { [weak self] in
             print("hang-test: FAIL timed out"); self?.failures += 1; self?.finish()
         }
         main = controller.current
@@ -186,7 +186,74 @@ final class HangTest {
             waitFor(10, { !self.barShown }) { [self] ok in
                 check(ok, "the bar goes when the page answers again")
                 check(Self.pid(tab) == pid && controller.crashPanel.superview == nil, "nothing stopped")
-                reloadStep()
+                backgroundStep()
+            }
+        }
+    }
+
+    /// A page that froze while its tab was in the background: switching to it
+    /// shows the bar without a click (our probe), and the bar goes when the
+    /// page answers again. No input is sent to the page in this step.
+    private func backgroundStep() {
+        guard let a = main else { return finish() }
+        var c = URLComponents(url: page, resolvingAgainstBaseURL: false)!
+        c.query = "other"
+        let b = controller.addTab(url: c.url)
+        waitLoad(b) { [self] in
+            check(controller.current === b && !barShown, "another tab in front, no bar")
+            // Busy for 7 s, starting just after this script returns.
+            a.liveWebView?.evaluateJavaScript("setTimeout(() => hang(7000), 200); 0") { [self] _, _ in
+                after(1.5) { [self] in
+                    let start = Date()
+                    controller.select(a)
+                    waitFor(6, { self.barShown }) { [self] ok in
+                        let t = Date().timeIntervalSince(start)
+                        check(ok && t >= UnresponsiveState.probeTimeout - 0.3,
+                              "a tab frozen in the background shows the bar without a click (after \(String(format: "%.1f", t)) s)")
+                        check(a.unresponsive.fromProbe, "raised by the probe, not by WebKit's own check")
+                        check(bar.titleLabel.stringValue == "127.0.0.1 isn\u{2019}t responding", "bar names the site")
+                        waitFor(10, { !self.barShown }) { [self] ok in
+                            check(ok, "the bar goes when the background page answers again")
+                            check(a.crashNotice == nil && Self.pid(a) > 0, "nothing stopped")
+                            // A page that answers: switching to it shows nothing.
+                            controller.select(b)
+                            controller.select(a)
+                            after(UnresponsiveState.probeTimeout + 0.8) { [self] in
+                                check(!barShown, "switching to a page that answers shows no bar")
+                                controller.close(b)
+                                after(0.5) { [self] in dialogStep() }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A page waiting on its alert (e.g. one it shows when its tab comes to
+    /// the front) is waiting for you, not hung: the probe must not put the
+    /// bar under the dialog. (Headless, pages never see visibilitychange, so
+    /// the alert is opened first and the select-time probe is sent directly.)
+    private func dialogStep() {
+        guard let a = main else { return finish() }
+        var c = URLComponents(url: page, resolvingAgainstBaseURL: false)!
+        c.query = "alert"
+        let d = controller.addTab(url: c.url)
+        waitLoad(d) { [self] in
+            d.liveWebView?.evaluateJavaScript("setTimeout(() => alert('Still there?'), 0); 0") { _, _ in }
+            after(0.8) { [self] in
+                controller.probeResponsiveness(d)
+                after(UnresponsiveState.probeTimeout + 1) { [self] in
+                    check(controller.pageDialog?.tab === d, "control: the page's alert is up")
+                    check(!barShown && !d.unresponsive.isUnresponsive, "no bar while the page waits on its dialog")
+                    controller.close(d)
+                    // Selecting `a` probes it: let that probe finish, so the
+                    // next step's bar comes from WebKit's own check.
+                    after(UnresponsiveState.probeTimeout + 0.5) { [self] in
+                        if controller.current !== a { controller.select(a) }
+                        after(UnresponsiveState.probeTimeout + 0.5) { [self] in reloadStep() }
+                    }
+                }
             }
         }
     }
