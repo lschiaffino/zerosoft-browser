@@ -152,6 +152,27 @@ final class BookmarkTest {
         controller.bookmarkPage(nil)
         after(0.4) { [self] in
             guard let pop = controller.bookmarkPopoverForTest else { check(false, "popover for remove"); return finish() }
+            // Escape with focus off the name field (on the popover itself) keeps the name too.
+            pop.nameField.stringValue = "Should not stick"
+            pop.nameField.window?.makeFirstResponder(nil)
+            // Through the event queue, so it is NSApp.currentEvent as a real key press is.
+            if let w = pop.nameField.window, let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                                       windowNumber: w.windowNumber, context: nil, characters: "\u{1b}",
+                                                                       charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) {
+                NSApp.postEvent(e, atStart: false)
+            }
+            after(0.4) { [self] in
+                check(mgr.bookmark(for: page)?.title == "Local test page" && controller.bookmarkPopoverForTest == nil,
+                      "Escape away from the field closes and keeps the name (got \(mgr.bookmark(for: page)?.title ?? "nil"))")
+                controller.bookmarkPage(nil)
+                after(0.4) { [self] in removeNow() }
+            }
+        }
+    }
+
+    private func removeNow() {
+        do {
+            guard let pop = controller.bookmarkPopoverForTest else { check(false, "popover for remove"); return finish() }
             pop.removeBookmark(nil)
             after(0.4) { [self] in
                 check(mgr.bookmarks.isEmpty && !starFilled, "Remove deletes it and empties the star")

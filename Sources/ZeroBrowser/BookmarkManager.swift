@@ -68,6 +68,7 @@ final class BookmarkManager {
             bookmarks.restore(b, at: bookmarks.count)
         }
         loaded = true
+        generation += 1
         if !early.isEmpty { save() }
         NotificationCenter.default.post(name: Self.didChange, object: nil)
     }
@@ -131,6 +132,7 @@ final class BookmarksMenu: NSObject, NSMenuDelegate {
 
     func build() -> NSMenu {
         let menu = NSMenu(title: "Bookmarks")
+        built = nil
         // ⌘D itself is handled before the page sees it (AppDelegate); the
         // item shows the shortcut and works from the menu.
         let add = NSMenuItem(title: "Bookmark This Page…", action: #selector(BrowserWindowController.bookmarkPage(_:)), keyEquivalent: "d")
@@ -267,6 +269,7 @@ final class BookmarkPopover: NSObject, NSPopoverDelegate, NSTextFieldDelegate {
 
     @objc func done(_ sender: Any?) { popover.close() }
 
+
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         if selector == #selector(NSResponder.insertNewline(_:)) { done(nil); return true }
         // Escape keeps the name it had.
@@ -276,6 +279,13 @@ final class BookmarkPopover: NSObject, NSPopoverDelegate, NSTextFieldDelegate {
             return true
         }
         return false
+    }
+
+    /// User-driven closes (Escape anywhere in the popover, click outside)
+    /// come here; close() from Done/Return/Remove doesn't. Escape cancels.
+    func popoverShouldClose(_ popover: NSPopover) -> Bool {
+        if let e = NSApp.currentEvent, e.type == .keyDown, e.keyCode == 53 { finished = true }
+        return true
     }
 
     func popoverWillClose(_ notification: Notification) { apply() }
@@ -297,3 +307,4 @@ final class BookmarkPopover: NSObject, NSPopoverDelegate, NSTextFieldDelegate {
         BookmarkManager.shared.rename(target, to: typed)
     }
 }
+

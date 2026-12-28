@@ -42,7 +42,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         HistoryManager.shared.configure(testMode: testMode, customFile: historyFile)
         let bookmarksFile = args.firstIndex(of: "--bookmarks-file").flatMap { $0 + 1 < args.count ? URL(fileURLWithPath: args[$0 + 1]) : nil }
         // The bookmark test starts from an empty throwaway file every run.
-        if args.contains("--bookmark-test"), let bookmarksFile { try? FileManager.default.removeItem(at: bookmarksFile) }
+        // Never the real bookmarks file.
+        if args.contains("--bookmark-test"), let bookmarksFile {
+            guard bookmarksFile.standardizedFileURL.resolvingSymlinksInPath() != BookmarkManager.defaultURL.standardizedFileURL.resolvingSymlinksInPath() else {
+                print("bookmark-test: refusing to use the real bookmarks file"); exit(2)
+            }
+            try? FileManager.default.removeItem(at: bookmarksFile)
+        }
         BookmarkManager.shared.configure(testMode: testMode, customFile: bookmarksFile)
         // Test aid for light/dark screenshots: --appearance dark|light.
         if let i = args.firstIndex(of: "--appearance"), i + 1 < args.count {
