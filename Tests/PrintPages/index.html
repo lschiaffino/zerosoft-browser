@@ -1,0 +1,30 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<!-- The title has a right-to-left override: the export name must drop it. -->
+<title>Invoice &#x202E;fdp.app</title>
+<style>
+  :root { color-scheme: light dark; font: 15px -apple-system, sans-serif; }
+  body { max-width: 640px; margin: 48px auto; line-height: 1.6; }
+  .noprint { border: 1px dashed; padding: 8px; }
+  @media print { .noprint { display: none; } }
+  section { margin-bottom: 24px; }
+</style>
+</head>
+<body>
+<h1>Print test page</h1>
+<p>PRINTMARKER-7Q4 is the first line of the printed copy.</p>
+<p class="noprint">SCREENONLY-9Z2: this box is for the screen; the page's own print style hides it on paper.</p>
+<div id="filler"></div>
+<p>PRINTEND-3K8 is the last line.</p>
+<script>
+  const f = document.getElementById('filler');
+  for (let i = 1; i <= 60; i++) {
+    const s = document.createElement('section');
+    s.innerHTML = '<h3>Line item ' + i + '</h3><p>Description of item ' + i + ', long enough to wrap across the printed page width so the document runs to several pages.</p>';
+    f.appendChild(s);
+  }
+</script>
+</body>
+</html>
