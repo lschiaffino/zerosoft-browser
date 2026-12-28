@@ -18,6 +18,15 @@ Swift + AppKit + WKWebView. Private repo, not released.
   reloads it. A sleeping tab costs ~1 MB instead of ~30 MB (see PERF.md).
   View → Sleep Background Tabs does it now;
   Settings ▸ General ▸ Advanced ▸ Tab sleep sets the delay or turns the timer off.
+- Print (⌘P) and File ▸ Export as PDF…: the native print sheet (with
+  Save as PDF and Preview) and a paginated PDF written the same way, page fit
+  to the paper width, the page's own print style applied. No header or footer
+  with the page's address (it may carry tokens). The suggested file name comes
+  from the page title made safe: no bidi overrides ("Invoice<U+202E>fdp.app" can't
+  pose as something else), no hidden dot, no path separators, always `.pdf`.
+  Both are greyed out on a crashed tab. Pages may still handle ⌘P themselves
+  (Google Docs does), as in Safari and Chrome; `window.print()` from a page is
+  not supported yet.
 - Settings (⌘,): a native window with two panes, General and Privacy, and
   tab sleep under a collapsed Advanced. Every switch applies right away, no
   restart. Test modes read and write a throwaway defaults suite per run, never
@@ -334,6 +343,8 @@ python3 -I scripts/serve-test-pages.py Tests/PrivatePages 8791   # in another te
 .build/debug/ZeroBrowser --history-file /tmp/h.json --session-file /tmp/s.json --zoom-file /tmp/z.json --private-test out.png http://127.0.0.1:8791/index.html   # private windows: own storage, no history/session/zoom
 .build/debug/ZeroBrowser --sitedata-test out.png http://127.0.0.1:8791/index.html   # same pages (localhost must reach them): clear one site's cookies and data, Clear History's data option, Manage Website Data… (search, Remove, Remove All, Escape); in-memory store only
 .build/debug/ZeroBrowser --history-file /tmp/h.json --session-file /tmp/s.json --zoom-file /tmp/z.json --settings-test out.png http://127.0.0.1:8791/index.html   # same pages: ⌘, window, every switch applied live, history off deletes history and zoom, Remove history items (asks, expires pages, zoom and set-aside copies, hourly), Escape/Return, ⌘W
+python3 -I scripts/serve-test-pages.py Tests/PrintPages 8799   # in another terminal
+.build/debug/ZeroBrowser --print-dir /tmp/pdf --print-test out.png http://127.0.0.1:8799/index.html   # ⌘P / Export as PDF…: safe name, paginated PDF, print CSS, no address printed, greyed out when crashed or under a sheet
 ```
 
 ## Prompt-injection suite

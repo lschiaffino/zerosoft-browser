@@ -18,8 +18,8 @@ public enum DownloadNaming {
         return capped(url?.host.map { $0 + " download" } ?? "download")
     }
 
-    static func clean(_ raw: String) -> String? {
-        var name = raw.removingPercentEncoding ?? raw
+    static func clean(_ raw: String, decodePercent: Bool = true) -> String? {
+        var name = decodePercent ? (raw.removingPercentEncoding ?? raw) : raw
         // Only the last path component: "../../x" and "a\\b" can't escape.
         if let last = name.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last { name = String(last) } else { name = "" }
         var out = String.UnicodeScalarView()
@@ -55,6 +55,9 @@ public enum DownloadNaming {
         }
         switch c.value {
         case 0x115F, 0x1160, 0x180E, 0x3164, 0xFFA0, 0x2800: return true
+        // Invisible marks: combining grapheme joiner, Khmer inherent vowels,
+        // variation selectors.
+        case 0x034F, 0x17B4, 0x17B5, 0xFE00...0xFE0F, 0xE0100...0xE01EF: return true
         default: return false
         }
     }
