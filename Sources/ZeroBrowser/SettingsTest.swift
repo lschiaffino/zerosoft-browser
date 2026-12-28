@@ -1,5 +1,6 @@
 import AppKit
 import BrowserCore
+import WebKit
 
 /// `ZeroBrowser --settings-test out.png http://127.0.0.1:PORT/index.html
 ///  --session-file S --history-file H --zoom-file Z` (serve Tests/PrivatePages).
@@ -54,6 +55,7 @@ final class SettingsTest {
             print("settings-test: FAIL timed out"); self?.failures += 1; self?.finish()
         }
         check(AppSettings.defaults !== UserDefaults.standard, "test mode reads a throwaway settings suite, not the real one")
+        check(!HistoryMenu.websiteDataStore().isPersistent, "Manage Website Data… and Clear History's data option use an in-memory store in tests")
         let own = AppSettings.testSuite.flatMap { d.persistentDomain(forName: $0) } ?? [:]
         check(own["httpsOnly"] as? Bool == true && own["saveHistory"] as? Bool == true && own["restoreSession"] as? Bool == true
               && own["tabSuspendMinutes"] as? Double == 10 && own["historyDays"] as? Int == 90, "the suite holds every setting at its default (the real values can't show through)")

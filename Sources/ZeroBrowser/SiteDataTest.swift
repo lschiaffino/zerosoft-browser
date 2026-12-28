@@ -15,8 +15,11 @@ import WebKit
 /// keeps everything; Clear removes 127.0.0.1's data only (reloaded, the page
 /// reads nothing; localhost still reads its mark). Clear History offers
 /// the website data checkbox off by default; unchecked it keeps the data,
-/// checked it removes the rest. Prints PASS/FAIL per check, exits 0 only if
-/// all pass.
+/// checked it removes the rest. Settings ▸ Privacy ▸ Manage Website Data…
+/// (pointed at the same in-memory store) lists both sites with what they
+/// keep, search filters, Remove takes only the selected site, Remove All asks
+/// (Return = Cancel, Escape cancels and keeps) and then empties the list.
+/// Prints PASS/FAIL per check, exits 0 only if all pass.
 final class SiteDataTest {
     let output: URL
     let page: URL
@@ -175,7 +178,7 @@ final class SiteDataTest {
                                     load(url("localhost")) { [self] in
                                         js("readMark()") { [self] l in
                                             check(l == #"{"cookie":"","storage":""}"#, "localhost reads nothing after it: \(l)")
-                                            finish()
+                                            manage()
                                         }
                                     }
                                 }
@@ -185,6 +188,113 @@ final class SiteDataTest {
                 }
             }
         }
+    }
+
+    // MARK: Manage Website Data
+
+    private func manage() {
+        load(url("localhost")) { [self] in
+            js("setMark('L\(token)')") { [self] _ in
+                load(url("127.0.0.1")) { [self] in
+                    js("setMark('I\(token)')") { [self] _ in openManager() }
+                }
+            }
+        }
+    }
+
+    private func openManager() {
+        let settings = SettingsWindowController.shared
+        settings.show()
+        settings.select(1)
+        let p = settings.privacy
+        check(p.manageData?.title == "Manage Website Data…", "Privacy has Manage Website Data…")
+        p.openWebsiteData(nil)
+        guard let sheet = p.websiteData, let panel = sheet.window else { check(false, "the list opened"); return finish() }
+        after(1.0) { [self] in
+            check(settings.window?.attachedSheet === panel, "it is a sheet on Settings")
+            let names = sheet.rows.map(\.name)
+            check(names.contains("127.0.0.1") && names.contains("localhost"), "both sites are listed: \(names)")
+            let local = sheet.rows.first { $0.name == "localhost" }
+            check(local?.kinds.contains(.cookies) == true && local?.kinds.contains(.storage) == true, "localhost keeps cookies and stored data: \(local?.detail ?? "nil")")
+            check(sheet.table.numberOfRows == sheet.rows.count && !sheet.removeButton.isEnabled && sheet.removeAllButton.isEnabled,
+                  "the table shows them; Remove waits for a selection; Remove All is on")
+            check(sheet.status.stringValue.hasSuffix("websites"), "a count under the list: \(sheet.status.stringValue)")
+            sheet.search.stringValue = "LOCAL"
+            sheet.applySearch()
+            check(sheet.rows.map(\.name) == ["localhost"], "search filters, ignoring case: \(sheet.rows.map(\.name))")
+            shootWindow(panel, "-manage") { [self] in
+                sheet.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+                check(sheet.removeButton.isEnabled, "selecting a site enables Remove")
+                sheet.onReload = { [self] in
+                    sheet.onReload = nil
+                    sheet.search.stringValue = ""
+                    sheet.applySearch()
+                    self.names { [self] n in
+                        check(!n.contains("localhost") && n.contains("127.0.0.1"), "Remove took only the selected site: \(n.sorted())")
+                        check(!sheet.rows.map(\.name).contains("localhost") && sheet.rows.map(\.name).contains("127.0.0.1"), "and the list follows")
+                        removeAll(sheet, panel)
+                    }
+                }
+                sheet.removeSelected(nil)
+            }
+        }
+    }
+
+    private func removeAll(_ sheet: WebsiteDataSheet, _ panel: NSWindow) {
+        sheet.removeAll(nil)
+        after(0.6) { [self] in
+            guard let alert = sheet.removeAllAlert, let question = panel.attachedSheet else { check(false, "Remove All asks first"); return finish() }
+            check(alert.buttons.count == 2 && alert.buttons[1].keyEquivalent == "\r" && alert.buttons[0].keyEquivalent.isEmpty
+                  && alert.buttons[0].hasDestructiveAction, "Return is Cancel; Remove All is destructive")
+            question.makeKey()
+            if let esc = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: question.windowNumber,
+                                          context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) {
+                NSApp.postEvent(esc, atStart: false)
+            }
+            after(0.5) { [self] in
+                check(panel.attachedSheet == nil, "Escape cancels")
+                if let q = panel.attachedSheet { panel.endSheet(q, returnCode: .alertSecondButtonReturn) }
+                names { [self] n in
+                    check(n.contains("127.0.0.1"), "Cancel keeps the data: \(n.sorted())")
+                    sheet.removeAll(nil)
+                    after(0.5) { [self] in
+                        guard let q = panel.attachedSheet else { check(false, "the question came back"); return finish() }
+                        sheet.onReload = { [self] in
+                            sheet.onReload = nil
+                            names { [self] n in
+                                check(n.isEmpty, "Remove All empties the store: \(n.sorted())")
+                                check(sheet.rows.isEmpty && !sheet.removeAllButton.isEnabled && sheet.status.stringValue == "No websites keep data on this Mac.",
+                                      "the list is empty and says so")
+                                shootWindow(panel, "-manage-empty") { [self] in
+                                    // Return in the search field filters, never closes.
+                                    let editor = panel.fieldEditor(true, for: sheet.search) as? NSTextView
+                                    _ = sheet.control(sheet.search, textView: editor ?? NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:)))
+                                    check(SettingsWindowController.shared.window?.attachedSheet === panel, "Return in the search field keeps the list open")
+                                    panel.makeKey()
+                                    panel.makeFirstResponder(sheet.table)
+                                    if let esc = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,
+                                                                  context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) {
+                                        NSApp.postEvent(esc, atStart: false)
+                                    }
+                                    after(0.5) { [self] in
+                                        check(SettingsWindowController.shared.window?.attachedSheet == nil, "Escape closes the list")
+                                        if SettingsWindowController.shared.window?.attachedSheet != nil { sheet.done(nil) }
+                                        finish()
+                                    }
+                                }
+                            }
+                        }
+                        panel.endSheet(q, returnCode: .alertFirstButtonReturn)
+                    }
+                }
+            }
+        }
+    }
+
+    private func shootWindow(_ w: NSWindow, _ suffix: String, then: @escaping () -> Void) {
+        let url = URL(fileURLWithPath: output.deletingPathExtension().path + suffix + ".png")
+        print(WindowShot.write(w, to: url) ? "sitedata-test: wrote \(url.path)" : "sitedata-test: screenshot failed \(suffix)")
+        then()
     }
 
     private func finish() {

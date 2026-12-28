@@ -76,4 +76,36 @@ import Testing
         #expect(!SiteData.canClear(url: URL(string: "data:text/html,hi")))
         #expect(!SiteData.canClear(url: nil))
     }
+
+    @Test func manageListMergesFiltersAndSorts() {
+        let c: Set<String> = ["WKWebsiteDataTypeCookies"], ls: Set<String> = ["WKWebsiteDataTypeLocalStorage"]
+        let rows = SiteData.rows([
+            (name: "Example.com", types: c), (name: "example.com.", types: ls),
+            (name: "apple.com", types: ["WKWebsiteDataTypeDiskCache"]),
+            (name: "salt.test", types: ["WKWebsiteDataTypeHashSalt"]), // keeps nothing of its own
+            (name: "", types: c),
+            (name: "[::1]", types: c),
+        ])
+        #expect(rows.map(\.name) == ["::1", "apple.com", "example.com"])
+        #expect(rows[2].kinds == [.cookies, .storage] && rows[2].detail == "Cookies and stored data")
+        #expect(rows[1].detail == "Cached files")
+        #expect(SiteData.rows([(name: "a.com", types: c.union(ls).union(["WKWebsiteDataTypeDiskCache"]))])[0].detail
+                == "Cookies, stored data and cached files")
+    }
+
+    @Test func manageSearchIsCaseInsensitiveAndBlankMatchesAll() {
+        let c: Set<String> = ["WKWebsiteDataTypeCookies"]
+        let all: [(name: String, types: Set<String>)] = [(name: "localhost", types: c), (name: "127.0.0.1", types: c), (name: "github.com", types: c)]
+        #expect(SiteData.rows(all, matching: " LOCAL ").map(\.name) == ["localhost"])
+        #expect(SiteData.rows(all, matching: "").count == 3)
+        #expect(SiteData.rows(all, matching: "   ").count == 3)
+        #expect(SiteData.rows(all, matching: "nothing").isEmpty)
+    }
+
+    @Test func removingRowsTakesExactlyTheirRecords() {
+        let all = ["example.com", "Example.com.", "badexample.com", "sub.example.com", "localhost"]
+        #expect(SiteData.recordNames(forRows: ["example.com"], among: all) == ["example.com", "Example.com."])
+        #expect(SiteData.recordNames(forRows: ["example.com", "localhost"], among: all) == ["example.com", "Example.com.", "localhost"])
+        #expect(SiteData.recordNames(forRows: [], among: all).isEmpty)
+    }
 }

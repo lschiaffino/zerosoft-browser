@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-28 | Manage Website Data… (sheet built on open; test modes create an in-memory store at launch). Swap ~9 GB, so main and the branch were run interleaved in the same session: main 421 / 280 ms, branch 330 / 302 ms (noise), 1 tab 79.5 / 79.0 MB vs main 79.7 / 79.2 | 79.6 | 202.7 | n/a | 320 (5-tab runs: 300) | 862 |
 | 2026-12-28 | Remove history items: hourly expiry timer (bench mode keeps no history, so the new code doesn't run here; another project's Playwright job was running) (1 tab: median of 5) | 79.1 | 201.9 | n/a | 272 (5-tab runs: 280) | 766 |
 | 2026-12-28 | Settings window (⌘,), built on first open (1 tab: median of 5) | 78.9 | 202.1 | n/a | 258 | 694 |
 | 2026-12-28 | cookies and site data: clear per site, Clear History option (1 tab: median of 5; swap ~10 GB) | 79.0 | 202.6 | n/a | 260 | 704 |

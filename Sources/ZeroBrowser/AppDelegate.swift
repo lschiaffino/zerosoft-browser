@@ -1,5 +1,6 @@
 import AppKit
 import BrowserCore
+import WebKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var windows: [BrowserWindowController] = []
@@ -31,7 +32,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test", "--sitedata-test", "--settings-test"].contains { args.contains($0) }
         // First, before anything reads a setting: tests never see or change
         // the user's real settings.
-        if testMode { AppSettings.useTestSuite() }
+        if testMode {
+            AppSettings.useTestSuite()
+            // Clear History's data option and Manage Website Data… use an
+            // in-memory store: a test never lists (or screenshots) the
+            // user's real sites. A test may point it at its own store.
+            let scratch = WKWebsiteDataStore.nonPersistent()
+            HistoryMenu.websiteDataStore = { scratch }
+        }
         NSApp.mainMenu = MainMenu.build()
         installTabKeyMonitor()
         ContentBlocker.shared.prepare()

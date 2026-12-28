@@ -111,6 +111,53 @@ public enum SiteData {
         return list.prefix(1).uppercased() + list.dropFirst() + " stored \(place)."
     }
 
+    // MARK: Manage Website Data (Settings ▸ Privacy)
+
+    /// One site in the list: its record name and what it keeps.
+    public struct Row: Equatable, Sendable {
+        public let name: String
+        public let kinds: [Kind]
+        /// "Cookies, stored data and cached files".
+        public var detail: String { SiteData.listText(kinds) }
+    }
+
+    /// The list for records (WebKit's display name and data type names):
+    /// one row per site (names normalized, duplicates merged), only sites
+    /// that keep something, matching `query` (case-insensitive part of the
+    /// name; blank matches all), sorted by name.
+    public static func rows(_ records: [(name: String, types: Set<String>)], matching query: String = "") -> [Row] {
+        var merged: [String: Set<String>] = [:]
+        for r in records {
+            let n = normalize(r.name)
+            guard !n.isEmpty else { continue }
+            merged[n, default: []].formUnion(r.types)
+        }
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return merged.compactMap { name, types -> Row? in
+            let k = kinds(ofTypes: types)
+            guard !k.isEmpty, q.isEmpty || name.contains(q) else { return nil }
+            return Row(name: name, kinds: k)
+        }.sorted { $0.name < $1.name }
+    }
+
+    /// The record names (as given) behind the rows named `names`.
+    public static func recordNames(forRows names: [String], among all: [String]) -> [String] {
+        let wanted = Set(names.map(normalize))
+        return all.filter { wanted.contains(normalize($0)) }
+    }
+
+    static func listText(_ kinds: [Kind]) -> String {
+        let k = kinds.map(\.label)
+        let list: String
+        switch k.count {
+        case 0: return ""
+        case 1: list = k[0]
+        case 2: list = "\(k[0]) and \(k[1])"
+        default: list = k.dropLast().joined(separator: ", ") + " and " + k.last!
+        }
+        return list.prefix(1).uppercased() + list.dropFirst()
+    }
+
     /// Whether Site Info offers clearing for this page: http(s) with a host.
     public static func canClear(url: URL?) -> Bool {
         guard let url, let s = url.scheme?.lowercased(), s == "http" || s == "https" else { return false }
