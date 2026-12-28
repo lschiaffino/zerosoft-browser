@@ -161,6 +161,23 @@ Swift + AppKit + WKWebView. Private repo, not released.
   phishing page doesn't get it put in front); a tab you opened, or typed an
   address in, can't be closed by its page. An opener and its open popup are not
   put to sleep.
+- Bookmarks that stay on this Mac. ⌘D, or the star at the end of the
+  address bar, saves the page at once and opens a small popover to rename it
+  (Return saves, Escape keeps the old name) or remove it; the star is filled
+  on saved pages. ⌘D is handled before the page, so a page can't block it or
+  see it. The Bookmarks menu lists them with the real site next to each name
+  in gray: a page titled "PayPal — Log in" on another host shows that host,
+  and international lookalike hosts show as punycode (`xn--pple-43d.com`).
+  ⌘-click opens a bookmark in a background tab. The menu lists the first
+  100 (a bookmarks window with search comes later). Only
+  http(s) pages can be saved: no `javascript:` bookmarklets, `file:` or
+  `data:`. Credentials and token-looking parameters are stripped like in
+  history, names are cleaned (no line breaks, no right-to-left overrides) and
+  capped at 300 Unicode scalars, so a page title can't bloat the file.
+  Stored in `bookmarks.json` (0600) in `~/Library/Application Support/ZeroBrowser`.
+  No sync, no favicon fetching, no account. A corrupt file is set aside and
+  never overwritten; if it can't be moved or read, bookmarks stay in memory
+  for that session instead of replacing it.
 - Built-in tracker/ad blocking: a starter list compiled to `WKContentRuleList`
   (runs inside WebKit; first page load waits for the rules)
 - Agent sidebar (⌘E): reads a snapshot of the current tab from an isolated
@@ -201,6 +218,8 @@ python3 -m http.server 8771 --bind :: --directory Tests/PopupPages   # in anothe
 .build/debug/ZeroBrowser --popup-test out.png http://127.0.0.1:8771/index.html   # pop-ups: blocking, one per click, opener, window.close, allow-site, tab bomb
 python3 -m http.server 8791 --bind 127.0.0.1 --directory Tests/HangPages   # in another terminal
 .build/debug/ZeroBrowser --hang-test out.png http://127.0.0.1:8791/index.html   # frozen pages: bar, Wait, Stop Page, ⌘R, shared popup process
+python3 -m http.server 8791 --bind 127.0.0.1 --directory Tests/BookmarkPages   # in another terminal
+.build/debug/ZeroBrowser --bookmarks-file /tmp/b.json --bookmark-test out.png http://127.0.0.1:8791/index.html   # ⌘D, star, popover, menu, file
 ```
 
 ## Prompt-injection suite

@@ -1,0 +1,23 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<!-- The title pretends to be another site: menus must show the real host. -->
+<title>PayPal — Log in</title>
+<style>
+  :root { color-scheme: light dark; font: 15px -apple-system, sans-serif; }
+  body { max-width: 640px; margin: 48px auto; line-height: 1.5; }
+</style>
+</head>
+<body>
+<h1>Bookmark test page</h1>
+<p>This local page's title claims to be another site. Bookmark it with ⌘D:
+the Bookmarks menu and the popover show the site it really is.</p>
+<p>It also records every key it receives, so the test can check that ⌘D
+never reaches the page.</p>
+<script>
+  window.seenKeys = [];
+  addEventListener('keydown', e => { seenKeys.push((e.metaKey ? 'cmd+' : '') + e.key); e.preventDefault(); }, true);
+</script>
+</body>
+</html>

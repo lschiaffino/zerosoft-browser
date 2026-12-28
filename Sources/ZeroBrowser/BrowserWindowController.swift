@@ -23,13 +23,26 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     var popupBurst = PopupBurst()
     private var downloadsPopover: NSPopover?
     private var downloadsObserver: NSObjectProtocol?
-    deinit { if let downloadsObserver { NotificationCenter.default.removeObserver(downloadsObserver) } }
+    deinit {
+        if let downloadsObserver { NotificationCenter.default.removeObserver(downloadsObserver) }
+        if let bookmarksObserver { NotificationCenter.default.removeObserver(bookmarksObserver) }
+    }
     /// Test aid (in-app screenshots): the open downloads popover and its button.
     var downloadsForCapture: (NSView, NSView)? {
         guard let p = downloadsPopover, p.isShown, let v = p.contentViewController?.view else { return nil }
         return (v, downloadsButton)
     }
     private let addressField = NSTextField()
+    /// Star at the end of the address bar: filled when this page is bookmarked (⌘D).
+    let bookmarkButton = BrowserWindowController.iconButton("star", "Bookmark This Page (⌘D)")
+    private var bookmarkPopover: BookmarkPopover?
+    private var bookmarksObserver: NSObjectProtocol?
+    /// Test aid (in-app screenshots, --bookmark-test): the open popover.
+    var bookmarkPopoverForTest: BookmarkPopover? { bookmarkPopover?.popover.isShown == true ? bookmarkPopover : nil }
+    var bookmarkForCapture: (NSView, NSView)? {
+        guard let v = bookmarkPopoverForTest?.popover.contentViewController?.view else { return nil }
+        return (v, bookmarkButton)
+    }
     /// Lock / "Not Secure" at the start of the address bar; opens site info.
     private let securityButton = NSButton(title: "", target: nil, action: nil)
     private var siteInfoPopover: NSPopover?
@@ -124,6 +137,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         downloadsButton.target = self; downloadsButton.action = #selector(showDownloads(_:))
         popupButton.target = self; popupButton.action = #selector(showPopupMenu(_:))
         popupButton.isHidden = true
+        bookmarkButton.target = self; bookmarkButton.action = #selector(bookmarkPage(_:))
+        bookmarkButton.isHidden = true
+        bookmarksObserver = NotificationCenter.default.addObserver(forName: BookmarkManager.didChange, object: nil, queue: .main) { [weak self] _ in
+            self?.syncBookmarkButton()
+        }
         downloadsButton.isHidden = DownloadManager.shared.items.isEmpty
         downloadsObserver = NotificationCenter.default.addObserver(forName: DownloadManager.didChange, object: nil, queue: .main) { [weak self] _ in
             self?.downloadsButton.isHidden = DownloadManager.shared.items.isEmpty
@@ -160,7 +178,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         tabRow.spacing = 6
         tabRow.edgeInsets = NSEdgeInsets(top: 0, left: 78, bottom: 0, right: 10)
 
-        let toolbar = NSStackView(views: [backButton, forwardButton, reloadButton, securityButton, addressField, popupButton, shieldLabel, downloadsButton, agentButton])
+        let toolbar = NSStackView(views: [backButton, forwardButton, reloadButton, securityButton, addressField, bookmarkButton, popupButton, shieldLabel, downloadsButton, agentButton])
         toolbar.orientation = .horizontal
         toolbar.spacing = 8
         toolbar.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
@@ -351,6 +369,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         window?.title = tab.displayTitle
         SiteInfo.configure(securityButton, for: SiteInfo.security(of: tab))
         syncPopupButton()
+        syncBookmarkButton()
         let blocker = ContentBlocker.shared
         shieldLabel.stringValue = blocker.ruleList != nil ? "shield \(blocker.ruleCount)" : "shield off"
     }
@@ -433,6 +452,63 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         }
         siteInfoPopover = popover
         popover.show(relativeTo: securityButton.bounds, of: securityButton, preferredEdge: .minY)
+    }
+
+    // MARK: Bookmarks
+
+    /// The browser window the menus act on.
+    static var front: BrowserWindowController? {
+        NSApp.keyWindow?.windowController as? BrowserWindowController
+            ?? NSApp.mainWindow?.windowController as? BrowserWindowController
+            ?? (NSApp.delegate as? AppDelegate)?.windows.last { $0.window?.isVisible == true }
+    }
+
+    /// The page in this tab as a bookmark can hold it (nil: start page, not
+    /// http(s), or a crashed/blank tab).
+    /// While a load is in flight `webView.url` is already the address being
+    /// loaded; the page on screen is the committed one, so that is what ⌘D
+    /// saves (a stalled navigation to another site can't be bookmarked by
+    /// accident). Idle, `webView.url` also follows same-page pushState.
+    var bookmarkableURL: URL? {
+        guard let tab = current, !tab.showsStartPage else { return nil }
+        let url: URL?
+        if let wv = tab.liveWebView {
+            url = wv.isLoading ? tab.committedURL : wv.url
+        } else {
+            url = tab.url
+        }
+        return Bookmarks.canBookmark(url) ? url : nil
+    }
+
+    var currentBookmark: Bookmark? { BookmarkManager.shared.bookmark(for: bookmarkableURL) }
+
+    func syncBookmarkButton() {
+        let url = bookmarkableURL
+        bookmarkButton.isHidden = url == nil
+        let saved = url.flatMap { BookmarkManager.shared.bookmark(for: $0) } != nil
+        bookmarkButton.image = NSImage(systemSymbolName: saved ? "star.fill" : "star",
+                                       accessibilityDescription: saved ? "Edit Bookmark" : "Bookmark This Page")
+        bookmarkButton.contentTintColor = saved ? .controlAccentColor : nil
+        bookmarkButton.toolTip = saved ? "Edit Bookmark (⌘D)" : "Bookmark This Page (⌘D)"
+    }
+
+    /// ⌘D, the star, or the menu: saves the page at once and opens the
+    /// popover to rename or remove it (on a saved page: just the popover).
+    @objc func bookmarkPage(_ sender: Any?) {
+        guard let url = bookmarkableURL, let tab = current else { NSSound.beep(); return }
+        if let open = bookmarkPopover, open.popover.isShown { open.done(nil); return }
+        let existing = BookmarkManager.shared.bookmark(for: url)
+        guard let b = existing ?? BookmarkManager.shared.add(url, title: tab.title) else { NSSound.beep(); return }
+        syncBookmarkButton()
+        let pop = BookmarkPopover(bookmark: b, isNew: existing == nil)
+        bookmarkPopover = pop
+        pop.show(relativeTo: bookmarkButton)
+    }
+
+    /// ⌘-click on a bookmark: a new tab after this one, left in the background.
+    func openInBackgroundTab(_ url: URL) {
+        let at = (tabs.firstIndex { $0 === current } ?? tabs.count - 1) + 1
+        makeTab(selecting: false, at: at).load(url)
     }
 
     @objc func focusAddressBar(_ sender: Any?) { window?.makeFirstResponder(addressField) }
