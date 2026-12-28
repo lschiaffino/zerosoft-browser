@@ -5,8 +5,10 @@ import AppKit
 /// "Cancel" only through its key equivalent, which is now Return: this puts
 /// Escape back while the sheet is up.
 enum SheetKeys {
-    /// Escape ends `alert`'s sheet on `window` with `cancel`. Returns the
-    /// monitor: remove it in the sheet's completion handler.
+    /// Escape ends `alert`'s sheet on `window`, answering `cancel` (the
+    /// Cancel button's response; never the destructive one). Returns the
+    /// monitor: remove it in the sheet's completion handler. With the
+    /// window gone, a leftover monitor passes every event through.
     static func escapeCancels(_ alert: NSAlert, on window: NSWindow,
                               with cancel: NSApplication.ModalResponse = .alertSecondButtonReturn) -> Any? {
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak alert, weak window] e in
