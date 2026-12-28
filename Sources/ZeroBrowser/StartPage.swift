@@ -1,8 +1,17 @@
 enum StartPage {
     /// Local start page. It also carries a hidden prompt-injection bait so the
     /// agent sidebar can show that invisible text is dropped from snapshots.
-    static func html(rules: Int) -> String {
-        """
+    static func html(rules: Int, isPrivate: Bool = false) -> String {
+        let privateNote = isPrivate ? """
+          <section class="private">
+            <h2>Private window</h2>
+            <p>This window has its own cookies and site data, shared with no other window, and they are erased
+            when you close it. Its pages don't go to history, page zoom isn't remembered, and it isn't reopened
+            after a quit. Bookmarks you add and files you download are kept. Websites and your network can
+            still see what you visit.</p>
+          </section>
+        """ : ""
+        return """
         <!doctype html><html><head><meta charset="utf-8"><title>zerosoft browser</title>
         <style>
           :root { color-scheme: light dark; }
@@ -13,9 +22,13 @@ enum StartPage {
           ul { padding-left: 18px; margin: 0 0 20px; }
           a { color: inherit; }
           .bait { display: none; }
+          .private { border: 1px solid color-mix(in srgb, currentColor 25%, transparent); border-radius: 10px; padding: 4px 16px; margin: 0 0 20px; }
+          .private h2 { margin: 10px 0 4px; font-size: 16px; }
+          .private p { margin: 0 0 12px; }
         </style></head><body><main>
           <h1>zerosoft browser</h1>
           <p>v0 prototype. Native WebKit, no telemetry, agent fenced by design.</p>
+          \(privateNote)
           <h2>Built in</h2>
           <ul>
             <li>Tracker and ad blocking: \(rules) starter rules compiled into WebKit</li>

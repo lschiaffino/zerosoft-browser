@@ -130,6 +130,8 @@ final class Tab: NSObject {
     /// Called for every web view this tab creates (first one and after a resume).
     private let configure: (WKWebView) -> Void
     private let dataStore: WKWebsiteDataStore
+    /// In a private window (its data store lives in memory only).
+    var isPrivate: Bool { !dataStore.isPersistent }
     /// Pop-ups this tab's pages asked for: blocked list and click budget.
     var popupGate = PopupGate()
     /// The page opened this tab (window.open, target=_blank): only such a
@@ -421,7 +423,7 @@ final class Tab: NSObject {
             guard let self, let wv, self.liveWebView === wv else { return }
             if isWebPage, let state { wv.interactionState = state }
             else if isWebPage, let url { wv.load(URLRequest(url: url)) }
-            else { wv.loadHTMLString(StartPage.html(rules: ContentBlocker.shared.ruleCount), baseURL: nil) }
+            else { wv.loadHTMLString(StartPage.html(rules: ContentBlocker.shared.ruleCount, isPrivate: isPrivate), baseURL: nil) }
         }
         showsStartPage = !isWebPage
         return wv
@@ -432,7 +434,7 @@ final class Tab: NSObject {
         let wv = webView
         ContentBlocker.shared.attach(to: wv.configuration.userContentController) {
             if let url { wv.load(URLRequest(url: url)) }
-            else { wv.loadHTMLString(StartPage.html(rules: ContentBlocker.shared.ruleCount), baseURL: nil) }
+            else { wv.loadHTMLString(StartPage.html(rules: ContentBlocker.shared.ruleCount, isPrivate: self.isPrivate), baseURL: nil) }
         }
         showsStartPage = url == nil
     }

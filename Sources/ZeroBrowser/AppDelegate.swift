@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var hangTest: HangTest?
     var bookmarkTest: BookmarkTest?
     var zoomTest: ZoomTest?
+    var privateTest: PrivateTest?
 
     /// Back from ⌘H: front tabs whose process died meanwhile reload now.
     func applicationDidUnhide(_ notification: Notification) {
@@ -30,13 +31,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         TabSuspender.shared.start()
 
         let args = CommandLine.arguments
-        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test"].contains { args.contains($0) }
+        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test"].contains { args.contains($0) }
         // Partial files left by a crash or force-quit are never resumed: drop them.
         DownloadManager.cleanPartialFolder()
         if let d = args.firstIndex(of: "--downloads-dir"), d + 1 < args.count {
             DownloadManager.shared.folder = URL(fileURLWithPath: args[d + 1], isDirectory: true)
         }
         let sessionFile = args.firstIndex(of: "--session-file").flatMap { $0 + 1 < args.count ? URL(fileURLWithPath: args[$0 + 1]) : nil }
+        // The private test starts from empty throwaway files, never the real ones.
+        if args.contains("--private-test") {
+            let files = ["--session-file": SessionFile.defaultURL, "--history-file": HistoryManager.defaultURL, "--zoom-file": ZoomManager.defaultURL]
+            for (flag, real) in files {
+                guard let f = args.firstIndex(of: flag), f + 1 < args.count else { print("private-test: needs \(flag)"); exit(2) }
+                let given = URL(fileURLWithPath: args[f + 1])
+                guard given.standardizedFileURL.resolvingSymlinksInPath() != real.standardizedFileURL.resolvingSymlinksInPath() else {
+                    print("private-test: refusing to use the real \(flag.dropFirst(2))"); exit(2)
+                }
+                try? FileManager.default.removeItem(at: given)
+            }
+        }
         SessionManager.shared.windows = { [weak self] in self?.windows ?? [] }
         SessionManager.shared.configure(testMode: testMode, customFile: sessionFile)
         let historyFile = args.firstIndex(of: "--history-file").flatMap { $0 + 1 < args.count ? URL(fileURLWithPath: args[$0 + 1]) : nil }
@@ -127,6 +140,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             zoomTest = ZoomTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page, file: zoomFile)
             zoomTest?.hangURL = args.firstIndex(of: "--zoom-hang-url").flatMap { $0 + 1 < args.count ? URL(string: args[$0 + 1]) : nil }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.zoomTest?.run() }
+        } else if let i = args.firstIndex(of: "--private-test"), i + 2 < args.count, let page = URL(string: args[i + 2]),
+                  let sf = sessionFile, let zf = zoomFile {
+            let wc = BrowserWindowController(initialURL: nil)
+            show(wc)
+            privateTest = PrivateTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page, sessionFile: sf, zoomFile: zf)
+            // After the (empty) history file has loaded.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.privateTest?.run() }
         } else if let i = args.firstIndex(of: "--hang-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
             let wc = BrowserWindowController(initialURL: nil)
             windows.append(wc)
@@ -264,7 +284,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func newWindow(_ sender: Any?) { show(BrowserWindowController(initialURL: nil)) }
 
-    private func show(_ wc: BrowserWindowController) {
+    /// ⇧⌘N: a window with its own in-memory cookies and site data.
+    @objc func newPrivateWindow(_ sender: Any?) { show(BrowserWindowController(initialURL: nil, mode: .private)) }
+
+    func show(_ wc: BrowserWindowController) {
         // Closed windows are released, with their in-memory closed-tab history.
         wc.onClose = { [weak self] closed in self?.windows.removeAll { $0 === closed } }
         windows.append(wc)
@@ -289,6 +312,7 @@ enum MainMenu {
         let fileItem = NSMenuItem(); main.addItem(fileItem)
         let file = NSMenu(title: "File")
         file.addItem(withTitle: "New Window", action: #selector(AppDelegate.newWindow(_:)), keyEquivalent: "n")
+        file.addItem(withTitle: "New Private Window", action: #selector(AppDelegate.newPrivateWindow(_:)), keyEquivalent: "N")
         file.addItem(withTitle: "New Tab", action: #selector(BrowserWindowController.newTab(_:)), keyEquivalent: "t")
         file.addItem(withTitle: "Open Location…", action: #selector(BrowserWindowController.focusAddressBar(_:)), keyEquivalent: "l")
         file.addItem(withTitle: "Close Tab", action: #selector(BrowserWindowController.closeTab(_:)), keyEquivalent: "w")
