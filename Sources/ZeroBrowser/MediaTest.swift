@@ -184,10 +184,118 @@ final class MediaTest {
                                 waitForSheet { [self] sheet in
                                     check(sheet != nil, "a dismissed question isn't remembered as a refusal")
                                     if let sheet { button(sheet, "Don\u{2019}t Allow")?.performClick(nil) }
-                                    after(0.5) { [self] in finish() }
+                                    after(0.5) { [self] in step6() }
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: In use (CaptureIndicator.swift)
+
+    private func tabButton(_ tab: Tab?) -> NSButton? {
+        guard let tab, let i = controller.tabs.firstIndex(where: { $0 === tab }) else { return nil }
+        let b = controller.tabButtonsForTest
+        return b.indices.contains(i) ? b[i] : nil
+    }
+
+    private func item(_ title: String) -> CaptureMenuItem? {
+        controller.captureMenu().items.compactMap { $0 as? CaptureMenuItem }.first { $0.title == title }
+    }
+
+    /// The page captures camera and microphone (state injected: headless
+    /// WebKit never captures): tab mark, button, menu, pause per device.
+    private func step6() {
+        guard let main else { return finish() }
+        check(controller.captureButton.isHidden, "nothing captures: no button")
+        check(tabButton(main)?.image == nil, "nothing captures: no tab mark")
+        main.captureOverrideForTest = MediaCaptureStatus(camera: .active, microphone: .active)
+        main.onChange?()
+        after(0.3) { [self] in
+            check(!controller.captureButton.isHidden, "capturing: the address-bar button shows")
+            check(controller.captureButton.toolTip?.hasPrefix("Using your camera and microphone") == true,
+                  "the button says what is in use (\(controller.captureButton.toolTip ?? "-"))")
+            check(tabButton(main)?.image != nil, "capturing: the tab is marked")
+            check(tabButton(main)?.toolTip?.contains("Using your camera and microphone") == true, "the tab's tooltip says it")
+            let titles = controller.captureMenu().items.map(\.title)
+            check(titles == ["Pause Camera", "Pause Microphone", "", "Stop Using Camera and Microphone",
+                             "Stop and Don\u{2019}t Allow on \u{201C}\(pageSite)\u{201D}"], "the menu (\(titles))")
+            shoot(suffix: "-capture") { [self] in
+                guard let pause = item("Pause Camera") else { check(false, "Pause Camera item"); return finish() }
+                controller.captureMenuChose(pause)
+                after(0.3) { [self] in
+                    check(main.captureStatus == MediaCaptureStatus(camera: .paused, microphone: .active),
+                          "Pause Camera pauses only the camera")
+                    check(controller.captureButton.toolTip?.hasPrefix("Using your microphone; camera paused") == true,
+                          "the button says the camera is paused (\(controller.captureButton.toolTip ?? "-"))")
+                    check(item("Resume Camera") != nil, "the menu offers Resume Camera")
+                    step7()
+                }
+            }
+        }
+    }
+
+    /// A background tab that captures stays marked; the button follows the current tab.
+    private func step7() {
+        guard let main else { return finish() }
+        let other = controller.addTab(html: "<title>Other</title><p>other tab</p>")
+        after(0.5) { [self] in
+            check(controller.captureButton.isHidden, "another tab in front: the button hides")
+            check(tabButton(main)?.image != nil, "the background tab that captures stays marked")
+            shoot(suffix: "-background") { [self] in
+                controller.close(other, remember: false)
+                controller.select(main)
+                after(0.3) { [self] in
+                    guard let stop = item("Stop Using Camera and Microphone") else { check(false, "Stop item"); return finish() }
+                    controller.captureMenuChose(stop)
+                    after(0.3) { [self] in
+                        check(!main.captureStatus.isCapturing, "Stop: nothing captures")
+                        check(controller.captureButton.isHidden && tabButton(main)?.image == nil, "Stop: button and mark go away")
+                        check(controller.exceptions.media.allowedDevices(onTop: pageSite).contains(.camera),
+                              "Stop keeps the grant (until quit)")
+                        step8()
+                    }
+                }
+            }
+        }
+    }
+
+    /// Site Info lists the grant; Stop Allowing forgets it and stops capture.
+    private func step8() {
+        guard let main else { return finish() }
+        // The page stopped its tracks (idle) but still has the camera grant:
+        // WebKit's own grant for the page must be reset too.
+        main.captureOverrideForTest = .idle
+        main.onChange?()
+        var resets: [(Tab, CaptureState?, CaptureState?)] = []
+        MediaTestHooks.onSetCapture = { resets.append(($0, $1, $2)) }
+        controller.showSiteInfo(nil)
+        after(0.5) { [self] in
+            guard let (pop, _) = controller.siteInfoForCapture else {
+                check(false, "Site Info opens on the page"); return finish()
+            }
+            let labels = allViews(pop).compactMap { ($0 as? NSTextField)?.stringValue }
+            check(labels.contains("Camera: allowed until you quit."), "Site Info says the camera is allowed (\(labels))")
+            let stopAllowing = allViews(pop).compactMap { $0 as? NSButton }.first { $0.title == "Stop Allowing Camera" }
+            check(stopAllowing != nil, "Site Info offers Stop Allowing Camera")
+            shoot(suffix: "-siteinfo") { [self] in
+                stopAllowing?.performClick(nil)
+                after(0.5) { [self] in
+                    check(controller.exceptions.media.allowedDevices(onTop: pageSite).isEmpty, "Stop Allowing forgets the grant")
+                    check(resets.contains { $0.0 === main && $0.1 == CaptureState.none && $0.2 == CaptureState.none },
+                          "Stop Allowing stops capture in the site's tab even when idle (resets WebKit's grant)")
+                    MediaTestHooks.onSetCapture = nil
+                    check(controller.captureButton.isHidden, "and the button goes away")
+                    check(controller.siteInfoForCapture == nil, "and Site Info closes")
+                    main.captureOverrideForTest = nil
+                    ask("v4", "video")
+                    waitForSheet { [self] sheet in
+                        check(sheet != nil, "after Stop Allowing, the camera is asked again")
+                        if let sheet { button(sheet, "Don\u{2019}t Allow")?.performClick(nil) }
+                        after(0.5) { [self] in finish() }
                     }
                 }
             }

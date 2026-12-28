@@ -219,6 +219,8 @@ final class Tab: NSObject {
             wv.observe(\.url) { [weak self] _, _ in DispatchQueue.main.async { self?.onChange?() } },
             wv.observe(\.isLoading) { [weak self] _, _ in DispatchQueue.main.async { self?.onChange?() } },
             wv.observe(\.hasOnlySecureContent) { [weak self] _, _ in DispatchQueue.main.async { self?.onChange?() } },
+            wv.observe(\.cameraCaptureState) { [weak self] _, _ in DispatchQueue.main.async { self?.onChange?() } },
+            wv.observe(\.microphoneCaptureState) { [weak self] _, _ in DispatchQueue.main.async { self?.onChange?() } },
         ]
         configure(wv)
         return wv
@@ -332,10 +334,48 @@ final class Tab: NSObject {
     /// `hasOnlySecureContent` and `serverTrust` still describe this page.
     var committedURL: URL?
 
+    /// What the page captures now (camera / microphone), from WebKit.
+    var captureStatus: MediaCaptureStatus {
+        if MediaTestHooks.neverGrant, let captureOverrideForTest { return captureOverrideForTest }
+        guard let wv = liveWebView else { return .idle }
+        func map(_ s: WKMediaCaptureState) -> CaptureState {
+            switch s {
+            case .active: return .active
+            case .muted: return .paused
+            case .none: return .none
+            @unknown default: return .active   // unknown: show it, never hide a device in use
+            }
+        }
+        return MediaCaptureStatus(camera: map(wv.cameraCaptureState), microphone: map(wv.microphoneCaptureState))
+    }
+
+    /// Test aid (`--media-test`): headless WebKit never captures, so the
+    /// test sets the state WebKit would report; `setCapture` updates it.
+    /// Ignored unless the media test runs (`MediaTestHooks.neverGrant`).
+    var captureOverrideForTest: MediaCaptureStatus?
+
+    /// Pauses, resumes or stops capture (nil: leave that device alone).
+    func setCapture(camera: CaptureState?, microphone: CaptureState?) {
+        func map(_ s: CaptureState) -> WKMediaCaptureState {
+            switch s { case .active: return .active; case .paused: return .muted; case .none: return .none }
+        }
+        MediaTestHooks.onSetCapture?(self, camera, microphone)
+        if MediaTestHooks.neverGrant, var o = captureOverrideForTest {
+            if let camera { o.camera = camera }
+            if let microphone { o.microphone = microphone }
+            captureOverrideForTest = o
+            onChange?()
+            return
+        }
+        guard let wv = liveWebView else { return }
+        if let camera { wv.setCameraCaptureState(map(camera)) }
+        if let microphone { wv.setMicrophoneCaptureState(map(microphone)) }
+    }
+
     /// Snapshot for `SuspensionPolicy`. Camera/mic capture counts as media.
     func activity(id: Int, isCurrent: Bool) -> TabActivity {
         let wv = liveWebView
-        let capturing = wv.map { $0.cameraCaptureState != .none || $0.microphoneCaptureState != .none } ?? false
+        let capturing = captureStatus.isCapturing
         // Opener and popup talk to each other (OAuth): both stay awake.
         let now = Date()
         func live(_ t: Tab) -> Bool { t.liveWebView != nil && (t.linkedUntil.map { $0 > now } ?? false) }
