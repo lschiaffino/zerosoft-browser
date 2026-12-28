@@ -1,4 +1,5 @@
 import AppKit
+import WebKit
 import BrowserCore
 
 /// Local browsing history (address bar suggestions, History menu).
@@ -267,22 +268,66 @@ final class HistoryMenu: NSObject, NSMenuDelegate {
     @objc func clearHistory(_ sender: Any?) {
         let alert = NSAlert()
         alert.messageText = "Clear History"
-        alert.informativeText = "Removes the pages you visited from this Mac's history and address bar suggestions, and the zoom you set on those sites. Open tabs, cookies and website data are not affected."
+        alert.informativeText = "Removes the pages you visited from this Mac's history and address bar suggestions, and the zoom you set on those sites. Open tabs are not affected, and you stay signed in to sites unless you also clear their data."
         let range = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 220, height: 26), pullsDown: false)
         range.addItems(withTitles: ["the last hour", "today", "today and yesterday", "all history"])
         range.selectItem(at: 3)
-        alert.accessoryView = range
-        alert.addButton(withTitle: "Clear History")
+        // Off by default: clearing history never signs you out by surprise
+        // (Safari's Clear History always does, unless you hold ⌥).
+        // From a private window, say whose data it is: the normal windows'
+        // (a private window's own data goes when it closes).
+        let fromPrivate = (BrowserWindowController.front?.isPrivate) == true
+        let title = fromPrivate ? "Also clear normal windows' cookies and website data"
+                                : "Also clear cookies and website data"
+        let clearButton = alert.addButton(withTitle: "Clear History")
         alert.addButton(withTitle: "Cancel")
-        let apply = { (response: NSApplication.ModalResponse) in
+        let data = ActionButton(title: title) {}
+        data.setButtonType(.switch)
+        data.bezelStyle = .regularSquare
+        data.controlSize = .regular
+        data.state = .off
+        data.setAccessibilityIdentifier("clearWebsiteData")
+        // Checked, the action signs you out: the button says it's destructive.
+        data.onPress { [weak data, weak clearButton] in clearButton?.hasDestructiveAction = data?.state == .on }
+        let note = NSTextField(labelWithString: "Signs you out of the sites it clears.")
+        note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        note.textColor = .secondaryLabelColor
+        let indented = NSStackView(views: [note])
+        indented.edgeInsets = NSEdgeInsets(top: 0, left: 20, bottom: 0, right: 0)
+        let box = NSStackView(views: [range, data, indented])
+        box.orientation = .vertical
+        box.alignment = .leading
+        box.spacing = 6
+        box.setCustomSpacing(10, after: range)
+        box.frame = NSRect(x: 0, y: 0, width: 340, height: 78)
+        alert.accessoryView = box
+        alertForTest = alert
+        let apply = { [weak self] (response: NSApplication.ModalResponse) in
+            self?.alertForTest = nil
             guard response == .alertFirstButtonReturn else { return }
-            HistoryManager.shared.clear(since: Self.start(ofRange: range.indexOfSelectedItem, now: Date()))
+            Self.clear(since: Self.start(ofRange: range.indexOfSelectedItem, now: Date()), websiteData: data.state == .on)
         }
-        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+        // A browser window even when the app isn't active (a sheet, not an
+        // app-modal alert that blocks every window).
+        if let window = NSApp.keyWindow ?? NSApp.mainWindow ?? BrowserWindowController.front?.window {
             alert.beginSheetModal(for: window, completionHandler: apply)
         } else {
             apply(alert.runModal())
         }
+    }
+
+    /// Test aid: the Clear History question on screen.
+    var alertForTest: NSAlert?
+    /// The store whose data Clear History may also clear: the normal
+    /// windows' one. Private windows keep theirs only while open. Tests point
+    /// it at a throwaway store.
+    static var websiteDataStore: () -> WKWebsiteDataStore = { .default() }
+
+    /// What "Clear History" does once confirmed.
+    static func clear(since date: Date?, websiteData: Bool, completion: @escaping () -> Void = {}) {
+        HistoryManager.shared.clear(since: date)
+        guard websiteData else { completion(); return }
+        SiteDataManager.clear(since: date, in: websiteDataStore(), completion: completion)
     }
 
     /// 0 last hour, 1 today, 2 today and yesterday, else nil (all).

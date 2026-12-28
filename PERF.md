@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-28 | cookies and site data: clear per site, Clear History option (1 tab: median of 5; swap ~10 GB) | 79.0 | 202.6 | n/a | 260 | 704 |
 | 2026-12-28 | bookmarks bar (hidden, the default) | 79.2 | 202.4 | n/a | 256 | 691 |
 | 2026-12-28 | camera/microphone in-use indicator | 78.9 | 201.8 | n/a | 258 | 721 |
 | 2026-12-28 | camera/microphone permission (#29) | 79.3 | 202.6 | n/a | 268 | 760 (busy machine) |

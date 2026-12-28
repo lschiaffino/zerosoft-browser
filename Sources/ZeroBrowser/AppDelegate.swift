@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var bookmarkTest: BookmarkTest?
     var zoomTest: ZoomTest?
     var privateTest: PrivateTest?
+    var siteDataTest: SiteDataTest?
 
     /// Back from ⌘H: front tabs whose process died meanwhile reload now.
     func applicationDidUnhide(_ notification: Notification) {
@@ -32,7 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         TabSuspender.shared.start()
 
         let args = CommandLine.arguments
-        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test"].contains { args.contains($0) }
+        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test", "--sitedata-test"].contains { args.contains($0) }
         // Partial files left by a crash or force-quit are never resumed: drop them.
         DownloadManager.cleanPartialFolder()
         if let d = args.firstIndex(of: "--downloads-dir"), d + 1 < args.count {
@@ -74,6 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         BookmarkManager.shared.configure(testMode: testMode, customFile: bookmarksFile)
         BookmarksBarSetting.persists = !testMode
+        SiteDataManager.allowsDefaultStore = !testMode
         let zoomFile = args.firstIndex(of: "--zoom-file").flatMap { $0 + 1 < args.count ? URL(fileURLWithPath: args[$0 + 1]) : nil }
         if let zoomFile, zoomFile.standardizedFileURL.resolvingSymlinksInPath() == ZoomManager.defaultURL.standardizedFileURL.resolvingSymlinksInPath() {
             print("refusing to use the real zoom file in a test"); exit(2)
@@ -156,6 +158,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             privateTest = PrivateTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page, sessionFile: sf, zoomFile: zf)
             // Start page up; the test itself waits for history to load.
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.privateTest?.run() }
+        } else if let i = args.firstIndex(of: "--sitedata-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
+            // Its own private window only: no normal window, no real cookies.
+            siteDataTest = SiteDataTest(output: URL(fileURLWithPath: args[i + 1]), page: page)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.siteDataTest?.run() }
         } else if let i = args.firstIndex(of: "--hang-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
             let wc = BrowserWindowController(initialURL: nil)
             windows.append(wc)
