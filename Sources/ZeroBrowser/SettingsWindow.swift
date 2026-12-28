@@ -279,15 +279,9 @@ final class PrivacySettingsPane: NSViewController {
         off.hasDestructiveAction = true
         let cancel = alert.addButton(withTitle: "Cancel")
         historyAlert = alert
-        // Return is Cancel, so Cancel can't also hold Escape: a monitor
-        // gives Escape back to it while the sheet is up.
-        let escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak alert, weak window] e in
-            guard e.keyCode == 53, let sheet = alert?.window, sheet.isVisible, NSApp.keyWindow === sheet || e.window === sheet else { return e }
-            window?.endSheet(sheet, returnCode: .alertSecondButtonReturn)
-            return nil
-        }
+        let escape = SheetKeys.escapeCancels(alert, on: window)
         alert.beginSheetModal(for: window) { [weak self] response in
-            if let escape { NSEvent.removeMonitor(escape) }
+            SheetKeys.remove(escape)
             self?.historyAlert = nil
             guard response == .alertFirstButtonReturn else { return }
             self?.setHistory(false)
