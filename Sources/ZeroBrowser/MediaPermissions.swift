@@ -8,6 +8,7 @@ import WebKit
 enum MediaTestHooks {
     static var onDecision: ((_ decision: String, _ frameSite: String, _ kind: String) -> Void)?
     static var neverGrant = false
+    static var assumeActive = false
 }
 
 extension BrowserWindowController {
@@ -26,7 +27,10 @@ extension BrowserWindowController {
         case .cameraAndMicrophone: kind = .cameraAndMicrophone
         @unknown default: kind = .cameraAndMicrophone
         }
-        handleMediaRequest(in: webView, scheme: origin.protocol, host: origin.host, port: origin.port, kind: kind,
+        // The asking frame's own origin (not the top page's): an embedded
+        // widget must be named and keyed as itself.
+        let o = frame.securityOrigin
+        handleMediaRequest(in: webView, scheme: o.protocol, host: o.host, port: o.port, kind: kind,
                            decisionHandler: decisionHandler)
     }
 
@@ -41,6 +45,7 @@ extension BrowserWindowController {
         }
         guard let window, let tab = tabs.first(where: { $0.liveWebView === webView }) else { finish(false, "deny:noTab"); return }
         let topSite = MediaSite.key(tab.committedURL)
+        tab.media.enter(top: topSite)
         let decision = MediaPermissionPolicy.decide(
             frameScheme: scheme, frameSite: frameSite, topSite: topSite, kind: kind,
             isFrontTab: tab === current && window.isVisible && !window.isMiniaturized,
@@ -63,12 +68,12 @@ extension BrowserWindowController {
         // land as the sheet appears can't grant it. Allow starts disabled.
         let deny = alert.addButton(withTitle: "Don\u{2019}t Allow")
         let allow = alert.addButton(withTitle: "Allow")
-        allow.isEnabled = false
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.mediaAllowDelay) { allow.isEnabled = true }
+        let arming = MediaAllowArming(button: allow, window: window)
         let store = exceptions
         let state = PageDialogState(tab: tab, sheet: alert.window)
         pageDialog = state
         alert.beginSheetModal(for: window) { [weak self, weak tab] response in
+            arming.stop()
             if let self, self.pageDialog === state { self.pageDialog = nil }
             switch response {
             case .alertSecondButtonReturn:
@@ -89,4 +94,43 @@ extension BrowserWindowController {
     }
 
     static let mediaAllowDelay: TimeInterval = 0.75
+}
+
+/// Keeps a sheet's Allow button disabled until the browser has been the
+/// active app, with no click or key press, for `mediaAllowDelay`. A sheet
+/// that came up behind another app, or under a page that keeps you clicking
+/// the same spot, is never armed when the click lands.
+final class MediaAllowArming {
+    private weak var button: NSButton?
+    private var timer: Timer?
+    private var monitor: Any?
+    private var calmSince: Date?
+
+    init(button: NSButton, window: NSWindow) {
+        self.button = button
+        button.isEnabled = false
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] e in
+            if let self, self.button?.isEnabled == false { self.calmSince = nil }
+            return e
+        }
+        let t = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in self?.tick() }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+        tick()
+    }
+
+    private func tick() {
+        guard let button, !button.isEnabled else { return stop() }
+        // Test sessions have no active app; MediaTestHooks.assumeActive stands in.
+        guard NSApp.isActive || MediaTestHooks.assumeActive else { calmSince = nil; return }
+        let since = calmSince ?? Date()
+        calmSince = since
+        if Date().timeIntervalSince(since) >= BrowserWindowController.mediaAllowDelay { button.isEnabled = true; stop() }
+    }
+
+    func stop() {
+        timer?.invalidate(); timer = nil
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+    }
 }

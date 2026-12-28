@@ -44,10 +44,12 @@ public enum MediaSite {
     public static func key(scheme: String?, host: String?, port: Int?) -> String {
         var h = (host ?? "").lowercased()
         while h.hasSuffix(".") { h.removeLast() }
+        // WebKit's origins and URL.host disagree on IPv6 brackets.
+        if h.hasPrefix("["), h.hasSuffix("]") { h = String(h.dropFirst().dropLast()) }
         guard !h.isEmpty else { return "" }
         let s = (scheme ?? "").lowercased()
         if let port, port > 0, !(s == "https" && port == 443), !(s == "http" && port == 80) {
-            return h.contains(":") && !h.hasPrefix("[") ? "[\(h)]:\(port)" : "\(h):\(port)"
+            return h.contains(":") ? "[\(h)]:\(port)" : "\(h):\(port)"
         }
         return h
     }
@@ -93,12 +95,20 @@ public struct MediaConsent: Sendable {
 }
 
 /// One tab's refusals and question count, reset when you type an address.
+/// The count is per top site too: questions spent on one site don't
+/// silence a call site you click through to later in the same tab.
 public struct MediaTabState: Sendable {
     public static let maxQuestionsPerPage = 3
     public private(set) var questionsThisPage = 0
+    private var countedSite = ""
     private var refused: [String: Set<MediaDevice>] = [:]
 
     public init() {}
+
+    /// Call before deciding: a new top site starts a new count (refusals stay).
+    public mutating func enter(top: String) {
+        if top != countedSite { countedSite = top; questionsThisPage = 0 }
+    }
 
     public mutating func didAsk() { questionsThisPage += 1 }
 
@@ -133,14 +143,22 @@ public enum MediaPermissionPolicy {
                               isFrontTab: Bool, busy: Bool, consent: MediaConsent, tab: MediaTabState) -> Decision {
         guard !frameSite.isEmpty, !topSite.isEmpty else { return .deny(.noSite) }
         let scheme = (frameScheme ?? "").lowercased()
-        let host = hostPart(frameSite)
-        guard scheme == "https" || (scheme == "http" && HTTPSOnlyPolicy.isLocal(host)) else { return .deny(.notSecure) }
+        guard scheme == "https" || (scheme == "http" && isLoopback(hostPart(frameSite))) else { return .deny(.notSecure) }
         guard isFrontTab else { return .deny(.backgroundTab) }
         if consent.isAllowed(frame: frameSite, top: topSite, kind: kind) { return .grant }
         if tab.wasRefused(frame: frameSite, top: topSite, kind: kind) { return .deny(.refusedBefore) }
         guard !busy else { return .deny(.busy) }
         guard tab.questionsThisPage < MediaTabState.maxQuestionsPerPage else { return .deny(.tooManyQuestions) }
         return .ask
+    }
+
+    /// Plain http counts as secure only on this Mac (what browsers treat as
+    /// a secure context): not .local or LAN names, which anyone on the
+    /// network can answer for.
+    static func isLoopback(_ host: String) -> Bool {
+        if host == "localhost" || host.hasSuffix(".localhost") || host == "::1" { return true }
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        return parts.count == 4 && parts[0] == "127" && parts.allSatisfy { UInt8($0) != nil }
     }
 
     /// The host of a site key, without the port.

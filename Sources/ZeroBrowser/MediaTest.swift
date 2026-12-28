@@ -41,6 +41,7 @@ final class MediaTest {
     func run() {
         setvbuf(stdout, nil, _IOLBF, 0)
         MediaTestHooks.neverGrant = true
+        print("media-test: app active \(NSApp.isActive)")
         MediaTestHooks.onDecision = { [weak self] d, site, kind in
             print("media-test: decision \(d) \(site) \(kind)")
             self?.decisions.append((d, site, kind))
@@ -105,20 +106,28 @@ final class MediaTest {
             check(title.hasSuffix("to use your camera?"), "camera question after a microphone refusal (\(title))")
             after(BrowserWindowController.mediaAllowDelay + 0.3) { [self] in
                 let allow = button(sheet, "Allow")
-                check(allow?.isEnabled == true, "Allow is enabled after the delay")
-                allow?.performClick(nil)
-                after(0.5) { [self] in
-                    check(decisions.last?.decision == "grant:asked", "Allow: granted (\(decisions.last?.decision ?? "-"))")
-                    ask("v2", "video")
-                    noSheet { [self] in
-                        check(decisions.last?.decision == "grant:remembered", "the camera grant is remembered, no second sheet")
-                        ask("b1", "both")
-                        noSheet { [self] in
-                            check(decisions.last?.decision == "deny:refusedBefore", "camera+microphone: refused (the microphone was refused) (\(decisions.last?.decision ?? "-"))")
-                            step4()
-                        }
-                    }
+                if !NSApp.isActive {
+                    check(allow?.isEnabled == false, "Allow stays disabled while the browser isn't the active app")
                 }
+                MediaTestHooks.assumeActive = true
+                after(BrowserWindowController.mediaAllowDelay + 0.3) { [self] in
+                    check(allow?.isEnabled == true, "Allow is enabled once the browser has been active for the delay")
+                    allow?.performClick(nil)
+                    after(0.5) { [self] in step3b() }
+                }
+            }
+        }
+    }
+
+    private func step3b() {
+        check(decisions.last?.decision == "grant:asked", "Allow: granted (\(decisions.last?.decision ?? "-"))")
+        ask("v2", "video")
+        noSheet { [self] in
+            check(decisions.last?.decision == "grant:remembered", "the camera grant is remembered, no second sheet")
+            ask("b1", "both")
+            noSheet { [self] in
+                check(decisions.last?.decision == "deny:refusedBefore", "camera+microphone: refused (the microphone was refused) (\(decisions.last?.decision ?? "-"))")
+                step4()
             }
         }
     }

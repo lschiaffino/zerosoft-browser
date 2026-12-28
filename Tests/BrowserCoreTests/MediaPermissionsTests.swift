@@ -16,6 +16,10 @@ import Testing
         #expect(MediaSite.key(URL(string: "http://localhost:3000/")) == "localhost:3000")
         #expect(MediaSite.key(scheme: "http", host: "localhost", port: 80) == "localhost")
         #expect(MediaSite.key(scheme: "https", host: "::1", port: 8443) == "[::1]:8443")
+        // WebKit's origin says "[::1]", URL.host says "::1": one key.
+        #expect(MediaSite.key(scheme: "http", host: "[::1]", port: 3000) == "[::1]:3000")
+        #expect(MediaSite.key(scheme: "https", host: "[::1]", port: 443) == "::1")
+        #expect(MediaSite.key(URL(string: "https://[::1]/")) == MediaSite.key(scheme: "https", host: "[::1]", port: 0))
         #expect(MediaSite.key(scheme: "https", host: "", port: 443) == "")
         #expect(MediaSite.key(nil) == "")
     }
@@ -35,6 +39,12 @@ import Testing
         #expect(decide(scheme: "file") == .deny(.notSecure))
         // A public host on a port isn't local because of the port.
         #expect(decide(scheme: "http", frame: "evil.test:8080", top: "evil.test:8080") == .deny(.notSecure))
+        // Only this Mac counts as secure over http, not names the LAN answers for.
+        #expect(decide(scheme: "http", frame: "printer.local", top: "printer.local") == .deny(.notSecure))
+        #expect(decide(scheme: "http", frame: "192.168.1.5:8080", top: "192.168.1.5:8080") == .deny(.notSecure))
+        #expect(decide(scheme: "http", frame: "127.0.0.1:8080", top: "127.0.0.1:8080") == .ask)
+        #expect(decide(scheme: "http", frame: "app.localhost", top: "app.localhost") == .ask)
+        #expect(decide(scheme: "http", frame: "127.evil.test", top: "127.evil.test") == .deny(.notSecure))
     }
 
     @Test func grantIsPerDeviceAndPerPair() {
@@ -79,6 +89,16 @@ import Testing
         var c = MediaConsent()
         c.allow(frame: "meet.test", top: "meet.test", kind: .camera)
         #expect(decide(consent: c, tab: t) == .grant, "a grant still works after the budget is used up")
+        // Same site: the count stays. Another site in the same tab: a new count.
+        var u = MediaTabState()
+        u.enter(top: "a.test")
+        for _ in 0..<MediaTabState.maxQuestionsPerPage { u.didAsk() }
+        u.enter(top: "a.test")
+        #expect(u.questionsThisPage == MediaTabState.maxQuestionsPerPage)
+        u.refuse(frame: "a.test", top: "a.test", kind: .camera)
+        u.enter(top: "call.test")
+        #expect(u.questionsThisPage == 0)
+        #expect(u.wasRefused(frame: "a.test", top: "a.test", kind: .camera), "refusals survive a site change")
     }
 
     @Test func revokeOnTop() {

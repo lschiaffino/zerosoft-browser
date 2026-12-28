@@ -227,10 +227,16 @@ Swift + AppKit + WKWebView. Private repo, not released.
   or key the page times can't grant it. Each device is its own answer
   (allowing the camera doesn't allow the microphone). A refusal holds for the
   tab until you type an address, and a page gets at most 3 questions until
-  then. Allow lasts until quit, in memory; private windows start with no grants
-  and keep their own. Frames without a host and non-secure frames are refused.
-  macOS still asks once for the app itself. Not yet: an in-use indicator with a
-  one-click stop, and revoking from Site Info.
+  then (per site). Allow lasts until quit, in memory; private windows start with no grants
+  and keep their own. Frames without a host, and plain http other than this
+  Mac (localhost, 127.x, ::1), are refused. Allow stays disabled until the
+  browser has been the active app for 0.75 s with no click or key press, so a
+  sheet that came up behind another app, or under a page that keeps you
+  clicking, is never armed when your click lands. A tab's 3 questions are
+  counted per site. macOS asks too: until the browser ships as a signed .app
+  with a bundle id, macOS files that answer under whatever launched it (e.g.
+  Terminal) or this exact build. Not yet: an in-use indicator with a one-click
+  stop, and revoking from Site Info.
 - Built-in tracker/ad blocking: a starter list compiled to `WKContentRuleList`
   (runs inside WebKit; first page load waits for the rules)
 - Agent sidebar (⌘E): reads a snapshot of the current tab from an isolated
