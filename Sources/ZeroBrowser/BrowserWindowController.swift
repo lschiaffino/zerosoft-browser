@@ -26,6 +26,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     deinit {
         if let downloadsObserver { NotificationCenter.default.removeObserver(downloadsObserver) }
         if let bookmarksObserver { NotificationCenter.default.removeObserver(bookmarksObserver) }
+        if let zoomObserver { NotificationCenter.default.removeObserver(zoomObserver) }
     }
     /// Test aid (in-app screenshots): the open downloads popover and its button.
     var downloadsForCapture: (NSView, NSView)? {
@@ -36,6 +37,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// Star at the end of the address bar: filled when this page is bookmarked (⌘D).
     let bookmarkButton = BrowserWindowController.iconButton("star", "Bookmark This Page (⌘D)")
     private var bookmarkPopover: BookmarkPopover?
+    /// "125%" before the star when the page isn't at 100%; click for 100%.
+    let zoomButton = NSButton(title: "", target: nil, action: nil)
+    private var zoomObserver: NSObjectProtocol?
     private var bookmarksObserver: NSObjectProtocol?
     /// Test aid (in-app screenshots, --bookmark-test): the open popover.
     var bookmarkPopoverForTest: BookmarkPopover? { bookmarkPopover?.popover.isShown == true ? bookmarkPopover : nil }
@@ -142,6 +146,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         bookmarksObserver = NotificationCenter.default.addObserver(forName: BookmarkManager.didChange, object: nil, queue: .main) { [weak self] _ in
             self?.syncBookmarkButton()
         }
+        zoomButton.bezelStyle = .texturedRounded
+        zoomButton.isBordered = false
+        zoomButton.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        zoomButton.contentTintColor = .secondaryLabelColor
+        zoomButton.target = self; zoomButton.action = #selector(actualSize(_:))
+        zoomButton.setContentHuggingPriority(.required, for: .horizontal)
+        zoomButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        zoomButton.isHidden = true
+        zoomObserver = NotificationCenter.default.addObserver(forName: ZoomManager.didChange, object: nil, queue: .main) { [weak self] _ in
+            self?.zoomChanged()
+        }
         downloadsButton.isHidden = DownloadManager.shared.items.isEmpty
         downloadsObserver = NotificationCenter.default.addObserver(forName: DownloadManager.didChange, object: nil, queue: .main) { [weak self] _ in
             self?.downloadsButton.isHidden = DownloadManager.shared.items.isEmpty
@@ -178,7 +193,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         tabRow.spacing = 6
         tabRow.edgeInsets = NSEdgeInsets(top: 0, left: 78, bottom: 0, right: 10)
 
-        let toolbar = NSStackView(views: [backButton, forwardButton, reloadButton, securityButton, addressField, bookmarkButton, popupButton, shieldLabel, downloadsButton, agentButton])
+        let toolbar = NSStackView(views: [backButton, forwardButton, reloadButton, securityButton, addressField, zoomButton, bookmarkButton, popupButton, shieldLabel, downloadsButton, agentButton])
         toolbar.orientation = .horizontal
         toolbar.spacing = 8
         toolbar.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
@@ -295,6 +310,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         tab.flushSuppressedDialogs()
         tab.markActive()
         let wv = tab.webView // resumes a suspended tab
+        ZoomManager.shared.apply(to: tab) // its site's zoom may have changed meanwhile
         wv.translatesAutoresizingMaskIntoConstraints = false
         webContainer.addSubview(wv)
         NSLayoutConstraint.activate([
@@ -370,6 +386,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         SiteInfo.configure(securityButton, for: SiteInfo.security(of: tab))
         syncPopupButton()
         syncBookmarkButton()
+        syncZoomButton()
         let blocker = ContentBlocker.shared
         shieldLabel.stringValue = blocker.ruleList != nil ? "shield \(blocker.ruleCount)" : "shield off"
     }
@@ -506,6 +523,35 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     }
 
     /// ⌘-click on a bookmark: a new tab after this one, left in the background.
+    // MARK: Zoom
+
+    @objc func zoomIn(_ sender: Any?) { zoom(.zoomIn) }
+    @objc func zoomOut(_ sender: Any?) { zoom(.zoomOut) }
+    @objc func actualSize(_ sender: Any?) { zoom(.actualSize) }
+
+    func zoom(_ key: ZoomKey) {
+        guard let tab = current else { return }
+        ZoomManager.shared.zoom(key, in: tab)
+        zoomChanged()
+    }
+
+    private func zoomChanged() {
+        syncZoomButton()
+        // Highlights are in view coordinates: recount at the new size.
+        if isFindOpen { runFind(findBar.field.stringValue, reveal: false) }
+    }
+
+    func syncZoomButton() {
+        let f = current?.liveWebView?.pageZoom ?? 1
+        let hide = current == nil || SiteZoom.isDefault(f)
+        zoomButton.isHidden = hide
+        guard !hide else { return }
+        let pct = SiteZoom.percent(f)
+        zoomButton.title = pct
+        zoomButton.toolTip = "Zoom \(pct). Click for Actual Size (⌘0)"
+        zoomButton.setAccessibilityLabel("Zoom \(pct), reset to actual size")
+    }
+
     func openInBackgroundTab(_ url: URL) {
         let at = (tabs.firstIndex { $0 === current } ?? tabs.count - 1) + 1
         makeTab(selecting: false, at: at).load(url)
@@ -975,6 +1021,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard let tab = tabs.first(where: { $0.liveWebView === webView }) else { return }
         tab.committedURL = webView.url
+        ZoomManager.shared.pageCommitted(in: tab)
         // A new page is up: crash panel, pending reload and fallbacks go.
         let hadPanel = tab.crashNotice != nil
         tab.pageCommitted()

@@ -182,6 +182,23 @@ Swift + AppKit + WKWebView. Private repo, not released.
   No sync, no favicon fetching, no account. A corrupt file is set aside and
   never overwritten; if it can't be moved or read, bookmarks stay in memory
   for that session instead of replacing it.
+- Page zoom: ⌘+ (or ⌘=), ⌘−, ⌘0 and View → Zoom In / Zoom Out / Actual
+  Size, in Chrome's steps from 50% to 300%. The zoom is remembered per site
+  (host without "www.", port kept) and every open tab on that site follows.
+  When a page isn't at 100% the address bar shows the percentage before the
+  star; click it for Actual Size. The shortcuts are handled before the page,
+  so a page can't block zooming or see the keys. Zoom belongs to the page on
+  screen: ⌘+ while a link to another site is still loading is not filed
+  under the site that hasn't answered. The list of zoomed sites is browsing
+  history, so it is treated as history (Chrome and Firefox keep it in site
+  settings that survive clearing history): Clear History clears it for the
+  same range, forgetting a site's last page in the suggestions (⇧⌫) forgets
+  its zoom, a site not visited for 90 days is forgotten like its pages, and
+  with history off it is kept in memory only. At most 1,000
+  sites, in `zoom.json` (0600) in `~/Library/Application Support/ZeroBrowser`.
+  The start page and other pages without a site zoom for that tab only and
+  are never saved. Like every browser, a zoomed page can tell from
+  `devicePixelRatio` and its narrower layout.
 - Built-in tracker/ad blocking: a starter list compiled to `WKContentRuleList`
   (runs inside WebKit; first page load waits for the rules)
 - Agent sidebar (⌘E): reads a snapshot of the current tab from an isolated
@@ -224,6 +241,9 @@ python3 -m http.server 8791 --bind 127.0.0.1 --directory Tests/HangPages   # in 
 .build/debug/ZeroBrowser --hang-test out.png http://127.0.0.1:8791/index.html   # frozen pages: bar, Wait, Stop Page, ⌘R, shared popup process
 python3 -m http.server 8791 --bind 127.0.0.1 --directory Tests/BookmarkPages   # in another terminal
 .build/debug/ZeroBrowser --bookmarks-file /tmp/b.json --bookmark-test out.png http://127.0.0.1:8791/index.html   # ⌘D, star, popover, menu, file
+python3 -m http.server 8793 --bind 127.0.0.1 --directory Tests/ZoomPages   # in another terminal
+nc -lk 8794   # in another terminal: accepts and never answers (a load that stays pending)
+.build/debug/ZeroBrowser --history-file /tmp/h.json --zoom-file /tmp/z.json --zoom-hang-url http://127.0.0.1:8794/ --zoom-test out.png http://127.0.0.1:8793/index.html   # zoom keys, per-site, badge, file, Clear History
 ```
 
 ## Prompt-injection suite
