@@ -75,6 +75,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// Camera / microphone in use by the current tab (CaptureIndicator.swift).
     let captureButton = NSButton(title: "", target: nil, action: nil)
     private let shieldLabel = NSTextField(labelWithString: "")
+    /// Bookmarks bar under the toolbar (⇧⌘B, BookmarksBarView.swift).
+    let bookmarksBar = BookmarksBarView()
+    private var bookmarksBarHeight: NSLayoutConstraint?
+    private var bookmarksBarObserver: NSObjectProtocol?
     private let tabStrip = NSStackView()
     let webContainer = NSView()
     private let split = NSSplitView()
@@ -172,6 +176,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         bookmarkButton.isHidden = true
         bookmarksObserver = NotificationCenter.default.addObserver(forName: BookmarkManager.didChange, object: nil, queue: .main) { [weak self] _ in
             self?.syncBookmarkButton()
+            if self?.bookmarksBar.isHidden == false { self?.bookmarksBar.reload() }
+        }
+        bookmarksBarObserver = NotificationCenter.default.addObserver(forName: BookmarksBarSetting.didChange, object: nil, queue: .main) { [weak self] _ in
+            self?.syncBookmarksBar()
+        }
+        bookmarksBar.onOpen = { [weak self] b, background in
+            guard let self, let url = URL(string: b.url) else { return }
+            if background { self.openInBackgroundTab(url) } else { self.open(url, typed: true) }
         }
         zoomButton.bezelStyle = .texturedRounded
         zoomButton.isBordered = false
@@ -264,7 +276,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         findBar.isHidden = true
         findBarHeight = findBar.heightAnchor.constraint(equalToConstant: 0)
 
-        for v in [tabRow, toolbar, findBar, split] as [NSView] {
+        bookmarksBarHeight = bookmarksBar.heightAnchor.constraint(equalToConstant: 0)
+        for v in [tabRow, toolbar, bookmarksBar, findBar, split] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(v)
         }
@@ -284,7 +297,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             line.topAnchor.constraint(equalTo: toolbar.bottomAnchor, constant: 6),
             line.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             line.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            findBar.topAnchor.constraint(equalTo: line.bottomAnchor),
+            bookmarksBar.topAnchor.constraint(equalTo: line.bottomAnchor),
+            bookmarksBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            bookmarksBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            bookmarksBarHeight!,
+            findBar.topAnchor.constraint(equalTo: bookmarksBar.bottomAnchor),
             findBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             findBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             findBarHeight!,
@@ -294,7 +311,19 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             split.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             sidebar.view.widthAnchor.constraint(greaterThanOrEqualToConstant: 300),
         ])
+        syncBookmarksBar()
     }
+
+    /// Shows or hides the bar to match the setting (every window follows it).
+    func syncBookmarksBar() {
+        let shown = BookmarksBarSetting.isShown
+        bookmarksBar.isHidden = !shown
+        bookmarksBarHeight?.constant = shown ? BookmarksBarView.height : 0
+        if shown { bookmarksBar.reload() }
+    }
+
+    /// ⇧⌘B and View ▸ Show/Hide Bookmarks Bar.
+    @objc func toggleBookmarksBar(_ sender: Any?) { BookmarksBarSetting.isShown.toggle() }
 
     // MARK: Tabs
 
