@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-28 | background hang probe (#23), median of 5 | 78.7 | 204.2 | n/a | 280 (5-tab runs: 260) | 461 |
 | 2026-12-28 | page zoom (#22), median of 5 (main same session: 78.3 / 203.7 / 265 / 445) | 77.8 | 203.7 | n/a | 261 (5-tab runs: 263) | 481 |
 | 2026-12-28 | bookmark suggestions (#21), median of 5 | 77.1 | 203.9 | n/a | 261 (5-tab runs: 266) | 492 |
 | 2026-12-28 | bookmarks (#20), median of 5 | 77.6 | 203.4 | n/a | 264 (5-tab runs: 265) | 445 |
@@ -82,6 +83,13 @@ bookmarks in a debug build, average of 6 queries, most matching everything
 (`BookmarkSuggestionsTests.fastWithManyBookmarks`, budget 50 ms; 41 ms before
 caching the address form, matching bytes and the top-3 early exit). Nothing
 is sent while typing.
+
+Background hang probe (#23): one empty script per tab switch, in an
+isolated world (nothing at launch: the first tab has no committed page
+yet). Footprint and startup within the spread of earlier runs. What it
+fixes: a tab that froze in the background showed a dead page with no bar
+until you clicked, then about 3 s more; now the bar shows about 3 s after
+the switch (3.1–3.4 s measured), with no input.
 
 Page zoom (#22): one dictionary lookup and, only when the zoom differs,
 one `pageZoom` set per commit. The zoom file (≤ 512 KB, ~100 bytes a site)

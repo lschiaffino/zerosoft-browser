@@ -327,7 +327,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         }
         syncCrashPanel()
         syncUnresponsiveBar()
-        if switched { sidebar.pageChanged() } // what the agent read was another tab
+        if switched {
+            sidebar.pageChanged() // what the agent read was another tab
+            probeResponsiveness(tab) // it may have frozen while in the background
+        }
         // Another tab: count its matches but don't scroll it.
         if isFindOpen { runFind(findBar.field.stringValue, reveal: false) }
         address.reset(to: Self.addressText(for: tab))

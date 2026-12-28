@@ -135,7 +135,12 @@ Swift + AppKit + WKWebView. Private repo, not released.
   (`for (;;) {}`, or a scam page that freezes the tab on purpose), WebKit
   notices within about 3 seconds of a click or key press going unanswered,
   and a native bar over the top of the tab says "site isn't responding" with
-  Wait and Stop Page. The page can't draw over it. Wait hides the bar for 10
+  Wait and Stop Page. The page can't draw over it. A tab that froze while in
+  the background gets the bar about 3 seconds after you switch to it, without
+  a click (WebKit alone only notices after input): switching sends the page
+  an empty script in an isolated world it can't see, and the bar goes as
+  soon as that is answered. No bar while the page is waiting for you to
+  answer its alert, or for a tab in a minimized window. Wait hides the bar for 10
   seconds; it comes back if the page is still frozen, and goes by itself
   when the page answers. Stop Page ends the page's process and shows "You
   stopped this page" with Reload; it never reloads by itself, so a page that
@@ -238,7 +243,7 @@ python3 -m http.server 8766 --bind 127.0.0.1 --directory Tests/DownloadPages   #
 python3 -m http.server 8771 --bind :: --directory Tests/PopupPages   # in another terminal (:: so localhost reaches it too)
 .build/debug/ZeroBrowser --popup-test out.png http://127.0.0.1:8771/index.html   # pop-ups: blocking, one per click, opener, window.close, allow-site, tab bomb
 python3 -m http.server 8791 --bind 127.0.0.1 --directory Tests/HangPages   # in another terminal
-.build/debug/ZeroBrowser --hang-test out.png http://127.0.0.1:8791/index.html   # frozen pages: bar, Wait, Stop Page, ⌘R, shared popup process
+.build/debug/ZeroBrowser --hang-test out.png http://127.0.0.1:8791/index.html   # frozen pages: bar, Wait, Stop Page, ⌘R, frozen background tab, alert, shared popup process
 python3 -m http.server 8791 --bind 127.0.0.1 --directory Tests/BookmarkPages   # in another terminal
 .build/debug/ZeroBrowser --bookmarks-file /tmp/b.json --bookmark-test out.png http://127.0.0.1:8791/index.html   # ⌘D, star, popover, menu, file
 python3 -m http.server 8793 --bind 127.0.0.1 --directory Tests/ZoomPages   # in another terminal

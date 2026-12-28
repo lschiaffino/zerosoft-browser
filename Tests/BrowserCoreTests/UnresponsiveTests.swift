@@ -68,4 +68,34 @@ import Testing
         #expect(CrashRecovery.title(.stopped) == "You stopped this page")
         #expect(CrashRecovery.detail(.stopped, host: "scam.test").hasPrefix("scam.test wasn\u{2019}t responding"))
     }
+
+    @Test func probeRaisesTheBarAndOnlyItsAnswerClearsIt() {
+        var u = UnresponsiveState()
+        u.probeTimedOut(now: 3)
+        #expect(u.isUnresponsive && u.fromProbe && u.showsBar(now: 3))
+        u.probeAnswered()
+        #expect(!u.isUnresponsive && !u.fromProbe)
+        // WebKit's report takes over: a late probe answer doesn't hide its bar.
+        u.probeTimedOut(now: 10)
+        u.becameUnresponsive(now: 11)
+        #expect(!u.fromProbe && u.since == 10)
+        u.probeAnswered()
+        #expect(u.isUnresponsive)
+        // A probe never overrides a hang WebKit already reported.
+        var w = UnresponsiveState()
+        w.becameUnresponsive(now: 1)
+        w.probeTimedOut(now: 4)
+        #expect(!w.fromProbe && w.since == 1)
+        w.probeAnswered()
+        #expect(w.isUnresponsive)
+        // An answer with nothing pending changes nothing; Wait works the same.
+        var x = UnresponsiveState()
+        x.probeAnswered()
+        #expect(x == UnresponsiveState())
+        x.probeTimedOut(now: 0)
+        x.wait(now: 1)
+        #expect(!x.showsBar(now: 2) && x.showsBar(now: 1 + UnresponsiveState.waitInterval))
+        x.becameResponsive()
+        #expect(!x.fromProbe)
+    }
 }
