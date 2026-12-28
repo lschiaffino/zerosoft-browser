@@ -205,12 +205,14 @@ final class PrivateTest {
     }
 
     /// A file downloaded in a private window is listed in that window only;
-    /// the screenshot shows its list. (A finished item is added directly:
+    /// the screenshot shows its list. (Items are added directly:
     /// the download flow itself is covered by --download-test.)
     private func downloadsStayInWindow(_ p1: BrowserWindowController, _ p2: BrowserWindowController) {
         let mgr = DownloadManager.shared
         let name = "private-\(token).zip"
-        mgr.addFinishedForTest(name: name, store: p1.exceptions)
+        mgr.addForTest(name: name, store: p1.exceptions)
+        // Still running when the window closes: it must leave the list when it ends.
+        mgr.addForTest(name: "running-\(token).zip", store: p1.exceptions, running: true)
         check(mgr.items(for: p1.exceptions).contains { $0.name == name }, "a private window's download is in its own list")
         check(!mgr.items(for: normal.exceptions).contains { $0.name == name } && !mgr.items(for: p2.exceptions).contains { $0.name == name },
               "not in the normal window's list or another private window's")
@@ -238,11 +240,21 @@ final class PrivateTest {
         let saved = (try? String(contentsOf: sessionFile, encoding: .utf8)) ?? ""
         check(saved.contains("w=normal") && !saved.contains("w=p"), "the session file on disk has no private page")
         // Close both private windows: the normal session must survive.
+        weak var p1Store = p1.exceptions
+        weak var p1Ctl = p1; weak var p1Data = p1.dataStore; weak var p2Ctl = p2
         p2.window?.performClose(nil)
         p1.window?.performClose(nil)
         after(0.8) { [self] in
             check(app?.windows.contains { $0.isPrivate } == false, "closed private windows are released")
-            check(!DownloadManager.shared.items.contains { $0.name.contains(token) }, "their downloads left the list with them")
+            let mgr = DownloadManager.shared
+            check(!mgr.items.contains { $0.name == "private-\(token).zip" }, "their finished downloads left the list with them")
+            check(mgr.items.contains { $0.name == "running-\(token).zip" } && !mgr.items(for: normal.exceptions).contains { $0.name.contains(token) },
+                  "a running one keeps going, listed nowhere")
+            mgr.finishForTest(name: "running-\(token).zip")
+            check(!mgr.items.contains { $0.name.contains(token) }, "and leaves when it ends")
+            check(p1Ctl == nil && p2Ctl == nil, "the closed private windows are freed")
+            check(p1Data == nil, "and so is the first one's in-memory cookie and storage store")
+            check(p1Store == nil, "the closed private window's exceptions are freed")
             SessionManager.shared.saveNow()
             let after = (try? String(contentsOf: sessionFile, encoding: .utf8)) ?? ""
             check(after.contains("w=normal"), "closing the private windows keeps the normal session")

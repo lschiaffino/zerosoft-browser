@@ -6,7 +6,9 @@ final class DownloadsViewController: NSViewController {
     private let stack = NSStackView()
     private var observer: NSObjectProtocol?
     /// The window's store: the list shows only that window's downloads.
-    private let store: SiteExceptionStore
+    /// Weak: AppKit can keep a closed popover's controller a while, and a
+    /// private window's answers must go with the window.
+    private weak var store: SiteExceptionStore?
 
     init(store: SiteExceptionStore) {
         self.store = store
@@ -18,7 +20,7 @@ final class DownloadsViewController: NSViewController {
     override func loadView() {
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 360, height: 80))
         // A private window lists only its own downloads, gone when it closes.
-        let title = NSTextField(labelWithString: store.isPrivate ? "Downloads in This Private Window" : "Downloads")
+        let title = NSTextField(labelWithString: store?.isPrivate == true ? "Downloads in This Private Window" : "Downloads")
         title.font = .systemFont(ofSize: 13, weight: .semibold)
         let clear = NSButton(title: "Clear", target: self, action: #selector(clear(_:)))
         clear.bezelStyle = .inline
@@ -53,11 +55,11 @@ final class DownloadsViewController: NSViewController {
 
     deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
 
-    @objc private func clear(_ sender: Any?) { DownloadManager.shared.clearFinished(for: store) }
+    @objc private func clear(_ sender: Any?) { if let store { DownloadManager.shared.clearFinished(for: store) } }
 
     private func rebuild() {
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let items = DownloadManager.shared.items(for: store).prefix(12)
+        let items = store.map { DownloadManager.shared.items(for: $0).prefix(12) } ?? []
         if items.isEmpty {
             let none = NSTextField(labelWithString: "No downloads")
             none.textColor = .secondaryLabelColor
