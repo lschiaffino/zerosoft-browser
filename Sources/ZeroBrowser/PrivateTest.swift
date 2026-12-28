@@ -27,7 +27,7 @@ final class PrivateTest {
     init(controller: BrowserWindowController, output: URL, page: URL, sessionFile: URL, zoomFile: URL) {
         normal = controller
         self.output = output
-        self.page = page
+        self.page = TestPages.fresh(page)
         self.sessionFile = sessionFile
         self.zoomFile = zoomFile
     }
@@ -39,7 +39,9 @@ final class PrivateTest {
 
     private func url(_ q: String) -> URL {
         var c = URLComponents(url: page, resolvingAgainstBaseURL: false)
-        c?.queryItems = [URLQueryItem(name: "w", value: q)]
+        // Keeps the run's query (TestPages.fresh): each run's URLs are new.
+        let kept = c?.queryItems ?? []
+        c?.queryItems = kept + [URLQueryItem(name: "w", value: q)]
         return c?.url ?? page
     }
 

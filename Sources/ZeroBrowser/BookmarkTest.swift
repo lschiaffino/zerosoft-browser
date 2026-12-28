@@ -17,7 +17,7 @@ final class BookmarkTest {
     init(controller: BrowserWindowController, output: URL, page: URL) {
         self.controller = controller
         self.output = output
-        self.page = page
+        self.page = TestPages.fresh(page)
     }
 
     private func check(_ ok: Bool, _ name: String) {
@@ -229,7 +229,7 @@ final class BookmarkTest {
                 check(highlighted, "↓ highlights the bookmark row")
                 check(!controller.forgetHighlightedSuggestion() && mgr.bookmarks.count == count, "⇧⌫ on a bookmark row doesn't delete the bookmark")
                 field.stringValue = ""
-                for ch in "8791/index" { editor.insertText(String(ch), replacementRange: editor.selectedRange()) }
+                for ch in "\(page.port ?? 80)/index" { editor.insertText(String(ch), replacementRange: editor.selectedRange()) }
                 let byAddress: Bookmark? = { if case .bookmark(let b)? = controller.suggestions.rows.first { return b } else { return nil } }()
                 check(byAddress?.url == page.absoluteString, "typing part of the address finds it too")
                 editor.doCommand(by: #selector(NSResponder.moveDown(_:)))

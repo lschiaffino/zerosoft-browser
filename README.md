@@ -286,20 +286,20 @@ BENCH_URL=http://127.0.0.1:8765/page.html scripts/bench.sh 3 8 --restore   # res
 .build/debug/ZeroBrowser --injection-suite Tests/InjectionPages/hidden-text.html   # hidden-instruction leaks (exit 0 = none)
 .build/debug/ZeroBrowser --find-test out.png Tests/FindPages/find.html   # find on page: counts, scripts, what the page could observe (+ two controls)
 .build/debug/ZeroBrowser --history-file /tmp/h.json --history-test out.png   # address bar suggestions, PASS/FAIL per check (throwaway history)
-python3 -m http.server 8766 --bind 127.0.0.1 --directory Tests/DownloadPages   # in another terminal
+python3 -I scripts/serve-test-pages.py Tests/DownloadPages 8766   # in another terminal
 .build/debug/ZeroBrowser --downloads-dir /tmp/dl --download-test out.png http://127.0.0.1:8766/index.html   # downloads: consent, names, quarantine, hostless frames
-python3 -m http.server 8771 --bind :: --directory Tests/PopupPages   # in another terminal (:: so localhost reaches it too)
+python3 -I scripts/serve-test-pages.py Tests/PopupPages 8771   # in another terminal (127.0.0.1 and ::1, so localhost reaches it too)
 .build/debug/ZeroBrowser --popup-test out.png http://127.0.0.1:8771/index.html   # pop-ups: blocking, one per click, opener, window.close, allow-site, tab bomb
-python3 -m http.server 8791 --bind 127.0.0.1 --directory Tests/HangPages   # in another terminal
+python3 -I scripts/serve-test-pages.py Tests/HangPages 8791   # in another terminal
 .build/debug/ZeroBrowser --hang-test out.png http://127.0.0.1:8791/index.html   # frozen pages: bar, Wait, Stop Page, ⌘R, frozen background tab, alert, shared popup process
-python3 -m http.server 8791 --bind 127.0.0.1 --directory Tests/BookmarkPages   # in another terminal
-.build/debug/ZeroBrowser --bookmarks-file /tmp/b.json --bookmark-test out.png http://127.0.0.1:8791/index.html   # ⌘D, star, popover, menu, file, bookmarks bar (port 8791 is fixed)
+python3 -I scripts/serve-test-pages.py Tests/BookmarkPages 8791   # in another terminal
+.build/debug/ZeroBrowser --bookmarks-file /tmp/b.json --bookmark-test out.png http://127.0.0.1:8791/index.html   # ⌘D, star, popover, menu, file, bookmarks bar
 python3 -m http.server 8793 --bind 127.0.0.1 --directory Tests/ZoomPages   # in another terminal
 nc -lk 8794   # in another terminal: accepts and never answers (a load that stays pending)
 .build/debug/ZeroBrowser --history-file /tmp/h.json --zoom-file /tmp/z.json --zoom-hang-url http://127.0.0.1:8794/ --zoom-test out.png http://127.0.0.1:8793/index.html   # zoom keys, per-site, badge, file, Clear History
-python3 -m http.server 8797 --bind :: --directory Tests/MediaPages   # in another terminal (:: so localhost reaches it: the cross-site frame)
+python3 -I scripts/serve-test-pages.py Tests/MediaPages 8797   # in another terminal (::1 too, so localhost reaches it: the cross-site frame)
 .build/debug/ZeroBrowser --media-test out.png http://127.0.0.1:8797/index.html   # camera/microphone: sheet, defaults, per device, frame pair, budget, background tab, in-use indicator, Stop Allowing
-python3 -m http.server 8791 --bind 127.0.0.1 --directory Tests/PrivatePages   # in another terminal
+python3 -I scripts/serve-test-pages.py Tests/PrivatePages 8791   # in another terminal
 .build/debug/ZeroBrowser --history-file /tmp/h.json --session-file /tmp/s.json --zoom-file /tmp/z.json --private-test out.png http://127.0.0.1:8791/index.html   # private windows: own storage, no history/session/zoom
 ```
 

@@ -3,7 +3,7 @@ import BrowserCore
 import WebKit
 
 /// `ZeroBrowser --media-test out.png http://127.0.0.1:PORT/index.html`
-/// (serve Tests/MediaPages with `python3 -m http.server --bind :: PORT`, so
+/// (serve Tests/MediaPages with `scripts/serve-test-pages.py DIR PORT`, so
 /// `localhost` reaches it too: the page embeds a frame from there, another
 /// site). Drives the camera/microphone question through the delegate's
 /// handler with the page's and the frame's real origins, on the real tab,
@@ -23,11 +23,7 @@ final class MediaTest {
     init(controller: BrowserWindowController, output: URL, page: URL) {
         self.controller = controller
         self.output = output
-        // A fresh query per run: WebKit's disk cache must not answer with
-        // another suite's page served earlier on the same port.
-        var c = URLComponents(url: page, resolvingAgainstBaseURL: false)!
-        c.queryItems = [URLQueryItem(name: "run", value: UUID().uuidString)]
-        self.page = c.url!
+        self.page = TestPages.fresh(page)
     }
 
     private var pageSite: String { MediaSite.key(page) }

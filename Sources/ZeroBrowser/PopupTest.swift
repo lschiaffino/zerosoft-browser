@@ -3,7 +3,7 @@ import BrowserCore
 import WebKit
 
 /// `ZeroBrowser --popup-test out.png http://127.0.0.1:PORT/index.html`
-/// (serve Tests/PopupPages with `python3 -m http.server --bind :: PORT`, so
+/// (serve Tests/PopupPages with `scripts/serve-test-pages.py DIR PORT`, so
 /// `localhost` reaches it too: the page embeds a cross-origin "ad" frame from
 /// there). Clicks are real mouse events sent through the window, so WebKit
 /// sees a user gesture exactly as from a person.
@@ -17,7 +17,7 @@ final class PopupTest {
     init(controller: BrowserWindowController, output: URL, page: URL) {
         self.controller = controller
         self.output = output
-        self.page = page
+        self.page = TestPages.fresh(page)
     }
 
     private func check(_ ok: Bool, _ name: String) {

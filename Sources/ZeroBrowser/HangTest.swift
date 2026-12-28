@@ -4,7 +4,7 @@ import BrowserCore
 import WebKit
 
 /// `ZeroBrowser --hang-test out.png http://127.0.0.1:PORT/index.html`
-/// (serve Tests/HangPages with `python3 -m http.server`). Freezes the page
+/// (serve Tests/HangPages with `scripts/serve-test-pages.py DIR PORT`). Freezes the page
 /// for real (`for (;;) {}` from a click) and checks what the user gets: the
 /// "isn't responding" bar after WebKit's ~3 s check, Wait (bar back after
 /// UnresponsiveState.waitInterval), Stop Page (process ended, "You stopped
@@ -24,7 +24,7 @@ final class HangTest {
     init(controller: BrowserWindowController, output: URL, page: URL) {
         self.controller = controller
         self.output = output
-        self.page = page
+        self.page = TestPages.fresh(page)
     }
 
     private func check(_ ok: Bool, _ name: String) {
