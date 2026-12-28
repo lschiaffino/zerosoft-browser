@@ -9,6 +9,8 @@ enum MediaTestHooks {
     static var onDecision: ((_ decision: String, _ frameSite: String, _ kind: String) -> Void)?
     static var neverGrant = false
     static var assumeActive = false
+    /// Every `Tab.setCapture` call: (camera, microphone) targets.
+    static var onSetCapture: ((Tab, CaptureState?, CaptureState?) -> Void)?
 }
 
 extension BrowserWindowController {

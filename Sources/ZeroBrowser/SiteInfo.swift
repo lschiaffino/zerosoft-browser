@@ -31,7 +31,10 @@ enum SiteInfo {
     }
 
     /// Popover content. `onRevoke` is offered only for an HTTPS-only exception.
-    static func popover(for tab: Tab, httpExceptions: Set<String>, onRevoke: @escaping (String) -> Void) -> NSPopover {
+    /// `mediaAllowed`: camera/microphone grants for frames on this page's
+    /// site; when not empty, a row says so with `onStopMedia` ("Stop Allowing").
+    static func popover(for tab: Tab, httpExceptions: Set<String>, mediaAllowed: Set<MediaDevice> = [],
+                        onStopMedia: @escaping () -> Void = {}, onRevoke: @escaping (String) -> Void) -> NSPopover {
         let state = security(of: tab, httpExceptions: httpExceptions)
         let host = SiteSecurity.displayHost(for: tab.committedURL)
         let vc = NSViewController()
@@ -75,6 +78,23 @@ enum SiteInfo {
         }
         if case .notSecure(true) = state {
             rows.append(ActionButton(title: "Stop Allowing HTTP for This Site") { onRevoke(host) })
+        }
+        if !mediaAllowed.isEmpty {
+            let kind = MediaRequestKind(mediaAllowed)
+            let lasts = tab.isPrivate ? "until you close this private window" : "until you quit"
+            let name = kind.label.prefix(1).uppercased() + kind.label.dropFirst()
+            let note = NSTextField(wrappingLabelWithString: "\(name): allowed \(lasts).")
+            note.font = .systemFont(ofSize: 12)
+            note.preferredMaxLayoutWidth = 300
+            let icon = NSImageView(image: NSImage(systemSymbolName: mediaAllowed.contains(.camera) ? "video" : "mic",
+                                                  accessibilityDescription: nil) ?? NSImage())
+            icon.contentTintColor = .secondaryLabelColor
+            let row = NSStackView(views: [icon, note])
+            row.spacing = 6
+            rows.append(row)
+            rows.append(ActionButton(title: "Stop Allowing \(kind.label.contains("and") ? "Camera and Microphone" : kind.label == "camera" ? "Camera" : "Microphone")") {
+                onStopMedia()
+            })
         }
 
         let stack = NSStackView(views: rows)

@@ -235,8 +235,16 @@ Swift + AppKit + WKWebView. Private repo, not released.
   clicking, is never armed when your click lands. A tab's 3 questions are
   counted per site. macOS asks too: until the browser ships as a signed .app
   with a bundle id, macOS files that answer under whatever launched it (e.g.
-  Terminal) or this exact build. Not yet: an in-use indicator with a one-click
-  stop, and revoking from Site Info.
+  Terminal) or this exact build.
+- Camera and microphone in use: every tab that captures shows a red camera or
+  microphone before its title (grey and slashed when paused), so a background
+  tab can't listen unnoticed. The current tab's button next to the address
+  bar opens Pause / Resume for each device on its own (pausing the camera
+  doesn't mute you), Stop, and Stop and Don't Allow on the site. Site Info
+  lists what the site is allowed and has Stop Allowing, which forgets the
+  grant and stops capture in every tab of that window set showing the site
+  (normal windows share one set; each private window has its own). All of it
+  follows WebKit's own capture state, so it shows what is really open.
 - Built-in tracker/ad blocking: a starter list compiled to `WKContentRuleList`
   (runs inside WebKit; first page load waits for the rules)
 - Agent sidebar (⌘E): reads a snapshot of the current tab from an isolated
@@ -283,7 +291,7 @@ python3 -m http.server 8793 --bind 127.0.0.1 --directory Tests/ZoomPages   # in 
 nc -lk 8794   # in another terminal: accepts and never answers (a load that stays pending)
 .build/debug/ZeroBrowser --history-file /tmp/h.json --zoom-file /tmp/z.json --zoom-hang-url http://127.0.0.1:8794/ --zoom-test out.png http://127.0.0.1:8793/index.html   # zoom keys, per-site, badge, file, Clear History
 python3 -m http.server 8797 --bind :: --directory Tests/MediaPages   # in another terminal (:: so localhost reaches it: the cross-site frame)
-.build/debug/ZeroBrowser --media-test out.png http://127.0.0.1:8797/index.html   # camera/microphone: sheet, defaults, per device, frame pair, budget, background tab
+.build/debug/ZeroBrowser --media-test out.png http://127.0.0.1:8797/index.html   # camera/microphone: sheet, defaults, per device, frame pair, budget, background tab, in-use indicator, Stop Allowing
 python3 -m http.server 8791 --bind 127.0.0.1 --directory Tests/PrivatePages   # in another terminal
 .build/debug/ZeroBrowser --history-file /tmp/h.json --session-file /tmp/s.json --zoom-file /tmp/z.json --private-test out.png http://127.0.0.1:8791/index.html   # private windows: own storage, no history/session/zoom
 ```

@@ -72,6 +72,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         guard let p = siteInfoPopover, p.isShown, let v = p.contentViewController?.view else { return nil }
         return (v, securityButton)
     }
+    /// Camera / microphone in use by the current tab (CaptureIndicator.swift).
+    let captureButton = NSButton(title: "", target: nil, action: nil)
     private let shieldLabel = NSTextField(labelWithString: "")
     private let tabStrip = NSStackView()
     let webContainer = NSView()
@@ -196,6 +198,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         securityButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         securityButton.isHidden = true
 
+        captureButton.bezelStyle = .texturedRounded
+        captureButton.isBordered = false
+        captureButton.target = self; captureButton.action = #selector(showCaptureMenu(_:))
+        captureButton.setContentHuggingPriority(.required, for: .horizontal)
+        captureButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        captureButton.isHidden = true
+
         addressField.placeholderString = "Search or enter address"
         addressField.delegate = self
         addressField.bezelStyle = .roundedBezel
@@ -236,7 +245,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         tabRow.spacing = 6
         tabRow.edgeInsets = NSEdgeInsets(top: 0, left: 78, bottom: 0, right: 10)
 
-        let toolbar = NSStackView(views: [backButton, forwardButton, reloadButton, securityButton, addressField, zoomButton, bookmarkButton, popupButton, shieldLabel, downloadsButton, agentButton])
+        let toolbar = NSStackView(views: [backButton, forwardButton, reloadButton, securityButton, addressField, captureButton, zoomButton, bookmarkButton, popupButton, shieldLabel, downloadsButton, agentButton])
         toolbar.orientation = .horizontal
         toolbar.spacing = 8
         toolbar.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
@@ -394,6 +403,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         return tab.url?.absoluteString
     }
 
+    /// Test aid: the tab strip's buttons, in tab order.
+    var tabButtonsForTest: [NSButton] { tabStrip.arrangedSubviews.compactMap { $0 as? NSButton } }
+
     private func renderTabs() {
         tabStrip.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for (i, tab) in tabs.enumerated() {
@@ -411,6 +423,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                     .foregroundColor: NSColor.tertiaryLabelColor, .font: b.font as Any])
                 b.toolTip = (b.toolTip.map { $0 + "\n" } ?? "") + "Sleeping to save memory. Click to reload."
             }
+            Self.markCapture(b, status: tab.captureStatus)
             b.widthAnchor.constraint(lessThanOrEqualToConstant: 220).isActive = true
             tabStrip.addArrangedSubview(b)
         }
@@ -434,6 +447,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         syncPopupButton()
         syncBookmarkButton()
         syncZoomButton()
+        syncCaptureButton()
         let blocker = ContentBlocker.shared
         shieldLabel.stringValue = blocker.ruleList != nil ? "shield \(blocker.ruleCount)" : "shield off"
     }
@@ -506,7 +520,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     @objc func showSiteInfo(_ sender: Any?) {
         guard let tab = current, !securityButton.isHidden else { return }
         siteInfoPopover?.close()
-        let popover = SiteInfo.popover(for: tab, httpExceptions: exceptions.https.exceptions) { [weak self, weak tab] host in
+        let top = MediaSite.key(tab.committedURL)
+        let popover = SiteInfo.popover(for: tab, httpExceptions: exceptions.https.exceptions,
+                                       mediaAllowed: top.isEmpty ? [] : exceptions.media.allowedDevices(onTop: top),
+                                       onStopMedia: { [weak self] in self?.stopAllowingMedia(onTop: top) }) { [weak self, weak tab] host in
             self?.siteInfoPopover?.close()
             self?.exceptions.https.revokeHTTP(for: host)
             NotificationCenter.default.post(name: SiteInfo.exceptionsChanged, object: nil)
@@ -516,6 +533,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         }
         siteInfoPopover = popover
         popover.show(relativeTo: securityButton.bounds, of: securityButton, preferredEdge: .minY)
+    }
+
+    /// Closes Site Info and lets it go (an inactive app may hold the
+    /// closing animation, and `isShown` with it).
+    func siteInfoPopoverClose() {
+        siteInfoPopover?.close()
+        siteInfoPopover = nil
     }
 
     // MARK: Bookmarks
