@@ -66,10 +66,44 @@ import Testing
         z.set(1.5, for: URL(string: "https://kept.com/"), at: t0)
         let later = t0.addingTimeInterval(Double(History.retentionDays - 1) * day)
         do { let r = z.touch(URL(string: "https://kept.com/x"), at: later); #expect(r) }
-        do { let r = z.touch(URL(string: "https://kept.com/x"), at: later.addingTimeInterval(60)); #expect(!r) } // once a day
+        do { let r = z.touch(URL(string: "https://kept.com/x"), at: later.addingTimeInterval(60)); #expect(!r) } // once an hour
         do { let r = z.touch(URL(string: "https://none.com/"), at: later); #expect(!r) }
         z.expire(now: t0.addingTimeInterval(Double(History.retentionDays + 1) * day))
         #expect(Set(z.sites.keys) == ["kept.com"])
+    }
+
+    @Test func testExpiresWithHistorysPeriod() {
+        var z = SiteZoom()
+        let day = 86_400.0
+        z.set(1.5, for: URL(string: "https://old.com/"), at: t0)
+        z.set(1.25, for: URL(string: "https://today.com/"), at: t0.addingTimeInterval(2 * day - 3600))
+        let now = t0.addingTimeInterval(2 * day)
+        do { let r = z.expire(now: now, keepingDays: 7); #expect(!r && z.sites.count == 2) }
+        do { let r = z.expire(now: now, keepingDays: 1); #expect(r) }
+        #expect(Set(z.sites.keys) == ["today.com"])
+    }
+
+    @Test func testVisitsWithinTheShortestPeriodKeepTheZoom() {
+        var z = SiteZoom()
+        z.set(1.5, for: URL(string: "https://hourly.com/"), at: t0)
+        // Visited every hour for two days, with "after one day": never expires.
+        for h in 1...48 {
+            let now = t0.addingTimeInterval(Double(h) * 3600 + 1)
+            z.touch(URL(string: "https://hourly.com/"), at: now)
+            z.expire(now: now, keepingDays: 1)
+        }
+        #expect(z.factor(for: URL(string: "https://hourly.com/")) == 1.5)
+        #expect(z.countChanged(before: t0.addingTimeInterval(47 * 3600)) == 0)
+        #expect(z.countChanged(before: t0.addingTimeInterval(49 * 3600 + 2)) == 1)
+    }
+
+    @Test func testDecodeClampsAFutureDate() throws {
+        var z = SiteZoom()
+        z.set(1.5, for: URL(string: "https://ahead.com/"), at: t0.addingTimeInterval(365 * 86_400))
+        var back = try #require(SiteZoom.decode(try z.encoded(), now: t0))
+        #expect(back.sites["ahead.com"]?.changed == t0)
+        back.expire(now: t0.addingTimeInterval(2 * 86_400), keepingDays: 1)
+        #expect(back.isEmpty, "a zoom saved with the clock ahead still expires")
     }
 
     @Test func testCapDropsOldest() {
@@ -86,7 +120,7 @@ import Testing
         var z = SiteZoom()
         z.set(1.25, for: URL(string: "https://example.com/"), at: t0)
         z.set(1.5, for: URL(string: "http://[::1]:8080/"), at: t0)
-        let back = SiteZoom.decode(try z.encoded())
+        let back = SiteZoom.decode(try z.encoded(), now: t0)
         #expect(back == z)
         #expect(back?.sites.count == 2)
         let bad = """

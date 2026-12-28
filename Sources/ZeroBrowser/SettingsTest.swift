@@ -14,6 +14,12 @@ import BrowserCore
 /// deletes the session file and on writes it again; turning history off asks
 /// first (Return = Cancel), Cancel keeps it, Turn Off empties it and deletes
 /// the history and zoom files, and visits made while off are not kept;
+/// "Remove history items" starts at three months; a shorter period that would
+/// remove pages asks first (Return = Cancel, Escape cancels and keeps them),
+/// Remove drops old pages and old zooms from memory and disk and keeps recent
+/// ones, the hourly check is armed and removes what ages past the period (and
+/// set-aside copies last saved before it), a
+/// longer period applies without asking, a `defaults write` value shows as is;
 /// HTTPS-Only applies to normal and private windows at once; ⌘W closes.
 /// Screenshots of each pane and the sheet. Exits 0 only if all pass.
 final class SettingsTest {
@@ -50,7 +56,7 @@ final class SettingsTest {
         check(AppSettings.defaults !== UserDefaults.standard, "test mode reads a throwaway settings suite, not the real one")
         let own = AppSettings.testSuite.flatMap { d.persistentDomain(forName: $0) } ?? [:]
         check(own["httpsOnly"] as? Bool == true && own["saveHistory"] as? Bool == true && own["restoreSession"] as? Bool == true
-              && own["tabSuspendMinutes"] as? Double == 10, "the suite holds every setting at its default (the real values can't show through)")
+              && own["tabSuspendMinutes"] as? Double == 10 && own["historyDays"] as? Int == 90, "the suite holds every setting at its default (the real values can't show through)")
         wc = app?.windows.first
         guard wc != nil else { check(false, "a browser window is open"); return finish() }
         wc.window?.setFrameOrigin(NSPoint(x: 40, y: 40))
@@ -132,32 +138,135 @@ final class SettingsTest {
         let p = settings.privacy
         check(p.history.state == .on && p.httpsOnly.state == .on, "Privacy shows history and HTTPS-Only on")
         after(0.4) { [self] in
-            shoot("-privacy") { [self] in
-                p.history.performClick(nil)
-                after(0.6) { [self] in
-                    guard let alert = p.historyAlert, let sheet = settings.window?.attachedSheet else {
-                        check(false, "turning history off asks first"); return finish()
+            shoot("-privacy") { [self] in retention(p) }
+        }
+    }
+
+    private func dated(_ key: String) -> URL {
+        var c = URLComponents(url: page, resolvingAgainstBaseURL: false)!
+        c.queryItems = (c.queryItems ?? []) + [URLQueryItem(name: key, value: "1")]
+        return c.url!
+    }
+
+    private func historyFileHas(_ url: URL) -> Bool {
+        guard let data = try? Data(contentsOf: historyFile), let h = History.decode(data, now: Date()) else { return false }
+        return History.key(url).map { h.entries[$0] != nil } ?? false
+    }
+
+    private func choose(_ popup: NSPopUpButton, _ title: String, _ p: PrivacySettingsPane) {
+        popup.selectItem(withTitle: title)
+        p.chooseKeepFor(popup)
+    }
+
+    /// Settings ▸ Privacy ▸ "Remove history items".
+    private func retention(_ p: PrivacySettingsPane) {
+        let mgr = HistoryManager.shared
+        let k = p.keepFor!
+        check(k.titleOfSelectedItem == "After three months" && k.isEnabled, "Remove history items shows three months: \(k.titleOfSelectedItem ?? "nil")")
+        check(k.itemTitles == ["After one day", "After one week", "After two weeks", "After one month", "After three months"], "the choices: \(k.itemTitles)")
+        check(mgr.expiryTimer?.isValid == true && mgr.expiryTimer?.timeInterval == 3600, "the hourly check is armed")
+        let old = dated("old"), oldZoomSite = URL(string: "http://old-zoom.example/")!
+        mgr.recordForTest(old, at: Date().addingTimeInterval(-3 * 86_400))
+        ZoomManager.shared.setForTest(1.25, for: oldZoomSite, at: Date().addingTimeInterval(-3 * 86_400))
+        mgr.saveNow(wait: true)
+        ZoomManager.shared.flush()
+        let total = mgr.history.count
+        check(historyFileHas(old) && ZoomManager.shared.factor(for: oldZoomSite) == 1.25, "a page and a zoom from 3 days ago are kept (on disk too)")
+        choose(k, "After one day", p)
+        after(0.6) { [self] in
+            guard let alert = p.expireAlert, let sheet = settings.window?.attachedSheet else {
+                check(false, "a shorter period asks first"); return finish()
+            }
+            check(alert.messageText == "Remove history older than one day?" && alert.informativeText.hasPrefix("1 page "), "the sheet names the period and the count: \(alert.informativeText)")
+            check(alert.buttons.count == 2 && alert.buttons[1].keyEquivalent == "\r" && alert.buttons[0].keyEquivalent.isEmpty
+                  && alert.buttons[0].hasDestructiveAction, "Return is Cancel; Remove is destructive")
+            check(k.titleOfSelectedItem == "After three months" && HistoryManager.keepDays == 90, "while asking, the period stays")
+            shootSheet(sheet, "-expire-sheet") { [self] in
+                sheet.makeKey()
+                if let esc = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: sheet.windowNumber,
+                                              context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) {
+                    NSApp.postEvent(esc, atStart: false)
+                }
+                after(0.4) { [self] in
+                    check(settings.window?.attachedSheet == nil, "Escape cancels")
+                    if let s = settings.window?.attachedSheet { settings.window?.endSheet(s, returnCode: .alertSecondButtonReturn) }
+                    check(HistoryManager.keepDays == 90 && k.titleOfSelectedItem == "After three months" && mgr.history.count == total
+                          && ZoomManager.shared.factor(for: oldZoomSite) == 1.25, "Cancel keeps the period, the old page and the old zoom")
+                    choose(k, "After one day", p)
+                    after(0.5) { [self] in
+                        guard let sheet = settings.window?.attachedSheet else { check(false, "the sheet came back"); return finish() }
+                        settings.window?.endSheet(sheet, returnCode: .alertFirstButtonReturn)
+                        after(0.5) { [self] in removed(p, old: old, oldZoomSite: oldZoomSite, total: total) }
                     }
-                    check(p.history.state == .on && HistoryManager.shared.enabled, "while asking, history stays on")
-                    check(alert.buttons.count == 2 && alert.buttons[1].keyEquivalent == "\r" && alert.buttons[0].keyEquivalent.isEmpty
-                          && alert.buttons[0].hasDestructiveAction, "Return is Cancel; Turn Off is destructive")
-                    shootSheet(sheet, "-history-sheet") { [self] in
-                        // Escape cancels (through the app's event dispatch, like a key press).
-                        sheet.makeKey()
-                        if let esc = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: sheet.windowNumber,
-                                                      context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) {
-                            NSApp.postEvent(esc, atStart: false) // the real path: local monitors see it
-                        }
-                        after(0.4) { [self] in
-                            check(settings.window?.attachedSheet == nil, "Escape cancels the sheet")
-                            if let s = settings.window?.attachedSheet { settings.window?.endSheet(s, returnCode: .alertSecondButtonReturn) }
-                            check(BrowserSettings.isOn(.saveHistory, in: d) && HistoryManager.shared.enabled
-                                  && HistoryManager.shared.history.count >= 1 && p.history.state == .on, "Cancel keeps history")
-                            HistoryManager.shared.saveNow(wait: true)
-                            check(exists(historyFile), "history file on disk before turning off")
-                            turnOffHistory(p)
-                        }
-                    }
+                }
+            }
+        }
+    }
+
+    private func removed(_ p: PrivacySettingsPane, old: URL, oldZoomSite: URL, total: Int) {
+        let mgr = HistoryManager.shared
+        let k = p.keepFor!
+        check(BrowserSettings.historyDays(in: d) == 1 && k.titleOfSelectedItem == "After one day", "Remove saves one day")
+        check(mgr.history.count == total - 1 && History.key(old).map { mgr.history.entries[$0] == nil } == true, "the old page is gone, recent ones stay")
+        check(ZoomManager.shared.factor(for: oldZoomSite) == 1 && ZoomManager.shared.factor(for: page) > 1.01, "the old zoom is gone; today's zoom stays")
+        mgr.saveNow(wait: true)
+        ZoomManager.shared.flush()
+        let zoomOnDisk = (try? Data(contentsOf: zoomFile)).flatMap { SiteZoom.decode($0) }
+        check(!historyFileHas(old) && historyFileHas(page), "the history file lost the old page and kept today's")
+        check(zoomOnDisk?.factor(for: oldZoomSite) == 1 && (zoomOnDisk?.factor(for: page) ?? 1) > 1.01, "the zoom file lost the old zoom and kept today's")
+        // The hourly check: a page that ages past the period goes.
+        let aging = dated("aging")
+        mgr.recordForTest(aging, at: Date().addingTimeInterval(-86_400 - 60))
+        check(History.key(aging).map { mgr.history.entries[$0] != nil } == true, "a page just past one day can be recorded")
+        mgr.expireOld(now: Date())
+        check(History.key(aging).map { mgr.history.entries[$0] == nil } == true, "the hourly check removes a page once it is older than the period")
+        // Set-aside copies of an unreadable file: one last saved before the
+        // period goes, a newer one stays.
+        let dir = historyFile.deletingLastPathComponent()
+        let oldCopy = dir.appendingPathComponent("history.bad-1.json"), newCopy = dir.appendingPathComponent("history.bad-2.json")
+        for u in [oldCopy, newCopy] { try? Data("{}".utf8).write(to: u) }
+        try? FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-3 * 86_400)], ofItemAtPath: oldCopy.path)
+        mgr.expireOld(now: Date())
+        mgr.saveNow(wait: true) // waits for the file queue
+        check(!exists(oldCopy) && exists(newCopy), "a set-aside copy older than the period is deleted, a newer one kept")
+        try? FileManager.default.removeItem(at: newCopy)
+        // A longer period removes nothing: no question.
+        choose(k, "After one week", p)
+        after(0.4) { [self] in
+            check(settings.window?.attachedSheet == nil && BrowserSettings.historyDays(in: d) == 7, "a longer period applies without asking")
+            d.set(3, forKey: "historyDays")
+            p.refresh()
+            check(k.titleOfSelectedItem == "After 3 days", "a custom period shows as is: \(k.titleOfSelectedItem ?? "nil")")
+            choose(k, "After three months", p)
+            check(HistoryManager.keepDays == 90, "back to three months")
+            historyToggle(p)
+        }
+    }
+
+    private func historyToggle(_ p: PrivacySettingsPane) {
+        p.history.performClick(nil)
+        after(0.6) { [self] in
+            guard let alert = p.historyAlert, let sheet = settings.window?.attachedSheet else {
+                check(false, "turning history off asks first"); return finish()
+            }
+            check(p.history.state == .on && HistoryManager.shared.enabled, "while asking, history stays on")
+            check(alert.buttons.count == 2 && alert.buttons[1].keyEquivalent == "\r" && alert.buttons[0].keyEquivalent.isEmpty
+                  && alert.buttons[0].hasDestructiveAction, "Return is Cancel; Turn Off is destructive")
+            shootSheet(sheet, "-history-sheet") { [self] in
+                // Escape cancels (through the app's event dispatch, like a key press).
+                sheet.makeKey()
+                if let esc = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: sheet.windowNumber,
+                                              context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) {
+                    NSApp.postEvent(esc, atStart: false) // the real path: local monitors see it
+                }
+                after(0.4) { [self] in
+                    check(settings.window?.attachedSheet == nil, "Escape cancels the sheet")
+                    if let s = settings.window?.attachedSheet { settings.window?.endSheet(s, returnCode: .alertSecondButtonReturn) }
+                    check(BrowserSettings.isOn(.saveHistory, in: d) && HistoryManager.shared.enabled
+                          && HistoryManager.shared.history.count >= 1 && p.history.state == .on, "Cancel keeps history")
+                    HistoryManager.shared.saveNow(wait: true)
+                    check(exists(historyFile), "history file on disk before turning off")
+                    turnOffHistory(p)
                 }
             }
         }
@@ -170,6 +279,7 @@ final class SettingsTest {
             settings.window?.endSheet(sheet, returnCode: .alertFirstButtonReturn)
             after(0.8) { [self] in
                 check(!BrowserSettings.isOn(.saveHistory, in: d) && p.history.state == .off, "Turn Off saves history off")
+                check(!p.keepFor.isEnabled, "with history off, Remove history items is disabled")
                 check(!HistoryManager.shared.enabled && HistoryManager.shared.history.isEmpty, "history is emptied in memory")
                 check(!exists(historyFile), "the history file is deleted")
                 check(!exists(zoomFile), "the zoom file is deleted too")
@@ -183,6 +293,7 @@ final class SettingsTest {
                     after(0.3) { [self] in
                         check(BrowserSettings.isOn(.saveHistory, in: d) && HistoryManager.shared.enabled && settings.window?.attachedSheet == nil,
                               "turning history back on needs no confirmation")
+                        check(p.keepFor.isEnabled, "and Remove history items is enabled again")
                         HistoryManager.shared.whenLoaded { [self] in
                             load(page) { [self] in
                                 check(HistoryManager.shared.history.count == 1, "history starts fresh and keeps new visits: \(HistoryManager.shared.history.count)")

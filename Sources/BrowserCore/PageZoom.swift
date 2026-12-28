@@ -85,21 +85,33 @@ public struct SiteZoom: Equatable, Sendable {
 
     public mutating func removeAll() { sites = [:] }
 
-    /// Like history's pages: a site not visited (or zoomed) for
-    /// `History.retentionDays` is forgotten.
-    public mutating func expire(now: Date) {
-        let cutoff = now.addingTimeInterval(-Double(History.retentionDays) * 86_400)
+    /// Like history's pages: a site not visited (or zoomed) for `days`
+    /// (history's setting, at most `History.retentionDays`) is forgotten.
+    /// Returns true if anything was.
+    @discardableResult
+    public mutating func expire(now: Date, keepingDays days: Int = History.retentionDays) -> Bool {
+        let cutoff = History.cutoff(now: now, keepingDays: days)
+        let before = sites.count
         sites = sites.filter { $0.value.changed >= cutoff }
+        return sites.count != before
     }
 
     /// A visit to a zoomed site keeps its zoom from expiring. Returns true
-    /// when the stored date moved (at most once a day, so visits don't
-    /// rewrite the file every time).
+    /// when the stored date moved: at most once an hour, so visits don't
+    /// rewrite the file every time, yet a site visited within the shortest
+    /// period ("after one day") never loses its zoom.
     @discardableResult
     public mutating func touch(_ url: URL?, at date: Date) -> Bool {
-        guard let key = Self.siteKey(url), let e = sites[key], date.timeIntervalSince(e.changed) > 86_400 else { return false }
+        guard let key = Self.siteKey(url), let e = sites[key], date.timeIntervalSince(e.changed) > Self.touchInterval else { return false }
         sites[key]?.changed = date
         return true
+    }
+
+    public static let touchInterval: TimeInterval = 3600
+
+    /// Sites whose zoom a period of `days` would remove now.
+    public func countChanged(before cutoff: Date) -> Int {
+        sites.values.reduce(0) { $0 + ($1.changed < cutoff ? 1 : 0) }
     }
 
     public var isEmpty: Bool { sites.isEmpty }
@@ -127,7 +139,7 @@ public struct SiteZoom: Equatable, Sendable {
     /// nil for an unreadable, oversized or newer file. Entries that are not
     /// a valid site and level are dropped (the file is ours, but a bad value
     /// must never reach the web view).
-    public static func decode(_ data: Data) -> SiteZoom? {
+    public static func decode(_ data: Data, now: Date = Date()) -> SiteZoom? {
         guard data.count <= maxFileBytes else { return nil }
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .secondsSince1970
@@ -136,7 +148,7 @@ public struct SiteZoom: Equatable, Sendable {
         for (key, e) in file.sites {
             guard e.factor.isFinite, e.factor >= minFactor, e.factor <= maxFactor, !isDefault(e.factor),
                   let url = URL(string: "https://\(key)/"), siteKey(url) == key else { continue }
-            z.sites[key] = e
+            z.sites[key] = Entry(factor: e.factor, changed: min(e.changed, now))
         }
         z.trim()
         return z

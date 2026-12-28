@@ -138,16 +138,34 @@ public struct History: Codable, Equatable, Sendable {
 
     public mutating func removeAll() { entries = [:] }
 
-    /// Drops pages not visited in `retentionDays`; past `maxEntries`, keeps
-    /// the most recently visited 90% (so the sort runs once per 1,000 new
-    /// pages, not on every visit).
-    public mutating func prune(now: Date) {
-        let cutoff = now.addingTimeInterval(-Double(Self.retentionDays) * 86_400)
-        entries = entries.filter { $0.value.lastVisit >= cutoff }
+    /// The oldest last visit kept when pages stay `days` (at most
+    /// `retentionDays`; less than one day counts as the cap).
+    public static func cutoff(now: Date, keepingDays days: Int) -> Date {
+        let d = days >= 1 ? min(days, retentionDays) : retentionDays
+        return now.addingTimeInterval(-Double(d) * 86_400)
+    }
+
+    /// Pages last visited before `cutoff` (what a shorter period removes now).
+    public func countVisited(before cutoff: Date) -> Int {
+        entries.values.reduce(0) { $0 + ($1.lastVisit < cutoff ? 1 : 0) }
+    }
+
+    /// Drops pages not visited in `days` (Settings ▸ "Remove history items",
+    /// never more than `retentionDays`); past `maxEntries`, keeps the most
+    /// recently visited 90% (so the sort runs once per 1,000 new pages, not
+    /// on every visit). Returns true if anything was dropped.
+    @discardableResult
+    public mutating func prune(now: Date, keepingDays days: Int = retentionDays) -> Bool {
+        let before = entries.count
+        let cutoff = Self.cutoff(now: now, keepingDays: days)
+        if entries.values.contains(where: { $0.lastVisit < cutoff }) {
+            entries = entries.filter { $0.value.lastVisit >= cutoff }
+        }
         if entries.count > Self.maxEntries {
             let keep = byKeepPriority().prefix(Self.maxEntries * 9 / 10)
             entries = Dictionary(uniqueKeysWithValues: keep.map { ($0.url, $0) })
         }
+        return entries.count != before
     }
 
     /// Pages the user typed first, then most recent first: what is kept
@@ -287,7 +305,7 @@ public struct History: Codable, Equatable, Sendable {
 
     /// Parses a history file. Nil for corrupt files or an unknown version.
     /// Every entry is re-validated: the file could have been edited.
-    public static func decode(_ data: Data, now: Date) -> History? {
+    public static func decode(_ data: Data, now: Date, keepingDays days: Int = retentionDays) -> History? {
         guard let raw = try? JSONDecoder().decode(History.self, from: data), raw.version == currentVersion else { return nil }
         var h = History()
         for e in raw.entries.values {
@@ -297,7 +315,7 @@ public struct History: Codable, Equatable, Sendable {
             if let old = h.entries[k], old.lastVisit >= clean.lastVisit { continue }
             h.entries[k] = clean
         }
-        h.prune(now: now)
+        h.prune(now: now, keepingDays: days)
         return h
     }
 

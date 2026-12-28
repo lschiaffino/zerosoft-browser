@@ -48,7 +48,7 @@ final class ZoomManager {
         // Unreadable or corrupt: start empty; the next change replaces it.
         if let data = PrivateFile.read(url, maxBytes: SiteZoom.maxFileBytes), var z = SiteZoom.decode(data) {
             let before = z.sites.count
-            z.expire(now: Date())
+            z.expire(now: Date(), keepingDays: HistoryManager.keepDays)
             zoom = z
             if z.sites.count != before { save() }
         }
@@ -157,6 +157,31 @@ final class ZoomManager {
         pending?.cancel(); pending = nil
         save()
         applyToAllTabs()
+    }
+
+    /// Settings ▸ "Remove history items" (and its hourly check): a site's
+    /// zoom goes with its history, here and in private windows' copies.
+    func expire(now: Date) {
+        let days = HistoryManager.keepDays
+        var gone = zoom.expire(now: now, keepingDays: days)
+        for w in Self.appWindows where w.privateZoom != nil {
+            if w.privateZoom?.expire(now: now, keepingDays: days) == true { gone = true }
+        }
+        guard gone else { return }
+        pending?.cancel(); pending = nil
+        save()
+        applyToAllTabs()
+    }
+
+    /// Sites whose zoom a period of `days` would remove now.
+    func sitesOlder(thanDays days: Int, now: Date = Date()) -> Int {
+        zoom.countChanged(before: History.cutoff(now: now, keepingDays: days))
+    }
+
+    /// Test aid: a zoom set at `date` (an old one, to expire).
+    func setForTest(_ factor: Double, for url: URL?, at date: Date) {
+        _ = zoom.set(factor, for: url, at: date)
+        save()
     }
 
     /// The last history page of a site was forgotten (⇧⌫ in suggestions).
