@@ -1,0 +1,219 @@
+import AppKit
+import BrowserCore
+import WebKit
+
+/// `ZeroBrowser --bookmarks-file tmp.json --bookmark-test out.png http://127.0.0.1:PORT/index.html`
+/// (serve Tests/BookmarkPages). Drives ⌘D through the same key path as a
+/// person, the popover (rename, Escape, Remove), the Bookmarks menu and the
+/// file; screenshots the popover and the menu's items. Prints PASS/FAIL per
+/// check, exits 0 only if all pass.
+final class BookmarkTest {
+    let controller: BrowserWindowController
+    let output: URL
+    let page: URL
+    private var failures = 0
+    private let mgr = BookmarkManager.shared
+
+    init(controller: BrowserWindowController, output: URL, page: URL) {
+        self.controller = controller
+        self.output = output
+        self.page = page
+    }
+
+    private func check(_ ok: Bool, _ name: String) {
+        print("bookmark-test: \(ok ? "PASS" : "FAIL") \(name)")
+        if !ok { failures += 1 }
+    }
+
+    private var star: NSButton { controller.bookmarkButton }
+    private var starFilled: Bool { star.contentTintColor != nil }
+    private var host: String { "\(page.host ?? ""):\(page.port ?? 80)" }
+
+    /// ⌘D the way AppKit delivers it: the app's key monitor first.
+    private func commandD() -> Bool {
+        guard let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+                                       windowNumber: controller.window?.windowNumber ?? 0, context: nil,
+                                       characters: "d", charactersIgnoringModifiers: "d", isARepeat: false, keyCode: 2) else { return false }
+        return AppDelegate.handleTabKey(e, in: controller)
+    }
+
+    func run() {
+        setvbuf(stdout, nil, _IOLBF, 0)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in
+            print("bookmark-test: FAIL timed out"); self?.failures += 1; self?.finish()
+        }
+        check(mgr.loaded && mgr.bookmarks.isEmpty, "starts with an empty bookmarks file")
+        check(star.isHidden, "no star on the start page")
+        let before = mgr.bookmarks.count
+        _ = commandD()
+        check(mgr.bookmarks.count == before && controller.bookmarkPopoverForTest == nil, "⌘D on the start page saves nothing")
+        load(page) { [self] in addWithKey() }
+    }
+
+    private func addWithKey() {
+        check(!star.isHidden && !starFilled, "empty star on a web page")
+        guard let wv = controller.current?.liveWebView else { return finish() }
+        controller.window?.makeFirstResponder(wv)
+        check(commandD(), "⌘D is taken before the page")
+        let b = mgr.bookmark(for: page)
+        check(b != nil, "⌘D saves the page")
+        check(b?.title == "PayPal — Log in", "named after the page title (got \(b?.title ?? "nil"))")
+        check(b?.host == host, "host is the real site \(host) (got \(b?.host ?? "nil"))")
+        check(starFilled, "star filled after ⌘D")
+        let pop = controller.bookmarkPopoverForTest
+        check(pop != nil, "popover open under the star")
+        check(pop?.nameField.stringValue == "PayPal — Log in", "popover shows the name to edit")
+        wv.evaluateJavaScript("JSON.stringify(seenKeys)") { [self] v, _ in
+            check((v as? String) == "[]", "the page never saw ⌘D (saw \(v as? String ?? "?"))")
+            shoot(suffix: "-popover") { [self] in rename() }
+        }
+    }
+
+    private func rename() {
+        guard let pop = controller.bookmarkPopoverForTest, let id = mgr.bookmark(for: page)?.id else { check(false, "popover still open"); return finish() }
+        // Escape keeps the old name.
+        pop.nameField.stringValue = "Typed then cancelled"
+        _ = pop.control(pop.nameField, textView: NSTextView(), doCommandBy: #selector(NSResponder.cancelOperation(_:)))
+        after(0.5) { [self] in
+            check(mgr.bookmarks.bookmark(id: id)?.title == "PayPal — Log in", "Escape keeps the name")
+            check(controller.bookmarkPopoverForTest == nil, "Escape closes the popover")
+            controller.bookmarkPage(nil)
+            after(0.5) { [self] in
+                guard let pop = controller.bookmarkPopoverForTest else { check(false, "⌘D on a saved page reopens the popover"); return finish() }
+                check(mgr.bookmarks.count == 1, "⌘D on a saved page doesn't add a second one")
+                pop.nameField.stringValue = "Local test page"
+                _ = pop.control(pop.nameField, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:)))
+                after(0.5) { [self] in
+                    check(mgr.bookmarks.bookmark(id: id)?.title == "Local test page", "Return saves the new name")
+                    check(controller.bookmarkPopoverForTest == nil, "Return closes the popover")
+                    menu()
+                }
+            }
+        }
+    }
+
+    private func menu() {
+        let menu = BookmarksMenu.shared.build()
+        BookmarksMenu.shared.menuNeedsUpdate(menu)
+        check(menu.items.first?.title == "Edit Bookmark…", "menu offers Edit Bookmark on a saved page")
+        BookmarksMenu.shared.menuWillOpen(menu)
+        let item = menu.items.last
+        check(item?.title.hasPrefix("Local test page") == true, "menu item uses the name (got \(menu.items.map(\.title)))")
+        check(item?.attributedTitle?.string.hasSuffix(host) == true, "menu item shows the real host (\(item?.attributedTitle?.string ?? "nil"))")
+        // Another page: empty star; picking the bookmark comes back.
+        load(page.deletingLastPathComponent().appendingPathComponent("other.html")) { [self] in
+            check(!starFilled, "star empty on a page that isn't saved")
+            let menu2 = BookmarksMenu.shared.build()
+            BookmarksMenu.shared.menuNeedsUpdate(menu2)
+            check(menu2.items.first?.title == "Bookmark This Page…", "menu offers Bookmark This Page elsewhere")
+            guard let item else { return finish() }
+            whenLoaded { [self] in
+                check(controller.current?.url == page && starFilled, "picking the bookmark opens it in this tab")
+                remove()
+            }
+            BookmarksMenu.shared.openBookmark(item)
+        }
+    }
+
+    private func remove() {
+        controller.bookmarkPage(nil)
+        after(0.4) { [self] in
+            guard let pop = controller.bookmarkPopoverForTest else { check(false, "popover for remove"); return finish() }
+            pop.removeBookmark(nil)
+            after(0.4) { [self] in
+                check(mgr.bookmarks.isEmpty && !starFilled, "Remove deletes it and empties the star")
+                controller.window?.undoManager?.undo()
+                check(mgr.bookmarks.count == 1 && starFilled && mgr.bookmark(for: page)?.title == "Local test page", "⌘Z brings it back with its name")
+                secrets()
+            }
+        }
+    }
+
+    /// A page whose address carries a token: the star still fills, the file never has it.
+    private func secrets() {
+        var c = URLComponents(url: page.deletingLastPathComponent().appendingPathComponent("other.html"), resolvingAgainstBaseURL: false)!
+        c.query = "token=SECRET123&view=2"
+        load(c.url!) { [self] in
+            controller.bookmarkPage(nil)
+            controller.bookmarkPopoverForTest?.done(nil)
+            check(starFilled, "page with a token in its address shows as saved")
+            mgr.flush()
+            after(0.3) { [self] in
+                guard let i = CommandLine.arguments.firstIndex(of: "--bookmarks-file") else { check(false, "--bookmarks-file given"); return finish() }
+                let path = CommandLine.arguments[i + 1]
+                let text = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+                let perms = (try? FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int) ?? nil
+                check(text.contains("Local test page") && text.contains("view=2"), "file has both bookmarks")
+                check(!text.contains("SECRET123"), "file never has the token")
+                check(perms == 0o600, "file is 0600 (got \(String(perms ?? 0, radix: 8)))")
+                menuShot()
+            }
+        }
+    }
+
+    /// The menu items rendered into a panel, for the screenshot.
+    private func menuShot() {
+        load(page) { [self] in
+            let menu = BookmarksMenu.shared.build()
+            BookmarksMenu.shared.menuNeedsUpdate(menu)
+            BookmarksMenu.shared.menuWillOpen(menu)
+            let stack = NSStackView(views: menu.items.compactMap { item -> NSView? in
+                guard let t = item.attributedTitle ?? (item.title.isEmpty ? nil : NSAttributedString(string: item.title)) else { return nil }
+                let l = NSTextField(labelWithAttributedString: t)
+                return l
+            })
+            stack.orientation = .vertical
+            stack.alignment = .leading
+            stack.edgeInsets = NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 14)
+            stack.wantsLayer = true
+            stack.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+            stack.layer?.borderColor = NSColor.separatorColor.cgColor
+            stack.layer?.borderWidth = 1
+            stack.layer?.cornerRadius = 8
+            controller.webContainer.addSubview(stack)
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                stack.topAnchor.constraint(equalTo: controller.webContainer.topAnchor, constant: 8),
+                stack.trailingAnchor.constraint(equalTo: controller.webContainer.trailingAnchor, constant: -60),
+            ])
+            shoot(suffix: "-menu") { [self] in
+                stack.removeFromSuperview()
+                finish()
+            }
+        }
+    }
+
+    private func finish() {
+        print("bookmark-test: \(failures == 0 ? "ALL PASS" : "\(failures) FAILED")")
+        let code: Int32 = failures == 0 ? 0 : 1
+        DispatchQueue.main.async { exit(code) }
+    }
+
+    // MARK: Helpers
+
+    private func shoot(suffix: String, then: @escaping () -> Void) {
+        let base = output.deletingPathExtension().path
+        let url = URL(fileURLWithPath: base + suffix + ".png")
+        SelfTest.writeWindowPNG(of: controller, to: url) { error in
+            if let error { print("bookmark-test: screenshot failed \(error)") } else { print("bookmark-test: wrote \(url.path)") }
+            then()
+        }
+    }
+
+    private func whenLoaded(_ then: @escaping () -> Void) {
+        var done = false
+        controller.onFinishLoad = { [weak self] _ in
+            guard !done else { return }
+            done = true
+            self?.controller.onFinishLoad = nil
+            self?.after(0.3, then)
+        }
+    }
+
+    private func load(_ url: URL, then: @escaping () -> Void) {
+        whenLoaded(then)
+        controller.open(url, typed: true)
+    }
+
+    private func after(_ s: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + s, execute: f) }
+}

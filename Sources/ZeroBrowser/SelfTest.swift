@@ -93,14 +93,14 @@ final class SelfTest {
                 }
             }
             // The site info popover is its own window too: drawn under its button.
-            if let (pop, anchor) = controller.siteInfoForCapture ?? controller.downloadsForCapture,
+            if let (pop, anchor) = controller.siteInfoForCapture ?? controller.downloadsForCapture ?? controller.bookmarkForCapture,
                let prep = pop.bitmapImageRepForCachingDisplay(in: pop.bounds) {
                 pop.cacheDisplay(in: pop.bounds, to: prep)
                 let a = anchor.convert(anchor.bounds, to: content)
                 let s = pop.bounds.size
-                let r = NSRect(x: max(8, a.midX - s.width / 2), y: a.minY - s.height - 8, width: s.width, height: s.height)
+                let r = NSRect(x: max(8, min(a.midX - s.width / 2, size.width - s.width - 8)), y: a.minY - s.height - 8, width: s.width, height: s.height)
                 // Popovers are vibrant: semantic colors don't resolve offscreen.
-                let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+                let dark = (controller.window?.effectiveAppearance ?? NSApp.effectiveAppearance).bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
                 pop.effectiveAppearance.performAsCurrentDrawingAppearance {
                     NSColor(white: dark ? 0.17 : 1, alpha: 1).setFill()
                     let path = NSBezierPath(roundedRect: r, xRadius: 10, yRadius: 10)

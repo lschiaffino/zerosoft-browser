@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-28 | bookmarks (#20), median of 5 | 77.6 | 203.4 | n/a | 264 (5-tab runs: 265) | 445 |
 | 2026-12-27 | agent read gate (#19), median of 5 | 77.8 | 203.3 | n/a | 268 (5-tab runs: 264) | 458 |
 | 2026-12-27 | unresponsive pages (#18), median of 5 (main same session: 77.1 / 202.8 / 265 / 475) | 77.0 | 203.1 | n/a | 261 (5-tab runs: 264) | 472 |
 | 2026-12-27 | dialog answer pacing (#17), median of 5 | 78.1 | 202.2 | n/a | 251 (5-tab runs: 253) | 425 |
@@ -71,6 +72,13 @@ fixes: a reload of a page stuck in `for (;;) {}` never finished before (the
 tab stayed dead until closed); now Stop Page or ⌘R gets a working tab back
 in about 3 s, and a closed frozen tab no longer leaves its process burning a
 CPU core (`--hang-test`).
+
+Bookmarks (#20): nothing on the page-load path. The star's lookup on each
+page change is a dictionary hit (adding 10,000 bookmarks takes 0.04 s in
+`BookmarksTests.testListIsCapped`; 7.5 s before the URL index). The file is
+parsed off the main thread after launch. The bench runs in test mode, which
+keeps bookmarks in memory only, so the table measures the code paths, not a
+big file.
 
 Per extra live tab: ≈ 31 MB (bench page with 400-row table, 200 cards and a
 50k-object JS array).
