@@ -35,6 +35,12 @@ final class HistoryManager {
     }
 
     static var userWantsHistory: Bool { BrowserSettings.isOn(.saveHistory, in: AppSettings.defaults) }
+    /// Settings ▸ "Remove history items": days a page is kept.
+    static var keepDays: Int { BrowserSettings.historyDays(in: AppSettings.defaults) }
+    /// How often old pages are removed while the app runs: "after one day"
+    /// is at most this late.
+    static let expiryInterval: TimeInterval = 3600
+    private(set) var expiryTimer: Timer?
 
     private var testMode = false
     private var usesRealFile = true
@@ -57,11 +63,12 @@ final class HistoryManager {
             return
         }
         enabled = true
+        startExpiryTimer()
         // Parsed off the main thread so a big history never delays launch.
-        let url = file, gen = generation
+        let url = file, gen = generation, days = Self.keepDays
         io.async {
             let exists = FileManager.default.fileExists(atPath: url.path)
-            let parsed = PrivateFile.read(url, maxBytes: History.maxFileBytes).flatMap { History.decode($0, now: Date()) }
+            let parsed = PrivateFile.read(url, maxBytes: History.maxFileBytes).flatMap { History.decode($0, now: Date(), keepingDays: days) }
             DispatchQueue.main.async { [weak self] in
                 guard let self, gen == self.generation, self.enabled else { return }
                 self.finishLoading(parsed, fileExisted: exists)
@@ -83,6 +90,7 @@ final class HistoryManager {
         } else {
             guard enabled else { return }
             pending?.cancel(); pending = nil
+            expiryTimer?.invalidate(); expiryTimer = nil
             generation += 1
             enabled = false
             loaded = false
@@ -112,12 +120,15 @@ final class HistoryManager {
             NSLog("zerosoft: history file unusable, moved to \(aside.lastPathComponent)")
         }
         loaded = true
+        deleteSetAsideCopies(lastSavedBefore: History.cutoff(now: Date(), keepingDays: Self.keepDays))
         if let cleared = clearedBeforeLoad {
             clearedBeforeLoad = nil
             apply(clear: cleared)
             dirty = true
         }
         for v in early { history.record(v.url, title: v.title, typed: v.typed, at: v.at) }
+        // The period may have been shortened while the file was read.
+        if history.prune(now: Date(), keepingDays: Self.keepDays) { dirty = true }
         if dirty || !early.isEmpty { early = []; changed() }
         NotificationCenter.default.post(name: Self.didChange, object: nil)
         let waiting = onLoaded
@@ -150,6 +161,44 @@ final class HistoryManager {
         guard let key = History.key(url), let before = history.entries[key] else { return }
         history.updateTitle(url, title: title)
         if history.entries[key]?.title != before.title { changed() }
+    }
+
+    /// Test aid: a visit recorded at `date` (an old one, to expire).
+    func recordForTest(_ url: URL, at date: Date) {
+        guard enabled, loaded, history.record(url, title: nil, typed: false, at: date) else { return }
+        changed()
+    }
+
+    // MARK: Expiring
+
+    private func startExpiryTimer() {
+        guard expiryTimer == nil else { return }
+        let t = Timer(timeInterval: Self.expiryInterval, repeats: true) { _ in
+            HistoryManager.shared.expireOld(now: Date())
+        }
+        t.tolerance = 60
+        RunLoop.main.add(t, forMode: .common)
+        expiryTimer = t
+    }
+
+    /// Pages a period of `days` would remove now (the Settings question).
+    func pagesOlder(thanDays days: Int, now: Date = Date()) -> Int {
+        guard enabled, loaded else { return 0 }
+        return history.countVisited(before: History.cutoff(now: now, keepingDays: days))
+    }
+
+    /// Removes pages (and per-site zoom) older than the period: hourly, and
+    /// right away when the setting changes. Saved at once, so the removed
+    /// pages leave the disk too.
+    func expireOld(now: Date) {
+        ZoomManager.shared.expire(now: now)
+        guard enabled else { return }
+        deleteSetAsideCopies(lastSavedBefore: History.cutoff(now: now, keepingDays: Self.keepDays))
+        guard loaded else { return }
+        if history.prune(now: now, keepingDays: Self.keepDays) {
+            changed(saveNow: true)
+            NotificationCenter.default.post(name: Self.didChange, object: nil)
+        }
     }
 
     // MARK: Forgetting
@@ -197,6 +246,22 @@ final class HistoryManager {
         }
     }
 
+    /// Set-aside copies (unreadable files) hold history too. A copy keeps
+    /// its file's last save as its date, so nothing in one saved before the
+    /// cutoff is newer than it: such copies go with the period.
+    private func deleteSetAsideCopies(lastSavedBefore cutoff: Date) {
+        let dir = file.deletingLastPathComponent()
+        io.async {
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+            for n in names where n.hasPrefix("history.bad") && n.hasSuffix(".json") {
+                let u = dir.appendingPathComponent(n)
+                let saved = (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+                if let saved, saved >= cutoff { continue }
+                try? FileManager.default.removeItem(at: u)
+            }
+        }
+    }
+
     private func deleteSetAsideCopies() {
         let dir = file.deletingLastPathComponent()
         io.async {
@@ -232,7 +297,9 @@ final class HistoryManager {
         pending?.cancel(); pending = nil
         if enabled, loaded, dirty {
             dirty = false
-            // Trimmed in memory too, so each save doesn't re-trim the same pages.
+            // Trimmed in memory too, so each save doesn't re-trim the same
+            // pages; never writes a page older than the period.
+            history.prune(now: Date(), keepingDays: Self.keepDays)
             history.trimToFileLimit()
             let snapshot = history, url = file // a value copy: safe to hand off
             io.async {

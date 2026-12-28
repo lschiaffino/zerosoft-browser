@@ -65,6 +65,15 @@ Swift + AppKit + WKWebView. Private repo, not released.
   Clear History… (last hour, today, today and yesterday, all).
   Settings ▸ Privacy turns it off after asking: history and per-site zoom are deleted
   now (memory and files), and nothing visited while it is off is kept.
+  Settings ▸ Privacy ▸ Remove history items: after one day, one week, two
+  weeks, one month or three months (the default and the cap). It applies now
+  and keeps applying: on load, on every save and every hour, so "after one
+  day" is at most an hour late (Safari's equivalent is widely reported not to
+  delete anything; Chrome and Firefox have no such setting). Pages, per-site
+  zoom and set-aside copies of an unreadable file all expire. A shorter
+  period that would remove something now asks first (Return and Escape
+  cancel). `defaults write ZeroBrowser historyDays -int 3` sets any whole
+  number of days up to 90.
 - Downloads: links with `download`, files the browser can't show and
   `Content-Disposition: attachment` responses are saved to ~/Downloads. The
   first download a site starts asks first: a native sheet over that tab only
@@ -210,7 +219,8 @@ Swift + AppKit + WKWebView. Private repo, not released.
   history, so it is treated as history (Chrome and Firefox keep it in site
   settings that survive clearing history): Clear History clears it for the
   same range, forgetting a site's last page in the suggestions (⇧⌫) forgets
-  its zoom, a site not visited for 90 days is forgotten like its pages, and
+  its zoom, a site not visited within history's period (Remove history
+  items, at most 90 days) is forgotten like its pages, and
   with history off it is kept in memory only. At most 1,000
   sites, in `zoom.json` (0600) in `~/Library/Application Support/ZeroBrowser`.
   The start page and other pages without a site zoom for that tab only and
@@ -317,7 +327,7 @@ python3 -I scripts/serve-test-pages.py Tests/MediaPages 8797   # in another term
 python3 -I scripts/serve-test-pages.py Tests/PrivatePages 8791   # in another terminal
 .build/debug/ZeroBrowser --history-file /tmp/h.json --session-file /tmp/s.json --zoom-file /tmp/z.json --private-test out.png http://127.0.0.1:8791/index.html   # private windows: own storage, no history/session/zoom
 .build/debug/ZeroBrowser --sitedata-test out.png http://127.0.0.1:8791/index.html   # same pages (localhost must reach them): clear one site's cookies and data, Clear History's data option; in-memory store only
-.build/debug/ZeroBrowser --history-file /tmp/h.json --session-file /tmp/s.json --zoom-file /tmp/z.json --settings-test out.png http://127.0.0.1:8791/index.html   # same pages: ⌘, window, every switch applied live, history off deletes history and zoom, Escape/Return, ⌘W
+.build/debug/ZeroBrowser --history-file /tmp/h.json --session-file /tmp/s.json --zoom-file /tmp/z.json --settings-test out.png http://127.0.0.1:8791/index.html   # same pages: ⌘, window, every switch applied live, history off deletes history and zoom, Remove history items (asks, expires pages, zoom and set-aside copies, hourly), Escape/Return, ⌘W
 ```
 
 ## Prompt-injection suite

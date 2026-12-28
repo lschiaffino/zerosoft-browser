@@ -132,6 +132,36 @@ import Testing
         #expect(back.entries["https://s\(History.maxEntries - 1).test/?q=" + String(repeating: "b", count: History.maxURLLength - 40)] != nil)
     }
 
+    @Test func aShorterPeriodPrunesAndDecodesShorter() throws {
+        var h = History()
+        h.record(u("https://week.test/"), title: nil, typed: true, at: daysAgo(6))
+        h.record(u("https://twodays.test/"), title: nil, typed: false, at: daysAgo(1.5))
+        h.record(u("https://hour.test/"), title: nil, typed: false, at: now.addingTimeInterval(-3600))
+        #expect(h.countVisited(before: History.cutoff(now: now, keepingDays: 1)) == 2)
+        #expect(h.countVisited(before: History.cutoff(now: now, keepingDays: 7)) == 0)
+        let data = try h.encoded()
+        // Decoding honours the period: a typed page isn't spared.
+        let oneDay = try #require(History.decode(data, now: now, keepingDays: 1))
+        #expect(oneDay.entries.keys.sorted() == ["https://hour.test/"])
+        #expect(try #require(History.decode(data, now: now, keepingDays: 7)).count == 3)
+        // Nothing to drop: prune says so.
+        do { let r = h.prune(now: now, keepingDays: 7); #expect(!r) }
+        do { let r = h.prune(now: now, keepingDays: 1); #expect(r) }
+        #expect(h.entries.keys.sorted() == ["https://hour.test/"])
+    }
+
+    @Test func thePeriodNeverExceedsTheCap() {
+        let cap = daysAgo(Double(History.retentionDays))
+        #expect(History.cutoff(now: now, keepingDays: 365) == cap)
+        #expect(History.cutoff(now: now, keepingDays: 0) == cap, "below one day reads as the cap")
+        #expect(History.cutoff(now: now, keepingDays: -3) == cap)
+        #expect(History.cutoff(now: now, keepingDays: 14) == daysAgo(14))
+        var h = History()
+        h.record(u("https://old.test/"), title: nil, typed: false, at: daysAgo(100))
+        h.prune(now: now, keepingDays: 365)
+        #expect(h.isEmpty)
+    }
+
     @Test func forgettingAndRetention() {
         var h = History()
         h.record(u("https://a.test/"), title: nil, typed: false, at: daysAgo(100))

@@ -5,7 +5,52 @@ import Foundation
 /// changes the real settings.
 public enum BrowserSettings {
     public enum Key: String, CaseIterable, Sendable {
-        case restoreSession, saveHistory, httpsOnly, tabSuspendMinutes
+        case restoreSession, saveHistory, httpsOnly, tabSuspendMinutes, historyDays
+    }
+
+    // MARK: Remove history items after…
+
+    /// The choices offered, in days. The longest is history's own cap
+    /// (`History.retentionDays`): nothing is kept longer.
+    public static let historyDayChoices: [Int] = [1, 7, 14, 30, History.retentionDays]
+
+    /// Days a page stays in history. Unset or unusable (not a whole number
+    /// of at least one day) reads as the cap; longer is capped.
+    public static func historyDays(in d: UserDefaults) -> Int {
+        let raw = d.object(forKey: Key.historyDays.rawValue)
+        let v: Double
+        if let n = raw as? NSNumber {
+            // A Bool is an NSNumber too: `-bool true` must not read as one day.
+            guard CFGetTypeID(n) != CFBooleanGetTypeID() else { return History.retentionDays }
+            v = n.doubleValue
+        } else if let s = raw as? String, let i = Int(s.trimmingCharacters(in: .whitespaces)) {
+            v = Double(i) // `defaults write ZeroBrowser historyDays 7` (no -int)
+        } else {
+            return History.retentionDays
+        }
+        guard v.isFinite, v >= 1, v.rounded() == v else { return History.retentionDays }
+        return Int(min(v, Double(History.retentionDays)))
+    }
+
+    public static func setHistoryDays(_ days: Int, in d: UserDefaults) {
+        d.set(days >= 1 ? min(days, History.retentionDays) : History.retentionDays, forKey: Key.historyDays.rawValue)
+    }
+
+    /// The menu for `current`: the standard choices, plus `current` (from
+    /// `defaults write`) in order, shown as is.
+    public static func historyDaysMenu(current: Int) -> [Int] {
+        historyDayChoices.contains(current) ? historyDayChoices : (historyDayChoices + [current]).sorted()
+    }
+
+    public static func historyDaysTitle(_ days: Int) -> String {
+        switch days {
+        case 1: return "After one day"
+        case 7: return "After one week"
+        case 14: return "After two weeks"
+        case 30: return "After one month"
+        case 90: return "After three months"
+        default: return "After \(days) days"
+        }
     }
 
     /// On/off settings, all on unless the user turned them off.

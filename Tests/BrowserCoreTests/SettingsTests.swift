@@ -68,4 +68,36 @@ private func withSuite(_ body: (UserDefaults) -> Void) {
         #expect(BrowserSettings.sleepTitle(120) == "After 2 hours")
         #expect(BrowserSettings.sleepTitle(90) == "After 90 minutes")
     }
+
+    @Test func historyDays() {
+        withSuite { d in
+            #expect(BrowserSettings.historyDays(in: d) == 90, "unset reads as the cap")
+            BrowserSettings.setHistoryDays(1, in: d)
+            #expect(BrowserSettings.historyDays(in: d) == 1)
+            #expect(d.object(forKey: "historyDays") as? Int == 1, "the key `defaults write` uses")
+            BrowserSettings.setHistoryDays(400, in: d)
+            #expect(BrowserSettings.historyDays(in: d) == 90, "never stored above the cap")
+            BrowserSettings.setHistoryDays(0, in: d)
+            #expect(BrowserSettings.historyDays(in: d) == 90, "never stores an unusable value")
+            d.set(3, forKey: "historyDays")
+            #expect(BrowserSettings.historyDays(in: d) == 3)
+            d.set(365, forKey: "historyDays")
+            #expect(BrowserSettings.historyDays(in: d) == 90, "longer is capped")
+            d.set("7", forKey: "historyDays") // `defaults write` without -int
+            #expect(BrowserSettings.historyDays(in: d) == 7)
+            let bad: [Any] = [0, -2, 1.5, Double.nan, Double.infinity, "x", "1.5", "0", true]
+            for b in bad {
+                d.set(b, forKey: "historyDays")
+                #expect(BrowserSettings.historyDays(in: d) == 90, "\(b) reads as the cap")
+            }
+        }
+    }
+
+    @Test func historyDaysMenuAndTitles() {
+        #expect(BrowserSettings.historyDaysMenu(current: 90) == [1, 7, 14, 30, 90])
+        #expect(BrowserSettings.historyDaysMenu(current: 3) == [1, 3, 7, 14, 30, 90])
+        #expect(BrowserSettings.historyDayChoices.map(BrowserSettings.historyDaysTitle)
+                == ["After one day", "After one week", "After two weeks", "After one month", "After three months"])
+        #expect(BrowserSettings.historyDaysTitle(3) == "After 3 days")
+    }
 }

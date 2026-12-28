@@ -19,6 +19,7 @@ enum AppSettings {
         defaults = suite
         for k in [BrowserSettings.Key.restoreSession, .saveHistory, .httpsOnly] { BrowserSettings.set(k, true, in: suite) }
         BrowserSettings.setSleepMinutes(BrowserSettings.defaultSleepMinutes, in: suite)
+        BrowserSettings.setHistoryDays(History.retentionDays, in: suite)
     }
 
     static func cleanUpTestSuite() {
@@ -176,6 +177,7 @@ final class GeneralSettingsPane: NSViewController {
         sleep.identifier = NSUserInterfaceItemIdentifier("tabSleep")
         sleep.target = self
         sleep.action = #selector(chooseSleep(_:))
+        sleep.setAccessibilityLabel("Tab sleep")
         let main = SettingsLayout.grid([
             ("Startup:", SettingsLayout.stack(restore, note: "Kept on this Mac only. Private windows never come back. Turning this off forgets the last session.")),
             ("Bookmarks:", SettingsLayout.stack(bookmarksBar, note: "Also View ▸ Show Bookmarks Bar (⇧⌘B).")),
@@ -242,14 +244,23 @@ final class GeneralSettingsPane: NSViewController {
 final class PrivacySettingsPane: NSViewController {
     private(set) var history: NSButton!
     private(set) var httpsOnly: NSButton!
+    private(set) var keepFor: NSPopUpButton!
     /// The "turn off history?" sheet while it is up (tests).
     private(set) var historyAlert: NSAlert?
+    /// The "remove older history now?" sheet while it is up (tests).
+    private(set) var expireAlert: NSAlert?
 
     override func loadView() {
         history = SettingsLayout.checkbox("Keep browsing history", id: "saveHistory", target: self, action: #selector(toggleHistory(_:)))
         httpsOnly = SettingsLayout.checkbox("HTTPS-Only Mode", id: "httpsOnly", target: self, action: #selector(toggleHTTPS(_:)))
+        keepFor = NSPopUpButton(frame: .zero, pullsDown: false)
+        keepFor.identifier = NSUserInterfaceItemIdentifier("historyDays")
+        keepFor.target = self
+        keepFor.action = #selector(chooseKeepFor(_:))
+        keepFor.setAccessibilityLabel("Remove history items")
         let grid = SettingsLayout.grid([
             ("History:", SettingsLayout.stack(history, note: "Kept on this Mac only, for address bar suggestions and the History menu. Turning this off deletes it, with the zoom you set for each site. Private windows never keep history.")),
+            ("Remove history items:", SettingsLayout.stack(keepFor, note: "Pages you haven't visited in that time, and the zoom of sites you haven't visited, are removed from this Mac. Checked every hour.")),
             ("Connections:", SettingsLayout.stack(httpsOnly, note: "Opens every site over HTTPS, and asks before loading one that only works over plain HTTP, where others on the network can read and change the page.")),
         ])
         view = SettingsLayout.container([grid])
@@ -261,6 +272,65 @@ final class PrivacySettingsPane: NSViewController {
         guard isViewLoaded else { return }
         history.state = HistoryManager.userWantsHistory ? .on : .off
         httpsOnly.state = HTTPSOnly.enabledByUser ? .on : .off
+        let current = HistoryManager.keepDays
+        keepFor.removeAllItems()
+        for days in BrowserSettings.historyDaysMenu(current: current) {
+            keepFor.addItem(withTitle: BrowserSettings.historyDaysTitle(days))
+            keepFor.lastItem?.representedObject = days
+        }
+        keepFor.selectItem(at: keepFor.itemArray.firstIndex { ($0.representedObject as? Int) == current } ?? 0)
+        keepFor.isEnabled = history.state == .on
+    }
+
+    /// A shorter period that would remove pages or zooms now asks first
+    /// (Return and Escape cancel); otherwise it applies right away. While
+    /// history is still loading, the question waits for it: what would go
+    /// isn't known yet.
+    @objc func chooseKeepFor(_ sender: NSPopUpButton) {
+        guard let days = sender.selectedItem?.representedObject as? Int, days != HistoryManager.keepDays else { return }
+        refresh() // shows the old period until applied or confirmed
+        HistoryManager.shared.whenLoaded { [weak self] in self?.confirmKeepFor(days) }
+    }
+
+    private func confirmKeepFor(_ days: Int) {
+        guard days != HistoryManager.keepDays else { return }
+        let pages = HistoryManager.shared.pagesOlder(thanDays: days)
+        let zooms = ZoomManager.shared.sitesOlder(thanDays: days)
+        guard pages + zooms > 0, let window = view.window, window.attachedSheet == nil else { return applyKeepFor(days) }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        let period = BrowserSettings.historyDaysTitle(days).replacingOccurrences(of: "After ", with: "")
+        alert.messageText = "Remove history older than \(period)?"
+        alert.informativeText = Self.expireText(pages: pages, zooms: zooms, period: period)
+        let remove = alert.addButton(withTitle: "Remove")
+        remove.hasDestructiveAction = true
+        let cancel = alert.addButton(withTitle: "Cancel")
+        expireAlert = alert
+        let escape = SheetKeys.escapeCancels(alert, on: window)
+        alert.beginSheetModal(for: window) { [weak self] response in
+            SheetKeys.remove(escape)
+            self?.expireAlert = nil
+            guard response == .alertFirstButtonReturn else { return }
+            self?.applyKeepFor(days)
+        }
+        remove.keyEquivalent = ""
+        cancel.keyEquivalent = "\r"
+    }
+
+    static func expireText(pages: Int, zooms: Int, period: String) -> String {
+        let what: String
+        if pages > 0 {
+            what = "\(pages == 1 ? "1 page" : "\(pages) pages") you haven't visited in \(period) \(pages == 1 ? "is" : "are") removed from this Mac now, with the zoom of sites you haven't visited since."
+        } else {
+            what = "The zoom you set for \(zooms == 1 ? "1 site" : "\(zooms) sites") you haven't visited in \(period) is removed from this Mac now."
+        }
+        return what + " Bookmarks, cookies and open tabs stay."
+    }
+
+    private func applyKeepFor(_ days: Int) {
+        BrowserSettings.setHistoryDays(days, in: AppSettings.defaults)
+        HistoryManager.shared.expireOld(now: Date())
+        refresh()
     }
 
     @objc func toggleHistory(_ sender: NSButton) {
@@ -296,6 +366,7 @@ final class PrivacySettingsPane: NSViewController {
         HistoryManager.shared.userChangedSaving()
         ZoomManager.shared.userChangedSaving()
         history.state = on ? .on : .off
+        keepFor.isEnabled = on
     }
 
     /// Applies to every open window now (private ones keep their own
