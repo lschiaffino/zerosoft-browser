@@ -34,7 +34,7 @@ final class SessionManager {
         if testMode && realFile { enabled = false; return }
         guard Self.userWantsRestore else {
             enabled = false
-            if realFile { file.delete() } // turning it off forgets the last session
+            if realFile { file.delete(); file.deleteSetAside() } // turning it off forgets the last session
             return
         }
         enabled = true
@@ -55,6 +55,7 @@ final class SessionManager {
             enabled = false
             lastWritten = nil
             file.delete()
+            file.deleteSetAside()
         }
     }
 

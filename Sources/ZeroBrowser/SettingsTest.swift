@@ -48,7 +48,9 @@ final class SettingsTest {
             print("settings-test: FAIL timed out"); self?.failures += 1; self?.finish()
         }
         check(AppSettings.defaults !== UserDefaults.standard, "test mode reads a throwaway settings suite, not the real one")
-        check(d.object(forKey: "httpsOnly") == nil && d.object(forKey: "saveHistory") == nil, "the suite starts empty")
+        let own = AppSettings.testSuite.flatMap { d.persistentDomain(forName: $0) } ?? [:]
+        check(own["httpsOnly"] as? Bool == true && own["saveHistory"] as? Bool == true && own["restoreSession"] as? Bool == true
+              && own["tabSuspendMinutes"] as? Double == 10, "the suite holds every setting at its default (the real values can't show through)")
         wc = app?.windows.first
         guard wc != nil else { check(false, "a browser window is open"); return finish() }
         wc.window?.setFrameOrigin(NSPoint(x: 40, y: 40))
@@ -61,7 +63,10 @@ final class SettingsTest {
                 SessionManager.shared.saveNow()
                 check(exists(sessionFile), "the session was saved")
                 wc.zoom(.zoomIn)
-                after(1.0) { self.openSettings() }
+                after(1.0) { [self] in
+                    check(abs((wc.current?.liveWebView?.pageZoom ?? 1) - 1) > 0.01, "the page is zoomed")
+                    openSettings()
+                }
             }
         }
     }
@@ -137,8 +142,15 @@ final class SettingsTest {
                     check(alert.buttons.count == 2 && alert.buttons[1].keyEquivalent == "\r" && alert.buttons[0].keyEquivalent.isEmpty
                           && alert.buttons[0].hasDestructiveAction, "Return is Cancel; Turn Off is destructive")
                     shootSheet(sheet, "-history-sheet") { [self] in
-                        settings.window?.endSheet(sheet, returnCode: .alertSecondButtonReturn)
+                        // Escape cancels (through the app's event dispatch, like a key press).
+                        sheet.makeKey()
+                        if let esc = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: sheet.windowNumber,
+                                                      context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) {
+                            NSApp.postEvent(esc, atStart: false) // the real path: local monitors see it
+                        }
                         after(0.4) { [self] in
+                            check(settings.window?.attachedSheet == nil, "Escape cancels the sheet")
+                            if let s = settings.window?.attachedSheet { settings.window?.endSheet(s, returnCode: .alertSecondButtonReturn) }
                             check(BrowserSettings.isOn(.saveHistory, in: d) && HistoryManager.shared.enabled
                                   && HistoryManager.shared.history.count >= 1 && p.history.state == .on, "Cancel keeps history")
                             HistoryManager.shared.saveNow(wait: true)
@@ -161,6 +173,8 @@ final class SettingsTest {
                 check(!HistoryManager.shared.enabled && HistoryManager.shared.history.isEmpty, "history is emptied in memory")
                 check(!exists(historyFile), "the history file is deleted")
                 check(!exists(zoomFile), "the zoom file is deleted too")
+                check(ZoomManager.shared.zoom.sites.isEmpty && abs((wc.current?.liveWebView?.pageZoom ?? 0) - 1) < 0.01,
+                      "zoom levels are forgotten in memory and the open page is back to 100%")
                 var c = URLComponents(url: page, resolvingAgainstBaseURL: false)!
                 c.queryItems = (c.queryItems ?? []) + [URLQueryItem(name: "off", value: "1")]
                 load(c.url!) { [self] in
@@ -200,6 +214,8 @@ final class SettingsTest {
         after(0.3) { [self] in
             check(!w.isVisible, "⌘W closes Settings")
             check(app?.windows.count == 2, "browser windows are untouched")
+        check(!exists(zoomFile),
+              "zooms from before Turn Off never come back to disk")
             finish()
         }
     }

@@ -54,20 +54,21 @@ final class ZoomManager {
         }
     }
 
-    /// Settings ▸ "Keep browsing history": off deletes the file and keeps
-    /// zoom levels in memory only (until quit); on writes them again.
+    /// Settings ▸ "Keep browsing history". Off forgets every site's zoom
+    /// (memory, private windows' copies, the file) and open tabs go back to
+    /// 100%; later zooms stay in memory only. On starts empty, so zooms made
+    /// while history was off are never written.
     func userChangedSaving() {
         if testMode && customFile == nil { return }
         let url = customFile ?? Self.defaultURL
-        if HistoryManager.userWantsHistory {
-            guard file == nil else { return }
-            file = url
-            scheduleSave()
-        } else {
-            pending?.cancel(); pending = nil
-            file = nil
-            deleteFile(url)
-        }
+        let on = HistoryManager.userWantsHistory
+        if on, file != nil { return }
+        pending?.cancel(); pending = nil
+        zoom.removeAll()
+        for w in Self.appWindows where w.privateZoom != nil { w.privateZoom?.removeAll() }
+        file = on ? url : nil
+        deleteFile(url)
+        applyToAllTabs()
     }
 
     // MARK: Zooming

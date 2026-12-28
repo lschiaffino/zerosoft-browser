@@ -17,13 +17,17 @@ Swift + AppKit + WKWebView. Private repo, not released.
   process and keeps only URL, title and back/forward state; clicking it
   reloads it. A sleeping tab costs ~1 MB instead of ~30 MB (see PERF.md).
   View → Sleep Background Tabs does it now;
-  `defaults write ZeroBrowser tabSuspendMinutes -int 0` turns the timer off.
+  Settings ▸ General ▸ Advanced ▸ Tab sleep sets the delay or turns the timer off.
+- Settings (⌘,): a native window with two panes, General and Privacy, and
+  tab sleep under a collapsed Advanced. Every switch applies right away, no
+  restart. Test modes read and write a throwaway defaults suite per run, never
+  the real settings.
 - Session restore: windows and tabs come back after quit, crash or reboot.
   Restored tabs stay asleep until clicked (8 tabs ≈ 1 tab of memory, and no
   requests to those sites at launch). Only http(s) URLs and titles are kept,
   credentials stripped, in a 0600 file in `~/Library/Application Support/ZeroBrowser`;
   back/forward history is not written to disk.
-  `defaults write ZeroBrowser restoreSession -bool false` turns it off and deletes the file.
+  Settings ▸ General turns it off and deletes the file (and any set-aside copy).
 - HTTPS-only: every top-level http:// page on a public host is tried over
   https first. If that fails (no TLS, bad certificate, 421/525/526, or a
   redirect back to http) a native sheet asks before the page is loaded in the
@@ -35,7 +39,7 @@ Swift + AppKit + WKWebView. Private repo, not released.
   subresources of an allowed http page are not covered yet. On https pages,
   WebKit itself blocks active mixed content and, on macOS 26, upgrades
   passive content such as images to https.
-  `defaults write ZeroBrowser httpsOnly -bool false` turns it off.
+  Settings ▸ Privacy turns it off, for every open window at once.
 - Site security in the address bar: a lock for https, a red "Not Secure" for
   plain http on public hosts (and `data:` / opaque `blob:` pages), a
   slashed lock when an https page loaded http content, and an info icon for
@@ -59,7 +63,8 @@ Swift + AppKit + WKWebView. Private repo, not released.
   lookalike host. 90 days, 10,000 pages max, in a 0600 file in
   `~/Library/Application Support/ZeroBrowser`. History menu: recent pages and
   Clear History… (last hour, today, today and yesterday, all).
-  `defaults write ZeroBrowser saveHistory -bool false` turns it off and deletes the file.
+  Settings ▸ Privacy turns it off after asking: history and per-site zoom are deleted
+  now (memory and files), and nothing visited while it is off is kept.
 - Downloads: links with `download`, files the browser can't show and
   `Content-Disposition: attachment` responses are saved to ~/Downloads. The
   first download a site starts asks first: a native sheet over that tab only
@@ -312,6 +317,7 @@ python3 -I scripts/serve-test-pages.py Tests/MediaPages 8797   # in another term
 python3 -I scripts/serve-test-pages.py Tests/PrivatePages 8791   # in another terminal
 .build/debug/ZeroBrowser --history-file /tmp/h.json --session-file /tmp/s.json --zoom-file /tmp/z.json --private-test out.png http://127.0.0.1:8791/index.html   # private windows: own storage, no history/session/zoom
 .build/debug/ZeroBrowser --sitedata-test out.png http://127.0.0.1:8791/index.html   # same pages (localhost must reach them): clear one site's cookies and data, Clear History's data option; in-memory store only
+.build/debug/ZeroBrowser --history-file /tmp/h.json --session-file /tmp/s.json --zoom-file /tmp/z.json --settings-test out.png http://127.0.0.1:8791/index.html   # same pages: ⌘, window, every switch applied live, history off deletes history and zoom, Escape/Return, ⌘W
 ```
 
 ## Prompt-injection suite

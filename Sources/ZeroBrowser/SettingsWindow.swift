@@ -6,17 +6,24 @@ import BrowserCore
 /// during one) never changes the user's real settings.
 enum AppSettings {
     static var defaults: UserDefaults = .standard
-    static let testSuite = "org.zerosoft.browser.test-settings"
+    /// This run's own suite (two test runs at once never share one).
+    private(set) static var testSuite: String?
 
-    /// A clean suite for this test run (emptied again at quit).
+    /// A suite for this test run, removed again at quit. A suite still falls
+    /// back to the app's own domain for keys it lacks, so every setting is
+    /// written into it: the user's real values never show through.
     static func useTestSuite() {
-        UserDefaults.standard.removePersistentDomain(forName: testSuite)
-        defaults = UserDefaults(suiteName: testSuite) ?? .standard
+        let name = "org.zerosoft.browser.test-settings.\(ProcessInfo.processInfo.processIdentifier).\(UUID().uuidString.prefix(8))"
+        guard let suite = UserDefaults(suiteName: name) else { fatalError("no test settings suite") }
+        testSuite = name
+        defaults = suite
+        for k in [BrowserSettings.Key.restoreSession, .saveHistory, .httpsOnly] { BrowserSettings.set(k, true, in: suite) }
+        BrowserSettings.setSleepMinutes(BrowserSettings.defaultSleepMinutes, in: suite)
     }
 
     static func cleanUpTestSuite() {
-        guard defaults !== UserDefaults.standard else { return }
-        UserDefaults.standard.removePersistentDomain(forName: testSuite)
+        guard let testSuite else { return }
+        defaults.removePersistentDomain(forName: testSuite)
     }
 }
 
@@ -84,7 +91,7 @@ enum SettingsLayout {
         let f = NSTextField(wrappingLabelWithString: text)
         f.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         f.textColor = .secondaryLabelColor
-        f.preferredMaxLayoutWidth = 340
+        f.preferredMaxLayoutWidth = 320
         return f
     }
 
@@ -272,7 +279,15 @@ final class PrivacySettingsPane: NSViewController {
         off.hasDestructiveAction = true
         let cancel = alert.addButton(withTitle: "Cancel")
         historyAlert = alert
+        // Return is Cancel, so Cancel can't also hold Escape: a monitor
+        // gives Escape back to it while the sheet is up.
+        let escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak alert, weak window] e in
+            guard e.keyCode == 53, let sheet = alert?.window, sheet.isVisible, NSApp.keyWindow === sheet || e.window === sheet else { return e }
+            window?.endSheet(sheet, returnCode: .alertSecondButtonReturn)
+            return nil
+        }
         alert.beginSheetModal(for: window) { [weak self] response in
+            if let escape { NSEvent.removeMonitor(escape) }
             self?.historyAlert = nil
             guard response == .alertFirstButtonReturn else { return }
             self?.setHistory(false)
