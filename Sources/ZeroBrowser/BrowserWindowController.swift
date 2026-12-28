@@ -43,6 +43,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         if let bookmarksObserver { NotificationCenter.default.removeObserver(bookmarksObserver) }
         if let zoomObserver { NotificationCenter.default.removeObserver(zoomObserver) }
     }
+    /// Test aid (--private-test).
+    var downloadsButtonVisibleForTest: Bool { !downloadsButton.isHidden }
     /// Test aid (in-app screenshots): the open downloads popover and its button.
     var downloadsForCapture: (NSView, NSView)? {
         guard let p = downloadsPopover, p.isShown, let v = p.contentViewController?.view else { return nil }
@@ -180,9 +182,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         zoomObserver = NotificationCenter.default.addObserver(forName: ZoomManager.didChange, object: nil, queue: .main) { [weak self] _ in
             self?.zoomChanged()
         }
-        downloadsButton.isHidden = DownloadManager.shared.items.isEmpty
+        downloadsButton.isHidden = DownloadManager.shared.items(for: exceptions).isEmpty
         downloadsObserver = NotificationCenter.default.addObserver(forName: DownloadManager.didChange, object: nil, queue: .main) { [weak self] _ in
-            self?.downloadsButton.isHidden = DownloadManager.shared.items.isEmpty
+            guard let self else { return }
+            self.downloadsButton.isHidden = DownloadManager.shared.items(for: self.exceptions).isEmpty
         }
 
         securityButton.bezelStyle = .texturedRounded
@@ -631,7 +634,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         window?.contentView?.layoutSubtreeIfNeeded()
         let p = NSPopover()
         p.behavior = .transient
-        p.contentViewController = DownloadsViewController()
+        p.contentViewController = DownloadsViewController(store: exceptions)
         downloadsPopover = p
         p.show(relativeTo: downloadsButton.bounds, of: downloadsButton, preferredEdge: .minY)
     }
@@ -1294,6 +1297,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         tabs.removeAll()
         current = nil
         if !isLastWindow { session.saveNow() }
+        // A private window's downloads leave the list with it.
+        if isPrivate { DownloadManager.shared.privateWindowClosed(exceptions) }
         DispatchQueue.main.async { [weak self] in if let self { self.onClose?(self) } }
     }
 

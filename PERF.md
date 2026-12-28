@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-28 | per-window downloads list (#27), median of 5 | 78.7 | 201.8 | n/a | 271 | 722 (busy machine) |
 | 2026-12-28 | private-window site exceptions (#26), median of 5; main (#24) same session: 5 tabs 202.0, startup 268 | 78.4 | 201.9 | n/a | 262 | 696 (busy machine; main 5-tab firstLoad 2115 vs 2003 here) |
 | 2026-12-28 | background hang probe (#23), median of 5 | 78.7 | 204.2 | n/a | 280 (5-tab runs: 260) | 461 |
 | 2026-12-28 | page zoom (#22), median of 5 (main same session: 78.3 / 203.7 / 265 / 445) | 77.8 | 203.7 | n/a | 261 (5-tab runs: 263) | 481 |

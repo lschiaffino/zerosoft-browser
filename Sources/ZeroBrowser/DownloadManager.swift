@@ -28,6 +28,10 @@ final class DownloadItem {
     /// waiting for a decision then is refused.
     private(set) weak var exceptions: SiteExceptionStore?
 
+    var isRunning: Bool { state == .downloading || state == .waiting }
+    /// Its private window closed: it leaves the list when it ends.
+    fileprivate(set) var windowClosed = false
+
     init(site: String, source: URL?, webView: WKWebView?, exceptions: SiteExceptionStore) {
         self.site = site; sourceURL = source; self.webView = webView; self.exceptions = exceptions
     }
@@ -97,8 +101,11 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
     private func show(_ item: DownloadItem) {
         guard !items.contains(where: { $0 === item }) else { return }
         items.insert(item, at: 0)
-        // Only finished entries are dropped from the list.
-        while items.count > 100, let i = items.lastIndex(where: { $0.state != .downloading && $0.state != .waiting }) { items.remove(at: i) }
+        // Only finished entries are dropped, and only from the same window's
+        // list: a private window's downloads can't push normal ones out.
+        let store = item.exceptions
+        let sameList = { (i: DownloadItem) in i.exceptions === store }
+        while items.filter(sameList).count > 100, let i = items.lastIndex(where: { sameList($0) && !$0.isRunning }) { items.remove(at: i) }
         notify()
     }
 
@@ -350,9 +357,49 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
-    func clearFinished() {
-        items.removeAll { $0.state != .downloading && $0.state != .waiting }
+    /// The list a window shows: the downloads its own pages started. A
+    /// private window's never show in normal windows or in other private
+    /// windows (normal windows share one store, so they share one list).
+    func items(for store: SiteExceptionStore) -> [DownloadItem] {
+        items.filter { $0.exceptions === store }
+    }
+
+    /// Clear in a window's list: only that window's finished downloads.
+    func clearFinished(for store: SiteExceptionStore) {
+        items.removeAll { $0.exceptions === store && !$0.isRunning }
         notify()
+    }
+
+    /// A private window closed: its finished downloads leave the list (the
+    /// files you saved stay in Downloads). Running ones keep going — you
+    /// allowed them — and leave the list when they end (see `finish`).
+    func privateWindowClosed(_ store: SiteExceptionStore) {
+        guard store.isPrivate else { return }
+        // Still waiting for an answer: nobody can give it now.
+        for item in active.values where item.exceptions === store && item.pendingHandler != nil {
+            let h = item.pendingHandler; item.pendingHandler = nil
+            drop(item); h?(nil)
+        }
+        // Marked rather than relying on the weak store going nil: the window
+        // (and its store) is released a moment after this, and a download
+        // ending in between must still leave.
+        for item in items where item.exceptions === store { item.windowClosed = true }
+        items.removeAll { $0.windowClosed && !$0.isRunning }
+        notify()
+        askNext()
+    }
+
+    /// Test aids (--private-test): a download listed for `store`, finished
+    /// or still running, and the end of a running one.
+    func addForTest(name: String, store: SiteExceptionStore, running: Bool = false) {
+        let item = DownloadItem(site: "test.example", source: nil, webView: nil, exceptions: store)
+        item.name = name
+        item.state = running ? .downloading : .done
+        show(item)
+    }
+
+    func finishForTest(name: String) {
+        if let item = items.first(where: { $0.name == name && $0.isRunning }) { finish(item, .done) }
     }
 
     /// A refused or over-limit download: not listed at all (a page can't
@@ -373,6 +420,8 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
     private func finish(_ item: DownloadItem, _ state: DownloadItem.State) {
         item.state = state
         item.observation = nil
+        // Its private window is gone: no list shows it any more.
+        if item.windowClosed || item.exceptions == nil { items.removeAll { $0 === item } }
         notify()
     }
 
