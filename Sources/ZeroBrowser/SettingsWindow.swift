@@ -245,6 +245,9 @@ final class PrivacySettingsPane: NSViewController {
     private(set) var history: NSButton!
     private(set) var httpsOnly: NSButton!
     private(set) var keepFor: NSPopUpButton!
+    private(set) var manageData: NSButton!
+    /// Manage Website Data… while it is open.
+    private(set) var websiteData: WebsiteDataSheet?
     /// The "turn off history?" sheet while it is up (tests).
     private(set) var historyAlert: NSAlert?
     /// The "remove older history now?" sheet while it is up (tests).
@@ -258,9 +261,12 @@ final class PrivacySettingsPane: NSViewController {
         keepFor.target = self
         keepFor.action = #selector(chooseKeepFor(_:))
         keepFor.setAccessibilityLabel("Remove history items")
+        manageData = NSButton(title: "Manage Website Data…", target: self, action: #selector(openWebsiteData(_:)))
+        manageData.identifier = NSUserInterfaceItemIdentifier("manageWebsiteData")
         let grid = SettingsLayout.grid([
             ("History:", SettingsLayout.stack(history, note: "Kept on this Mac only, for address bar suggestions and the History menu. Turning this off deletes it, with the zoom you set for each site. Private windows never keep history.")),
             ("Remove history items:", SettingsLayout.stack(keepFor, note: "Pages you haven't visited in that time, and the zoom of sites you haven't visited, are removed from this Mac. Checked every hour.")),
+            ("Website data:", SettingsLayout.stack(manageData, note: "See which websites keep cookies and data on this Mac, and remove them one by one or all at once.")),
             ("Connections:", SettingsLayout.stack(httpsOnly, note: "Opens every site over HTTPS, and asks before loading one that only works over plain HTTP, where others on the network can read and change the page.")),
         ])
         view = SettingsLayout.container([grid])
@@ -325,6 +331,16 @@ final class PrivacySettingsPane: NSViewController {
             what = "The zoom you set for \(zooms == 1 ? "1 site" : "\(zooms) sites") you haven't visited in \(period) is removed from this Mac now."
         }
         return what + " Bookmarks, cookies and open tabs stay."
+    }
+
+    /// The normal windows' store (`HistoryMenu.websiteDataStore`, which
+    /// tests point at an in-memory one).
+    @objc func openWebsiteData(_ sender: Any?) {
+        guard let window = view.window, window.attachedSheet == nil else { return }
+        let sheet = WebsiteDataSheet(store: HistoryMenu.websiteDataStore())
+        websiteData = sheet
+        guard let panel = sheet.window else { return }
+        window.beginSheet(panel) { [weak self] _ in self?.websiteData = nil }
     }
 
     private func applyKeepFor(_ days: Int) {
