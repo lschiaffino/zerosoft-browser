@@ -92,7 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             selfTest = SelfTest(controller: wc, output: out)
             selfTest?.siteInfo = args.contains("--site-info")
             // Test aid: pretend the user already chose "Continue" for this host.
-            if let h = args.firstIndex(of: "--allow-http"), h + 1 < args.count { HTTPSOnly.shared.policy.allowHTTP(for: args[h + 1]) }
+            if let h = args.firstIndex(of: "--allow-http"), h + 1 < args.count { SiteExceptionStore.shared.https.allowHTTP(for: args[h + 1]) }
             selfTest?.run()
         } else if let i = args.firstIndex(of: "--injection-suite"), i + 1 < args.count {
             let wc = BrowserWindowController(initialURL: nil, initialHTML: "<html></html>")

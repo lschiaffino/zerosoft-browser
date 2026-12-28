@@ -1,15 +1,49 @@
 import BrowserCore
 import Foundation
 
-/// App-wide HTTPS-only state. Exceptions live in memory only and are
-/// forgotten on quit. `defaults write ZeroBrowser httpsOnly -bool false`
+/// HTTPS-only helpers. `defaults write ZeroBrowser httpsOnly -bool false`
 /// turns the mode off (WebKit still upgrades hosts it knows support HTTPS).
-final class HTTPSOnly {
-    static let shared = HTTPSOnly()
-    var policy = HTTPSOnlyPolicy(enabled: UserDefaults.standard.object(forKey: "httpsOnly") as? Bool ?? true)
+enum HTTPSOnly {
+    static var enabledByUser: Bool { UserDefaults.standard.object(forKey: "httpsOnly") as? Bool ?? true }
 
     static func shouldOfferHTTP(after error: Error) -> Bool {
         let e = error as NSError
         return HTTPSOnlyPolicy.shouldOfferHTTP(afterErrorDomain: e.domain, code: e.code)
+    }
+}
+
+/// A window's site exceptions (HTTP, pop-ups, downloads), memory only. Normal
+/// windows share `shared`; each private window owns a copy made when it opens
+/// (`SiteExceptions.forPrivateWindow`), handed to its tabs and downloads like
+/// its data store, and dropped with it.
+final class SiteExceptionStore {
+    static let shared = SiteExceptionStore(SiteExceptions(https: HTTPSOnlyPolicy(enabled: HTTPSOnly.enabledByUser)))
+
+    var value: SiteExceptions
+    let isPrivate: Bool
+
+    private init(_ value: SiteExceptions, isPrivate: Bool = false) {
+        self.value = value
+        self.isPrivate = isPrivate
+    }
+
+    /// For a new private window.
+    static func privateCopy() -> SiteExceptionStore {
+        SiteExceptionStore(shared.value.forPrivateWindow(), isPrivate: true)
+    }
+
+    var https: HTTPSOnlyPolicy {
+        get { value.https }
+        set { value.https = newValue }
+    }
+
+    var popups: PopupExceptions {
+        get { value.popups }
+        set { value.popups = newValue }
+    }
+
+    var downloads: DownloadConsent {
+        get { value.downloads }
+        set { value.downloads = newValue }
     }
 }

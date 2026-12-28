@@ -11,11 +11,11 @@ enum SiteInfo {
     /// Judged only from the committed page (what is on screen), and hidden
     /// while a navigation to another host is in flight, so a page can't put
     /// its own lock next to another site's address.
-    static func security(of tab: Tab) -> SiteSecurity {
+    static func security(of tab: Tab, httpExceptions: Set<String>) -> SiteSecurity {
         guard !tab.showsStartPage, let live = tab.liveWebView, let committed = tab.committedURL else { return .none }
         if SiteSecurity.displayHost(for: live.url) != SiteSecurity.displayHost(for: committed) { return .none }
         return SiteSecurity.classify(url: committed, hasOnlySecureContent: live.hasOnlySecureContent,
-                                     httpExceptions: HTTPSOnly.shared.policy.exceptions)
+                                     httpExceptions: httpExceptions)
     }
 
     static func configure(_ button: NSButton, for state: SiteSecurity) {
@@ -31,8 +31,8 @@ enum SiteInfo {
     }
 
     /// Popover content. `onRevoke` is offered only for an HTTPS-only exception.
-    static func popover(for tab: Tab, onRevoke: @escaping (String) -> Void) -> NSPopover {
-        let state = security(of: tab)
+    static func popover(for tab: Tab, httpExceptions: Set<String>, onRevoke: @escaping (String) -> Void) -> NSPopover {
+        let state = security(of: tab, httpExceptions: httpExceptions)
         let host = SiteSecurity.displayHost(for: tab.committedURL)
         let vc = NSViewController()
 

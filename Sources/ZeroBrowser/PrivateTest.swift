@@ -54,6 +54,9 @@ final class PrivateTest {
               "File menu has New Private Window, ⇧⌘N")
         check(!normal.isPrivate && normal.dataStore.isPersistent, "the normal window uses the persistent store")
         normal.window?.setFrameOrigin(NSPoint(x: 40, y: 40))
+        // Answers given in normal windows before any private one opens.
+        SiteExceptionStore.shared.popups.allow("inherited-\(token).example")
+        SiteExceptionStore.shared.https.allowHTTP(for: "http-\(token).example")
         load(url("normal"), in: normal) { [self] in
             check(HistoryManager.shared.enabled, "history is on (throwaway file)")
             // The history checks below read `history`, which is empty until
@@ -88,13 +91,62 @@ final class PrivateTest {
                         load(url("p1-tab2"), in: p1) { [self] in
                             js(p1, "readMark()") { [self] m in
                                 check(m.contains(token), "another tab of the same private window sees it (\(m))")
-                                zoomInPrivate(p1)
+                                exceptionsInPrivate(p1)
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    /// Site exceptions: a private window starts with the normal pop-up
+    /// answers but no "Continue to HTTP" one, and what it allows stays in it.
+    private func exceptionsInPrivate(_ p1: BrowserWindowController) {
+        let shared = SiteExceptionStore.shared
+        check(normal.exceptions === shared && p1.exceptions !== shared && p1.exceptions.isPrivate,
+              "the private window has its own site exceptions")
+        check(p1.exceptions.popups.isAllowed("inherited-\(token).example"), "it starts with the pop-up sites you allowed")
+        check(!p1.exceptions.https.isAllowedOverHTTP("http-\(token).example") && shared.https.isAllowedOverHTTP("http-\(token).example"),
+              "but not with a \"Continue to HTTP\" exception: plain http is asked again")
+        // The real menu action, on the private window's page (127.0.0.1).
+        let site = p1.current?.committedURL?.host ?? ""
+        p1.togglePopupException(nil)
+        check(p1.exceptions.popups.isAllowed(site), "Always Allow Pop-ups in the private window allows \(site) there")
+        check(!shared.popups.isAllowed(site), "normal windows don't get it")
+        continueToHTTP(p1)
+    }
+
+    /// The real "Continue to HTTP Site" sheet in the private window. The host
+    /// is under the reserved .test TLD: the load after Continue can't reach
+    /// anything (it fails at DNS) and is stopped at once.
+    private func continueToHTTP(_ p1: BrowserWindowController) {
+        let shared = SiteExceptionStore.shared
+        let host = "secret-\(token).test"
+        guard let tab = p1.current, let http = URL(string: "http://\(host)/"), let https = URL(string: "https://\(host)/") else {
+            check(false, "private window has a tab"); return finish()
+        }
+        p1.askHTTP(URLRequest(url: http), in: tab, httpsFailed: true)
+        after(0.5) { [self] in
+            let button = p1.window?.attachedSheet.flatMap { Self.button("Continue to HTTP Site", in: $0.contentView) }
+            check(button != nil, "the private window asks before plain http (native sheet)")
+            button?.performClick(nil)
+            after(0.3) { [self] in
+                tab.liveWebView?.stopLoading()
+                check(p1.exceptions.https.isAllowedOverHTTP(host), "Continue to HTTP Site in the private window allows \(host) there")
+                check(!shared.https.isAllowedOverHTTP(host) && normal.exceptions.https.decide(http, upgrading: []) == .upgrade(https),
+                      "a normal window still upgrades it to HTTPS (the exception stays in the private window)")
+                // Back to the test page for the zoom checks.
+                load(url("p1-tab2"), in: p1) { [self] in zoomInPrivate(p1) }
+            }
+        }
+    }
+
+    private static func button(_ title: String, in view: NSView?) -> NSButton? {
+        guard let view else { return nil }
+        if let b = view as? NSButton, b.title == title { return b }
+        for sub in view.subviews { if let b = button(title, in: sub) { return b } }
+        return nil
     }
 
     private func zoomInPrivate(_ p1: BrowserWindowController) {
@@ -140,6 +192,9 @@ final class PrivateTest {
                 js(p2, "readMark()") { [self] m in
                     check(!m.contains(token), "the second private window doesn't see the first one's cookie or storage (\(m))")
                     check(abs((p2.current?.liveWebView?.pageZoom ?? 0) - 1) < 0.001, "nor its zoom")
+                    let site = p2.current?.committedURL?.host ?? ""
+                    check(!p2.exceptions.popups.isAllowed(site) && !p2.exceptions.https.isAllowedOverHTTP("secret-\(token).example"),
+                          "nor its pop-up and HTTP exceptions")
                     js(normal, "readMark()") { [self] m in
                         check(!m.contains(token), "the normal window doesn't see them either (\(m))")
                         historyAndSession(p1, p2)

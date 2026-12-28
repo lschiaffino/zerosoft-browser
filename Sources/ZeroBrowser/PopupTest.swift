@@ -158,7 +158,7 @@ final class PopupTest {
 
     private func allowSite() {
         controller.togglePopupException(nil)
-        check(PopupBlocker.exceptions.isAllowed("127.0.0.1"), "Always Allow stores the site (memory)")
+        check(controller.exceptions.popups.isAllowed("127.0.0.1"), "Always Allow stores the site (memory)")
         load(page, in: main) { [self] in
             after(1.0) { [self] in
                 // onload, timer and script click: 3 background tabs. The
@@ -172,7 +172,7 @@ final class PopupTest {
                 check(!controller.popupButton.isHidden && (controller.popupButton.toolTip ?? "").hasSuffix("Pop-ups allowed for 127.0.0.1"), "button shows the site is allowed (\(controller.popupButton.toolTip ?? ""))")
                 closeExtraTabs()
                 controller.togglePopupException(nil)
-                check(!PopupBlocker.exceptions.isAllowed("127.0.0.1"), "Block Pop-ups revokes it")
+                check(!controller.exceptions.popups.isAllowed("127.0.0.1"), "Block Pop-ups revokes it")
                 quietPage()
             }
         }
@@ -189,7 +189,7 @@ final class PopupTest {
 
     /// Even an allowed site stops at the burst limit.
     private func tabBomb() {
-        PopupBlocker.exceptions.allow("127.0.0.1")
+        controller.exceptions.popups.allow("127.0.0.1")
         // The allowed-site step used part of the window's budget.
         after(PopupBurst.window + 0.5) { [self] in bomb() }
     }
@@ -199,7 +199,7 @@ final class PopupTest {
             after(1.5) { [self] in
                 check(controller.tabs.count == 1 + PopupBurst.limit, "tab bomb capped at \(PopupBurst.limit) (tabs: \(controller.tabs.count))")
                 check(main?.popupGate.blockedCount == 40 - PopupBurst.limit, "the rest are listed as blocked")
-                PopupBlocker.exceptions.revoke("127.0.0.1")
+                controller.exceptions.popups.revoke("127.0.0.1")
                 closeExtraTabs()
                 after(PopupBurst.window + 0.5) { [self] in tabnabbing() }
             }

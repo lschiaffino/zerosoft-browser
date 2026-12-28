@@ -23,7 +23,14 @@ final class DownloadItem {
     fileprivate var observation: NSKeyValueObservation?
     fileprivate var pendingHandler: ((URL?) -> Void)?
 
-    init(site: String, source: URL?, webView: WKWebView?) { self.site = site; sourceURL = source; self.webView = webView }
+    /// The window's exceptions: its consent answers and HTTPS-only rules.
+    /// Weak: a closed private window's answers go with it; a download still
+    /// waiting for a decision then is refused.
+    private(set) weak var exceptions: SiteExceptionStore?
+
+    init(site: String, source: URL?, webView: WKWebView?, exceptions: SiteExceptionStore) {
+        self.site = site; sourceURL = source; self.webView = webView; self.exceptions = exceptions
+    }
 }
 
 /// Downloads: every file goes to ~/Downloads under a sanitized, unique name,
@@ -45,7 +52,6 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
     /// Every running or waiting download, never trimmed: a finishing
     /// download always finds its item (quarantine, rename, cleanup).
     private var active: [ObjectIdentifier: DownloadItem] = [:]
-    private var consent = DownloadConsent()
     private var asking: String?
     /// Identifies the question on screen, so a late completion from an
     /// older sheet can't clear a newer one.
@@ -79,9 +85,9 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
     private func used(_ webView: WKWebView) -> Int { promptsPerTab.object(forKey: webView)?.intValue ?? 0 }
     private func setUsed(_ webView: WKWebView, _ n: Int) { promptsPerTab.setObject(NSNumber(value: max(0, n)), forKey: webView) }
 
-    func track(_ download: WKDownload, site: String, webView: WKWebView?) {
+    func track(_ download: WKDownload, site: String, webView: WKWebView?, exceptions: SiteExceptionStore) {
         download.delegate = self
-        let item = DownloadItem(site: DownloadConsent.normalize(site), source: download.originalRequest?.url, webView: webView)
+        let item = DownloadItem(site: DownloadConsent.normalize(site), source: download.originalRequest?.url, webView: webView, exceptions: exceptions)
         item.download = download
         active[ObjectIdentifier(download)] = item
     }
@@ -103,10 +109,11 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
         guard let item = item(for: download) else { completionHandler(nil); return }
         if let u = response.url { item.sourceURL = u } // the final URL, after redirects
         item.name = DownloadNaming.sanitize(suggestedFilename, url: item.sourceURL)
-        let decision = consent.decide(site: item.site)
+        guard let store = item.exceptions else { drop(item); completionHandler(nil); return }
+        let decision = store.downloads.decide(site: item.site)
         // HTTPS-only covers downloads too: no installer over cleartext. Only
         // listed for a site you allowed (others can't fill the list).
-        if let u = item.sourceURL, !Self.secureEnough(u) {
+        if let u = item.sourceURL, !Self.secureEnough(u, store.https) {
             if decision == .allow { fail(item, "Not downloaded: the connection isn\u{2019}t secure (HTTP)") } else { drop(item) }
             completionHandler(nil)
             return
@@ -140,9 +147,10 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
 
     /// Plain-http files are refused unless HTTPS-only would load that host
     /// over http anyway (local hosts, an exception the user granted).
-    static func secureEnough(_ url: URL) -> Bool {
+    /// `policy`: the HTTPS-only rules of the window the download came from.
+    static func secureEnough(_ url: URL, _ policy: HTTPSOnlyPolicy) -> Bool {
         guard url.scheme?.lowercased() == "http" else { return true }
-        if case .allow = HTTPSOnly.shared.policy.decide(url, upgrading: []) { return true }
+        if case .allow = policy.decide(url, upgrading: []) { return true }
         return false
     }
 
@@ -152,8 +160,8 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
     /// at). Called again on tab switches and after each answer.
     func askNext() {
         guard asking == nil else { return }
-        // Downloads whose tab is gone are dropped.
-        for item in active.values where item.pendingHandler != nil && item.webView == nil {
+        // Downloads whose tab (or private window) is gone are dropped.
+        for item in active.values where item.pendingHandler != nil && (item.webView == nil || item.exceptions == nil) {
             let h = item.pendingHandler; item.pendingHandler = nil
             drop(item); h?(nil)
         }
@@ -163,6 +171,7 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
                   $0.pendingHandler != nil && Self.isFrontTab($0.webView) && $0.webView?.window?.attachedSheet == nil }),
               let webView = item.webView, let window = webView.window else { return }
         let site = item.site
+        guard let store = item.exceptions else { return }
         asking = site
         askingToken += 1
         let token = askingToken
@@ -170,7 +179,7 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
         setUsed(webView, used(webView) + 1)
         let alert = NSAlert()
         alert.messageText = site.isEmpty ? "Allow downloads from this page?" : "Allow downloads on \u{201C}\(site)\u{201D}?"
-        alert.informativeText = "The site wants to save \u{201C}\(item.name)\u{201D} to your Downloads folder. Files are never opened automatically, and macOS checks apps and installers before they first open. Your answer lasts until you quit."
+        alert.informativeText = "The site wants to save \u{201C}\(item.name)\u{201D} to your Downloads folder. Files are never opened automatically, and macOS checks apps and installers before they first open. \(store.isPrivate ? "Your answer lasts until you close this private window." : "Your answer lasts until you quit.")"
         // "Don't Allow" is the default: a Return the page times to land
         // while you type can't grant it. Allow is briefly disabled too.
         let deny = alert.addButton(withTitle: "Don\u{2019}t Allow")
@@ -185,8 +194,8 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
             case .alertSecondButtonReturn:
                 // Allow doesn't use up the tab's budget: you wanted the file.
                 if let webView { self.setUsed(webView, self.used(webView) - 1) }
-                self.answer(site: site, webView: webView, allow: true)
-            case .alertFirstButtonReturn: self.answer(site: site, webView: webView, allow: false)
+                self.answer(site: site, store: store, webView: webView, allow: true)
+            case .alertFirstButtonReturn: self.answer(site: site, store: store, webView: webView, allow: false)
             default:
                 // Closed without an answer (sheet aborted): nothing is
                 // decided and no budget used; the downloads wait.
@@ -205,11 +214,14 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
         return wc.current?.liveWebView === webView
     }
 
-    private func answer(site: String, webView: WKWebView?, allow: Bool) {
+    /// The answer is kept in the asking window's exceptions (a private
+    /// window's stay in it) and covers only downloads waiting there.
+    private func answer(site: String, store: SiteExceptionStore, webView: WKWebView?, allow: Bool) {
         asking = nil
-        if allow { consent.allow(site) } else { consent.deny(site) }
+        if allow { store.downloads.allow(site) } else { store.downloads.deny(site) }
         // Hostless pages aren't remembered: the answer covers what was queued with this question.
-        for item in active.values where item.pendingHandler != nil && item.site == site && (!site.isEmpty || item.webView === webView) {
+        for item in active.values where item.pendingHandler != nil && item.exceptions === store && item.site == site
+            && (!site.isEmpty || item.webView === webView) {
             let handler = item.pendingHandler!
             item.pendingHandler = nil
             if allow, item.state == .waiting {
@@ -294,7 +306,9 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
     /// Redirects: http(s) only, and HTTPS-only applies (no https → http hop).
     func download(_ download: WKDownload, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                   decisionHandler: @escaping (WKDownload.RedirectPolicy) -> Void) {
-        guard let url = request.url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""), Self.secureEnough(url) else {
+        // Judged by the rules of the window it came from; an unknown download is refused.
+        guard let url = request.url, let policy = item(for: download)?.exceptions?.https,
+              ["http", "https"].contains(url.scheme?.lowercased() ?? ""), Self.secureEnough(url, policy) else {
             decisionHandler(.cancel); return
         }
         decisionHandler(.allow)

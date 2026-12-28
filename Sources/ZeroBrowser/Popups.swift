@@ -2,11 +2,9 @@ import AppKit
 import BrowserCore
 import WebKit
 
-/// App-wide popup state: the sites the user allowed (memory only) and how we
-/// learn whether a popup came from a click.
+/// How we learn whether a popup came from a click. The sites the user allowed
+/// are the window's (`BrowserWindowController.exceptions`).
 enum PopupBlocker {
-    static var exceptions = PopupExceptions()
-
     /// WebKit's own flag on the navigation action ("processing a user
     /// gesture"). If a future WebKit drops it, we let WebKit block popups
     /// without a gesture itself (`javaScriptCanOpenWindowsAutomatically`
@@ -42,7 +40,7 @@ extension BrowserWindowController {
         let fromSubframe = source.map { !$0.isMainFrame } ?? true
         let url = navigationAction.request.url
         // The exception is the page's: an ad frame on an allowed site still needs a click.
-        let siteAllowed = PopupBlocker.exceptions.isAllowed(site)
+        let siteAllowed = exceptions.popups.isAllowed(site)
             && PopupGate.exceptionApplies(site: site, frameHost: fromSubframe ? frameHost : site)
         let decision = opener.popupGate.decide(userInitiated: gesture, siteAllowed: siteAllowed,
                                                now: ProcessInfo.processInfo.systemUptime, burst: &popupBurst)
@@ -116,7 +114,7 @@ extension BrowserWindowController {
     func syncPopupButton() {
         guard let tab = current else { popupButton.isHidden = true; return }
         let site = tab.committedURL?.host?.lowercased() ?? ""
-        let allowed = PopupBlocker.exceptions.isAllowed(site)
+        let allowed = exceptions.popups.isAllowed(site)
         let count = tab.popupGate.blockedCount
         popupButton.isHidden = count == 0 && !allowed
         let symbol = count > 0 ? "macwindow.badge.plus" : "macwindow"
@@ -167,7 +165,7 @@ extension BrowserWindowController {
         }
         if !site.isEmpty {
             if menu.numberOfItems > 0 { menu.addItem(.separator()) }
-            let allowed = PopupBlocker.exceptions.isAllowed(site)
+            let allowed = exceptions.popups.isAllowed(site)
             let item = NSMenuItem(title: allowed ? "Block Pop-ups from \(site)" : "Always Allow Pop-ups from \(site)",
                                   action: #selector(togglePopupException(_:)), keyEquivalent: "")
             item.target = self
@@ -193,7 +191,7 @@ extension BrowserWindowController {
 
     @objc func togglePopupException(_ sender: Any?) {
         guard let site = current?.committedURL?.host?.lowercased(), !site.isEmpty else { return }
-        if PopupBlocker.exceptions.isAllowed(site) { PopupBlocker.exceptions.revoke(site) } else { PopupBlocker.exceptions.allow(site) }
+        if exceptions.popups.isAllowed(site) { exceptions.popups.revoke(site) } else { exceptions.popups.allow(site) }
         syncPopupButton()
     }
 }
