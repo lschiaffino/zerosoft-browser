@@ -59,13 +59,15 @@ extension BrowserWindowController {
         clear.hasDestructiveAction = true
         let cancel = alert.addButton(withTitle: "Cancel")
         siteDataAlertForTest = alert
+        let escape = SheetKeys.escapeCancels(alert, on: window)
         alert.beginSheetModal(for: window) { [weak self] response in
+            SheetKeys.remove(escape)
             self?.siteDataAlertForTest = nil
             guard response == .alertFirstButtonReturn, let self else { return }
             SiteDataManager.clear(siteName: siteName, in: self.dataStore) { _ in }
         }
         // NSAlert assigns key equivalents while laying out: set ours once
-        // it is on screen. Return is Cancel; Clear has no key.
+        // it is on screen. Return is Cancel (Escape too); Clear has no key.
         clear.keyEquivalent = ""
         cancel.keyEquivalent = "\r"
     }

@@ -96,11 +96,24 @@ final class SiteDataTest {
               "Cancel is the default (Return), Clear has no key: \(alert.buttons.map { $0.keyEquivalent.debugDescription })")
         check(alert.buttons[0].hasDestructiveAction, "Clear is marked destructive")
         let go = { [self] in
-            wc.window?.endSheet(sheetWindow, returnCode: cancelFirst ? .alertSecondButtonReturn : .alertFirstButtonReturn)
+            if cancelFirst {
+                // Escape, through the real event path: cancels like Return.
+                sheetWindow.makeKey()
+                if let esc = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: sheetWindow.windowNumber,
+                                              context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) {
+                    NSApp.postEvent(esc, atStart: false)
+                }
+            } else {
+                wc.window?.endSheet(sheetWindow, returnCode: .alertFirstButtonReturn)
+            }
             after(1.2) { [self] in
+                if cancelFirst {
+                    check(wc.window?.attachedSheet == nil, "Escape cancels the sheet")
+                    if let s = wc.window?.attachedSheet { wc.window?.endSheet(s, returnCode: .alertSecondButtonReturn) }
+                }
                 names { [self] n in
                     if cancelFirst {
-                        check(n.contains("127.0.0.1") && n.contains("localhost"), "Cancel keeps both sites' data: \(n.sorted())")
+                        check(n.contains("127.0.0.1") && n.contains("localhost"), "Escape (Cancel) keeps both sites' data: \(n.sorted())")
                         wc.showSiteInfo(nil)
                         after(1.0) { [self] in
                             (wc.siteInfoForCapture.flatMap { find($0.0, id: "clearSiteData") } as? NSButton)?.performClick(nil)
