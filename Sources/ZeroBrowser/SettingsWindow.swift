@@ -20,6 +20,7 @@ enum AppSettings {
         for k in [BrowserSettings.Key.restoreSession, .saveHistory, .httpsOnly] { BrowserSettings.set(k, true, in: suite) }
         BrowserSettings.setSleepMinutes(BrowserSettings.defaultSleepMinutes, in: suite)
         BrowserSettings.setHistoryDays(History.retentionDays, in: suite)
+        BrowserSettings.setPrintBackgrounds(false, in: suite)
     }
 
     static func cleanUpTestSuite() {

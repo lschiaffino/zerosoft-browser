@@ -82,6 +82,34 @@ final class PrintTest {
             let leftovers = names.filter { $0.hasPrefix(".zerosoft-export-") }
             check(leftovers.isEmpty, "no temporary file left next to it (\(leftovers))")
             inspect(pdfURL)
+            backgrounds(tab)
+        }
+    }
+
+    /// Pixels of the page's red background band on a PDF page.
+    private func redPixels(_ page: PDFPage) -> Int {
+        let size = page.bounds(for: .mediaBox).size
+        let img = page.thumbnail(of: NSSize(width: size.width / 2, height: size.height / 2), for: .mediaBox)
+        guard let tiff = img.tiffRepresentation, let bmp = NSBitmapImageRep(data: tiff) else { return -1 }
+        var n = 0
+        for x in stride(from: 0, to: bmp.pixelsWide, by: 2) {
+            for y in stride(from: 0, to: bmp.pixelsHigh, by: 2) {
+                guard let c = bmp.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                if c.redComponent > 0.8 && c.greenComponent < 0.3 && c.blueComponent < 0.3 { n += 1 }
+            }
+        }
+        return n
+    }
+
+    /// "Print backgrounds" on: the same export now carries the red band.
+    private func backgrounds(_ tab: Tab) {
+        BrowserSettings.setPrintBackgrounds(true, in: AppSettings.defaults)
+        let url = dir.appendingPathComponent("backgrounds.pdf")
+        guard let wv = tab.liveWebView else { check(false, "page still live"); return changed(tab) }
+        controller.writePDF(of: wv, to: url, progress: false) { [self] ok in
+            let red = PDFDocument(url: url)?.page(at: 0).map(redPixels) ?? -1
+            check(ok && red > 100, "with Print backgrounds on, the page's background colour is printed (\(red) red samples)")
+            BrowserSettings.setPrintBackgrounds(false, in: AppSettings.defaults)
             changed(tab)
         }
     }
@@ -122,6 +150,8 @@ final class PrintTest {
         check(!metaText.contains("127.0.0.1") && !metaText.contains("\u{202E}"), "PDF metadata has no address and no bidi override")
         print("print-test: info PDF metadata \(metaText.debugDescription)")
         if let first = doc.page(at: 0) {
+            let red = redPixels(first)
+            check(red == 0, "Print backgrounds is off by default: no background colour printed (\(red) red samples)")
             let size = first.bounds(for: .mediaBox).size
             let paper = NSPrintInfo.shared.paperSize
             check(abs(size.width - paper.width) < 1 && abs(size.height - paper.height) < 1,
@@ -165,19 +195,48 @@ final class PrintTest {
 
     /// ⌘P opens the print sheet on the window; while it's up, both items grey out.
     private func sheet() {
-        controller.printPage(nil)
+        // The real sheet, with its job sent to a file instead of a printer.
+        let sheetPDF = dir.appendingPathComponent("sheet.pdf")
+        controller.showPrintSheet { info in
+            info.jobDisposition = .save
+            info.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = sheetPDF
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [self] in
             // (NSPrintOperation.current is only set inside the operation's own run.)
             let s = controller.window?.attachedSheet
             print("print-test: info sheet \(s.map { String(describing: type(of: $0)) } ?? "none")")
             check(s != nil && !(s is NSSavePanel) && s?.contentView?.subviews.isEmpty == false, "Print… shows the print sheet on the window")
             check(!enabled("Print…") && !enabled("Export as PDF…"), "both greyed out while a sheet is up")
+            // The sheet carries our "Print backgrounds" checkbox, off; a click is remembered.
+            let box = s?.contentView.flatMap { Self.findButton("Print backgrounds", in: $0) }
+            check(box != nil && box?.state == .off, "the print sheet has a \"Print backgrounds\" checkbox, off (found \(box != nil))")
+            box?.performClick(nil)
+            check(BrowserSettings.printBackgrounds(in: AppSettings.defaults) && controller.current?.liveWebView?.configuration.preferences.shouldPrintBackgrounds == true,
+                  "ticking it is remembered and applies to the page")
             let shot = URL(fileURLWithPath: output.deletingPathExtension().path + "-sheet.png")
             SelfTest.writeWindowPNG(of: controller, to: shot) { [self] error in
                 if error == nil { print("print-test: wrote \(shot.path)") }
-                finish()
+                // Print from the sheet, after the tick: what comes out must follow the box.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [self] in
+                    if let s = controller.window?.attachedSheet {
+                        let printButton = s.contentView.flatMap { Self.findButton("Print", in: $0) }
+                        print("print-test: info Print button \(printButton == nil ? "missing" : (printButton!.isEnabled ? "enabled" : "disabled"))")
+                        if let b = printButton, b.isEnabled { b.performClick(nil) } else { controller.window?.endSheet(s, returnCode: .OK) }
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [self] in
+                        let red = PDFDocument(url: sheetPDF)?.page(at: 0).map(redPixels) ?? -1
+                        check(red > 100, "printing after ticking the box in the sheet prints backgrounds (\(red) red samples)")
+                        finish()
+                    }
+                }
             }
         }
+    }
+
+    static func findButton(_ title: String, in view: NSView) -> NSButton? {
+        if let b = view as? NSButton, b.title == title { return b }
+        for sub in view.subviews { if let b = findButton(title, in: sub) { return b } }
+        return nil
     }
 
     private func finish() {

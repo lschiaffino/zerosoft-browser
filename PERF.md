@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-28 | Print backgrounds checkbox (read only when printing) | 79.2 | 202.4 | n/a | 288 | 784 |
 | 2026-12-28 | Clean page titles in tabs, window title, history, bookmarks (≤20k scalars read per title) | 79.4 | 201.7 | n/a | 273 | 716 |
 | 2026-12-28 | Print (⌘P) and Export as PDF… (code runs only when chosen; two menu items) | 79.1 | 202.8 | n/a | 263 | 699 |
 | 2026-12-28 | Manage Website Data… (sheet built on open; test modes create an in-memory store at launch). Swap ~9 GB, so main and the branch were run interleaved in the same session: main 421 / 280 ms, branch 330 / 302 ms (noise), 1 tab 79.5 / 79.0 MB vs main 79.7 / 79.2 | 79.6 | 202.7 | n/a | 320 (5-tab runs: 300) | 862 |

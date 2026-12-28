@@ -10,11 +10,14 @@
   .noprint { border: 1px dashed; padding: 8px; }
   @media print { .noprint { display: none; } }
   section { margin-bottom: 24px; }
+  /* A background only: printed only with "Print backgrounds" on. */
+  .bgband { height: 60px; background-color: rgb(255, 0, 0); }
 </style>
 </head>
 <body>
 <h1>Print test page</h1>
 <p>PRINTMARKER-7Q4 is the first line of the printed copy.</p>
+<div class="bgband"></div>
 <p class="noprint">SCREENONLY-9Z2: this box is for the screen; the page's own print style hides it on paper.</p>
 <div id="filler"></div>
 <p>PRINTEND-3K8 is the last line.</p>

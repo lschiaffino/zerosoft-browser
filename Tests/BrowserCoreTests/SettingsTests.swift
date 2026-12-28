@@ -32,6 +32,21 @@ private func withSuite(_ body: (UserDefaults) -> Void) {
         }
     }
 
+    @Test func printBackgroundsDefaultsOffAndRoundTrips() {
+        withSuite { d in
+            #expect(!BrowserSettings.printBackgrounds(in: d), "off unless turned on, like Safari and Chrome")
+            BrowserSettings.setPrintBackgrounds(true, in: d)
+            #expect(BrowserSettings.printBackgrounds(in: d))
+            #expect(d.object(forKey: "printBackgrounds") as? Bool == true)
+            BrowserSettings.setPrintBackgrounds(false, in: d)
+            #expect(!BrowserSettings.printBackgrounds(in: d))
+            d.set("yes", forKey: "printBackgrounds")
+            #expect(!BrowserSettings.printBackgrounds(in: d), "a string is not a Bool: stays off")
+            #expect(BrowserSettings.printBackgroundsSummary(true) == ("Print Backgrounds", "On"))
+            #expect(BrowserSettings.printBackgroundsSummary(false).value == "Off")
+        }
+    }
+
     @Test func sleepMinutes() {
         withSuite { d in
             #expect(BrowserSettings.sleepMinutes(in: d) == 10)

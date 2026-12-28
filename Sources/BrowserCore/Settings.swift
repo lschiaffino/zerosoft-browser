@@ -8,6 +8,27 @@ public enum BrowserSettings {
         case restoreSession, saveHistory, httpsOnly, tabSuspendMinutes, historyDays
     }
 
+    // MARK: Print backgrounds
+
+    /// Print ▸ "Print backgrounds" (also used by Export as PDF…). Off unless
+    /// the user turned it on, as in Safari and Chrome: background colours and
+    /// images cost ink, and pages meant for paper set
+    /// `print-color-adjust: exact` on what must print anyway.
+    public static let printBackgroundsKey = "printBackgrounds"
+
+    public static func printBackgrounds(in d: UserDefaults) -> Bool {
+        d.object(forKey: printBackgroundsKey) as? Bool ?? false
+    }
+
+    public static func setPrintBackgrounds(_ on: Bool, in d: UserDefaults) {
+        d.set(on, forKey: printBackgroundsKey)
+    }
+
+    /// The print panel's summary line ("Print Backgrounds: On").
+    public static func printBackgroundsSummary(_ on: Bool) -> (name: String, value: String) {
+        ("Print Backgrounds", on ? "On" : "Off")
+    }
+
     // MARK: Remove history items after…
 
     /// The choices offered, in days. The longest is history's own cap
