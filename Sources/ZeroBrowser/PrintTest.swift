@@ -55,6 +55,10 @@ final class PrintTest {
         check(name == "Invoice fdp.app.pdf", "suggested name drops the bidi override (got \(name.debugDescription))")
         check(controller.printJobTitle == "Invoice fdp.app", "print job titled with the same safe name")
         check(enabled("Print…") && enabled("Export as PDF…"), "both enabled on a loaded page")
+        // The tab strip and the window title (Window menu, Mission Control) get the same cleaning.
+        let tabTitle = controller.tabButtonsForTest.first { $0.state == .on }?.title
+        check(tabTitle == "Invoice fdp.app", "the tab shows the title without the bidi override (got \(tabTitle.debugDescription))")
+        check(controller.window?.title == "Invoice fdp.app", "so does the window title (got \(controller.window?.title.debugDescription ?? "nil"))")
         // The real menu action: a save sheet suggesting that name.
         controller.exportPDF(nil)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [self] in
@@ -141,7 +145,21 @@ final class PrintTest {
         check(enabled("Print…"), "enabled again once the page is back")
         SelfTest.writeWindowPNG(of: controller, to: output) { [self] error in
             if let error { print("print-test: screenshot failed \(error)") } else { print("print-test: wrote \(output.path)") }
-            sheet()
+            blankTitle()
+        }
+    }
+
+    /// A title of only invisible characters (zero-width, Hangul filler, line
+    /// breaks) would make a blank tab: the host shows instead.
+    private func blankTitle() {
+        controller.current?.liveWebView?.evaluateJavaScript("document.title = '\\u200B\\u3164\\n\\u202E'; 0") { [self] _, _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
+                let tabTitle = controller.tabButtonsForTest.first { $0.state == .on }?.title
+                check(controller.current?.liveWebView?.title?.isEmpty == false, "the page set an invisible title")
+                check(tabTitle == "127.0.0.1" && controller.window?.title == "127.0.0.1",
+                      "an invisible title shows the host (tab \(tabTitle.debugDescription), window \(controller.window?.title.debugDescription ?? "nil"))")
+                sheet()
+            }
         }
     }
 

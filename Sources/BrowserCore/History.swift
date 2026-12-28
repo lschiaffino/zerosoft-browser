@@ -116,14 +116,8 @@ public struct History: Codable, Equatable, Sendable {
     }
 
     static func cleanTitle(_ title: String?) -> String? {
-        guard let title else { return nil }
-        let scalars = title.unicodeScalars.map { s -> Character in
-            // Line breaks and other controls would break the one-line list.
-            (s.value < 0x20 || (0x7F...0x9F).contains(s.value) || (0x202A...0x202E).contains(s.value)
-             || (0x2066...0x2069).contains(s.value)) ? " " : Character(s)
-        }
-        let t = String(String(scalars).prefix(maxTitleLength)).trimmingCharacters(in: .whitespaces)
-        return t.isEmpty ? nil : t
+        // One line, no bidi tricks or invisible text: the same rules as the tab strip.
+        PageTitle.clean(title, maxLength: maxTitleLength)
     }
 
     // MARK: Forgetting
