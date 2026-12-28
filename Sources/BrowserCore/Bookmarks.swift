@@ -48,13 +48,17 @@ public struct Bookmarks: Codable, Equatable, Sendable {
     private var searchText: [UUID: SearchText] = [:]
 
     struct SearchText: Sendable {
+        /// Lowercased address form (a path like /Docs matches "docs").
         var display: String
         var title: String
+        var displayBytes: [UInt8]
         /// display + "\n" + title as UTF-8, for byte matching (like history).
         var haystack: [UInt8]
         init(display: String, title: String) {
-            self.display = display; self.title = title
-            haystack = Array((display + "\n" + title).utf8)
+            let d = (display.removingPercentEncoding ?? display).lowercased()
+            self.display = d; self.title = title
+            displayBytes = Array(d.utf8)
+            haystack = Array((d + "\n" + title).utf8)
         }
         func contains(all terms: [[UInt8]]) -> Bool {
             haystack.withUnsafeBytes { hay in
@@ -158,45 +162,76 @@ public struct Bookmarks: Codable, Equatable, Sendable {
 
     // MARK: Address bar
 
+    /// A bookmark matching what was typed, and whether it is a strong match
+    /// (the address starts with the query, or a word of the name or address
+    /// starts with its first term) or only contains the text somewhere.
+    public struct Match: Equatable, Sendable {
+        public let bookmark: Bookmark
+        public let strong: Bool
+    }
+
     /// Bookmarks matching what was typed in the address bar: every term in
-    /// the name or the address (no scheme, no "www."). Addresses that start
-    /// with the query come first, then a word of the name or address
-    /// starting with the first term, then any match; newest first within
-    /// each. Local only, like history suggestions.
-    public func suggestions(for query: String, limit: Int = 3) -> [Bookmark] {
+    /// the name or the address (no scheme, no "www.", any case). Address
+    /// prefix first, then word prefix, then any match; newest first within
+    /// each. A running top `limit` (no sort of every match). Local only.
+    public func suggestions(for query: String, limit: Int = 3) -> [Match] {
         let q = History.normalizedQuery(query)
         guard !q.isEmpty, limit > 0 else { return [] }
         let terms = q.split(whereSeparator: \.isWhitespace).map(String.init)
         let termBytes = terms.map { Array($0.utf8) }
-        var scored: [(rank: Int, index: Int, b: Bookmark)] = []
-        for (i, b) in items.enumerated() {
+        let qBytes = Array(q.utf8)
+        // Higher index (newer) wins a tie.
+        func better(_ a: (Int, Int), _ b: (Int, Int)) -> Bool { a.0 != b.0 ? a.0 < b.0 : a.1 > b.1 }
+        var top: [(rank: Int, index: Int)] = []
+        // Newest first: once the list is full, an older item can only win on rank.
+        for i in items.indices.reversed() {
+            let b = items[i]
             guard let st = searchText[b.id], st.contains(all: termBytes) else { continue }
-            let display = st.display, title = st.title
+            // Only the rank-2 floor can't beat a full list: skip the word split.
             let rank: Int
-            if display.hasPrefix(q) { rank = 0 }
-            else if let first = terms.first, History.words(title).contains(where: { $0.hasPrefix(first) })
-                        || History.words(display).contains(where: { $0.hasPrefix(first) }) { rank = 1 }
+            if st.displayBytes.starts(with: qBytes) { rank = 0 }
+            else if top.count == limit, let last = top.last, last.rank <= 1, !better((1, i), (last.rank, last.index)) { continue }
+            else if let first = terms.first, History.words(st.title).contains(where: { $0.hasPrefix(first) })
+                        || History.words(st.display).contains(where: { $0.hasPrefix(first) }) { rank = 1 }
             else { rank = 2 }
-            scored.append((rank, i, b))
+            let item = (rank, i)
+            if top.count == limit, let last = top.last, !better(item, (last.rank, last.index)) { continue }
+            let at = top.firstIndex { better(item, ($0.rank, $0.index)) } ?? top.count
+            top.insert((rank, i), at: at)
+            if top.count > limit { top.removeLast() }
         }
-        scored.sort { $0.rank != $1.rank ? $0.rank < $1.rank : $0.index > $1.index }
-        return scored.prefix(limit).map(\.b)
+        return top.map { Match(bookmark: items[$0.index], strong: $0.rank <= 1) }
     }
 
-    /// The address bar list: up to `maxBookmarks` bookmarks first, then
-    /// history pages that aren't the same page as a bookmark shown, `total`
-    /// rows at most.
-    public static func merge(bookmarks: [Bookmark], pages: [HistoryEntry], maxBookmarks: Int = 3, total: Int)
-        -> (bookmarks: [Bookmark], pages: [HistoryEntry]) {
-        let shown = Array(bookmarks.prefix(min(maxBookmarks, total)))
-        let keys = Set(shown.compactMap { History.key(URL(string: $0.url)) })
-        let rest = pages.filter { !keys.contains($0.url) }.prefix(total - shown.count)
-        return (shown, Array(rest))
+    /// The address bar list: strong bookmark matches first (up to
+    /// `maxBookmarks`), then history pages that aren't the same page as a
+    /// bookmark shown, then weak bookmark matches; `total` rows at most. A
+    /// bookmark that merely contains the text doesn't push a page the user
+    /// visits daily (and the inline completion's host) down the list.
+    public static func merge(bookmarks: [Match], pages: [HistoryEntry], maxBookmarks: Int = 3, total: Int)
+        -> (strong: [Bookmark], pages: [HistoryEntry], weak: [Bookmark]) {
+        let shown = bookmarks.prefix(min(maxBookmarks, total))
+        let strong = shown.filter(\.strong).map(\.bookmark)
+        let keys = Set(shown.compactMap { History.key(URL(string: $0.bookmark.url)) })
+        let rest = Array(pages.filter { !keys.contains($0.url) }.prefix(total - strong.count))
+        let weak = shown.filter { !$0.strong }.map(\.bookmark).prefix(total - strong.count - rest.count)
+        return (strong, rest, Array(weak))
     }
 
     // MARK: File
 
     private enum CodingKeys: String, CodingKey { case version, items }
+
+    /// Decoding directly (not through `decode(_:now:)`) still builds the
+    /// lookup indexes, so a decoded list never answers "not bookmarked".
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decode(Int.self, forKey: .version)
+        for b in try c.decode([Bookmark].self, forKey: .items) where byURL[b.url] == nil && searchText[b.id] == nil {
+            items.append(b)
+            index(b)
+        }
+    }
 
     public func encoded() throws -> Data {
         let e = JSONEncoder()

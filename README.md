@@ -168,9 +168,10 @@ Swift + AppKit + WKWebView. Private repo, not released.
   see it. The Bookmarks menu lists them with the real site next to each name
   in gray: a page titled "PayPal — Log in" on another host shows that host,
   and international lookalike hosts show as punycode (`xn--pple-43d.com`).
-  Typing in the address bar suggests matching bookmarks first (by name or
-  address, up to 3, star icon, the address always shown next to the name),
-  then history; this works with history turned off too, and ⇧⌫ never
+  Typing in the address bar suggests matching bookmarks (by name or
+  address, up to 3, star icon; the address keeps its room and a long name
+  truncates first): strong matches (address or a word starts with what you
+  typed) above history, weak ones below it; this works with history turned off too, and ⇧⌫ never
   deletes a bookmark. ⌘-click opens a bookmark in a background tab. The menu lists the first
   100 (a bookmarks window with search comes later). Only
   http(s) pages can be saved: no `javascript:` bookmarklets, `file:` or

@@ -65,11 +65,12 @@ final class SuggestionsPopup {
         let merged = Bookmarks.merge(bookmarks: bookmarks.suggestions(for: typed, limit: maxBookmarks),
                                      pages: history?.suggestions(for: typed, limit: maxPages, now: now) ?? [],
                                      maxBookmarks: maxBookmarks, total: maxPages)
-        guard !merged.bookmarks.isEmpty || !merged.pages.isEmpty else { return [] }
+        guard !merged.strong.isEmpty || !merged.pages.isEmpty || !merged.weak.isEmpty else { return [] }
         let q = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         // A search row only when Return would search (not for "example.com").
         let isSearch = Omnibox.url(for: q)?.host == "duckduckgo.com" && !q.lowercased().contains("duckduckgo.com")
-        return merged.bookmarks.map { .bookmark($0) } + merged.pages.map { .page($0) } + (isSearch ? [.search(q)] : [])
+        return merged.strong.map { .bookmark($0) } + merged.pages.map { .page($0) } + merged.weak.map { .bookmark($0) }
+            + (isSearch ? [.search(q)] : [])
     }
 
     func show(_ rows: [Row], below field: NSView) {
@@ -128,18 +129,24 @@ private final class SuggestionsPanel: NSPanel {
 private final class SuggestionRowView: NSView {
     private let action: () -> Void
     private let highlighted: Bool
+    /// Test aid: the address label.
+    private(set) var detailLabel: NSTextField?
 
     init(row: SuggestionsPopup.Row, highlighted: Bool, action: @escaping () -> Void) {
         self.action = action
         self.highlighted = highlighted
         super.init(frame: .zero)
         let icon: String, title: String, detail: String
+        // Bookmark rows: the address keeps its room and the page-chosen name
+        // truncates first, so a long title can't push the real site out.
+        var hostFirst = false
         switch row {
         case .bookmark(let b):
             // The name is the page's (or the user's); the address next to it is the truth.
             icon = "star"
-            title = b.title
+            title = Bookmarks.menuTitle(b)
             detail = History.displayForm(b.url)
+            hostFirst = true
         case .page(let e):
             icon = "clock"
             title = e.title ?? e.display
@@ -160,7 +167,9 @@ private final class SuggestionRowView: NSView {
         detailLabel.font = .systemFont(ofSize: 12)
         detailLabel.lineBreakMode = .byTruncatingTail
         detailLabel.textColor = highlighted ? .alternateSelectedControlTextColor : .secondaryLabelColor
-        detailLabel.setContentCompressionResistancePriority(.defaultLow - 1, for: .horizontal)
+        detailLabel.setContentCompressionResistancePriority(hostFirst ? .defaultHigh : .defaultLow - 1, for: .horizontal)
+        if hostFirst { detailLabel.lineBreakMode = .byTruncatingMiddle }
+        self.detailLabel = detailLabel
         let h = NSStackView(views: [image, titleLabel, detailLabel])
         h.orientation = .horizontal
         h.spacing = 6

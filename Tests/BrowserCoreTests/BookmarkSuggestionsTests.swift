@@ -11,21 +11,33 @@ import Testing
         b.add(URL(string: "https://docs.swift.org/guide#closures"), title: "Closures — The Swift Programming Language", at: now)
         b.add(URL(string: "https://news.example/item?id=7"), title: "A git client in 500 lines", at: now)
         b.add(URL(string: "https://bank.example/login"), title: "My Bank", at: now)
+        b.add(URL(string: "https://ads.example/"), title: "Digital marketing", at: now)
         return b
     }
 
-    @Test func addressPrefixRanksFirst() {
+    func titles(_ m: [Bookmarks.Match]) -> [String] { m.map(\.bookmark.title) }
+
+    @Test func addressPrefixRanksFirstThenWordThenAnywhere() {
         let s = sample().suggestions(for: "git")
-        #expect(s.map(\.title) == ["Swift on GitHub", "A git client in 500 lines"])
+        #expect(titles(s) == ["Swift on GitHub", "A git client in 500 lines", "Digital marketing"])
+        #expect(s.map(\.strong) == [true, true, false])
     }
 
-    @Test func schemeAndWwwAreIgnoredAndCaseToo() {
-        #expect(sample().suggestions(for: "HTTPS://www.GitHub.com/swift").first?.title == "Swift on GitHub")
+    @Test func schemeWwwAndCaseAreIgnored() {
+        #expect(sample().suggestions(for: "HTTPS://www.GitHub.com/swift").first?.bookmark.title == "Swift on GitHub")
+    }
+
+    @Test func pathsMatchInAnyCaseAndDecoded() {
+        var b = Bookmarks()
+        b.add(URL(string: "https://example.com/Docs/Guide"), title: "Guide", at: now)
+        b.add(URL(string: "https://example.com/caf%C3%A9"), title: "Menu", at: now)
+        #expect(b.suggestions(for: "example.com/docs").first.map { $0.bookmark.title == "Guide" && $0.strong } == true)
+        #expect(b.suggestions(for: "café").first?.bookmark.title == "Menu")
     }
 
     @Test func everyTermMustMatchNameOrAddress() {
         let b = sample()
-        #expect(b.suggestions(for: "swift closures").map(\.title) == ["Closures — The Swift Programming Language"])
+        #expect(titles(b.suggestions(for: "swift closures")) == ["Closures — The Swift Programming Language"])
         #expect(b.suggestions(for: "bank nothing").isEmpty)
         #expect(b.suggestions(for: "   ").isEmpty)
         #expect(b.suggestions(for: "swift", limit: 0).isEmpty)
@@ -34,30 +46,51 @@ import Testing
     @Test func newestFirstWithinARankAndLimit() {
         var b = Bookmarks()
         for i in 0..<5 { b.add(URL(string: "https://site\(i).test/"), title: "Site \(i)", at: now) }
-        #expect(b.suggestions(for: "site", limit: 3).map(\.title) == ["Site 4", "Site 3", "Site 2"])
+        #expect(titles(b.suggestions(for: "site", limit: 3)) == ["Site 4", "Site 3", "Site 2"])
     }
 
     @Test func mergeDropsHistoryRowsForShownBookmarks() {
-        let b = sample()
-        let marks = b.suggestions(for: "swift", limit: 10)
+        let marks = sample().suggestions(for: "swift", limit: 10)
         let pages = [
             HistoryEntry(url: "https://www.github.com/swiftlang/swift", title: "dupe", visits: 3, typed: 1, lastVisit: now),
             HistoryEntry(url: "https://docs.swift.org/guide", title: "dupe without fragment", visits: 1, typed: 0, lastVisit: now),
             HistoryEntry(url: "https://swift.org/", title: "Swift.org", visits: 1, typed: 0, lastVisit: now),
         ]
         let m = Bookmarks.merge(bookmarks: marks, pages: pages, total: 7)
-        #expect(m.bookmarks.count == 2)
+        #expect(m.strong.count == 2 && m.weak.isEmpty)
         #expect(m.pages.map(\.url) == ["https://swift.org/"])
+    }
+
+    @Test func weakBookmarkMatchesGoAfterHistory() {
+        let marks = sample().suggestions(for: "git")
+        let pages = [HistoryEntry(url: "https://gitlab.com/", title: "GitLab", visits: 9, typed: 5, lastVisit: now)]
+        let m = Bookmarks.merge(bookmarks: marks, pages: pages, total: 7)
+        #expect(m.strong.map(\.title) == ["Swift on GitHub", "A git client in 500 lines"])
+        #expect(m.pages.map(\.url) == ["https://gitlab.com/"])
+        #expect(m.weak.map(\.title) == ["Digital marketing"])
     }
 
     @Test func mergeRespectsCaps() {
         var b = Bookmarks()
         for i in 0..<6 { b.add(URL(string: "https://a\(i).test/"), title: "A\(i)", at: now) }
+        let marks = b.suggestions(for: "a", limit: 6)
         let pages = (0..<10).map { HistoryEntry(url: "https://h\($0).test/", title: nil, visits: 1, typed: 0, lastVisit: now) }
-        let m = Bookmarks.merge(bookmarks: b.items, pages: pages, total: 7)
-        #expect(m.bookmarks.count == 3 && m.pages.count == 4)
+        let m = Bookmarks.merge(bookmarks: marks, pages: pages, total: 7)
+        #expect(m.strong.count == 3 && m.pages.count == 4 && m.weak.isEmpty)
         let none = Bookmarks.merge(bookmarks: [], pages: pages, total: 7)
-        #expect(none.bookmarks.isEmpty && none.pages.count == 7)
+        #expect(none.strong.isEmpty && none.pages.count == 7)
+    }
+
+    @Test func directlyDecodedListIsIndexed() throws {
+        let data = try sample().encoded()
+        let d = JSONDecoder()
+        d.dateDecodingStrategy = .iso8601
+        var b = try d.decode(Bookmarks.self, from: data)
+        #expect(b.bookmark(for: URL(string: "https://bank.example/login")) != nil)
+        #expect(b.suggestions(for: "bank").first?.bookmark.title == "My Bank")
+        let before = b.count
+        b.add(URL(string: "https://bank.example/login"), title: "again", at: now)
+        #expect(b.count == before, "no duplicate after a direct decode")
     }
 
     @Test func fastWithManyBookmarks() {
@@ -67,6 +100,6 @@ import Testing
         for q in ["h", "host9", "number 77", "zzz", "page", "bookmark"] { _ = b.suggestions(for: q) }
         let perQueryMs = Date().timeIntervalSince(start) * 1000 / 6
         print("bookmark suggestions: \(perQueryMs) ms per keystroke with 10k bookmarks")
-        #expect(perQueryMs < 150, "\(perQueryMs) ms per keystroke with 10k bookmarks")
+        #expect(perQueryMs < 50, "\(perQueryMs) ms per keystroke with 10k bookmarks")
     }
 }

@@ -701,10 +701,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             return true
         case #selector(NSResponder.deleteBackward(_:)), #selector(NSResponder.deleteForward(_:)):
             // ⇧⌫ on a highlighted page forgets it (Chrome's gesture).
-            guard NSApp.currentEvent?.modifierFlags.contains(.shift) == true,
-                  case .page(let e)? = suggestions.selectedRow else { return false }
-            forgetSuggestion(e)
-            return true
+            guard NSApp.currentEvent?.modifierFlags.contains(.shift) == true else { return false }
+            return forgetHighlightedSuggestion()
         case #selector(NSResponder.insertNewline(_:)):
             if let row = suggestions.selectedRow { pick(row); return true }
             if let url = Omnibox.url(for: addressField.stringValue) { open(url, typed: true) }
@@ -741,6 +739,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         case .page(let e): if let url = URL(string: e.url) { open(url, typed: true) }
         case .search(let q): if let url = Omnibox.url(for: q) { open(url, typed: true) }
         }
+    }
+
+    /// ⇧⌫: forgets the highlighted history page. Bookmarks and the search
+    /// row are never removed this way (false: the key edits the text).
+    func forgetHighlightedSuggestion() -> Bool {
+        guard case .page(let e)? = suggestions.selectedRow else { return false }
+        forgetSuggestion(e)
+        return true
     }
 
     func forgetSuggestion(_ e: HistoryEntry) {

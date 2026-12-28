@@ -225,8 +225,9 @@ final class BookmarkTest {
                 editor.doCommand(by: #selector(NSResponder.moveDown(_:)))
                 // ⇧⌫ forgets history pages, never a bookmark.
                 let count = mgr.bookmarks.count
-                _ = controller.control(field, textView: editor, doCommandBy: #selector(NSResponder.deleteBackward(_:)))
-                check(mgr.bookmarks.count == count, "⇧⌫ / ⌫ on a bookmark row doesn't delete the bookmark")
+                let highlighted: Bool = { if case .bookmark? = controller.suggestions.selectedRow { return true } else { return false } }()
+                check(highlighted, "↓ highlights the bookmark row")
+                check(!controller.forgetHighlightedSuggestion() && mgr.bookmarks.count == count, "⇧⌫ on a bookmark row doesn't delete the bookmark")
                 field.stringValue = ""
                 for ch in "8791/index" { editor.insertText(String(ch), replacementRange: editor.selectedRange()) }
                 let byAddress: Bookmark? = { if case .bookmark(let b)? = controller.suggestions.rows.first { return b } else { return nil } }()
