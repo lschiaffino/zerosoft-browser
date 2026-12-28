@@ -137,13 +137,11 @@ public struct Bookmarks: Codable, Equatable, Sendable {
 
     public func index(of id: UUID) -> Int? { items.firstIndex { $0.id == id } }
 
-    /// Capped by Unicode scalars, not Characters: one Character can carry
-    /// millions of combining marks (a 9 MB "one-letter" page title).
+    /// The same cleaning as the tab strip (`PageTitle`), which also bounds
+    /// the work: one Character can carry millions of combining marks (a 9 MB
+    /// "one-letter" page title), and only a capped prefix is ever read.
     static func title(_ raw: String?, for url: String) -> String {
-        func capped(_ s: String, _ n: Int) -> String { String(String.UnicodeScalarView(s.unicodeScalars.prefix(n))) }
-        return History.cleanTitle(raw.map { capped($0, maxTitleLength * 4) }).map { capped($0, maxTitleLength) }
-            .flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
-            ?? History.displayForm(url)
+        PageTitle.clean(raw, maxLength: maxTitleLength) ?? History.displayForm(url)
     }
 
     /// "https://www.Example.com:8443/x" → "example.com:8443".

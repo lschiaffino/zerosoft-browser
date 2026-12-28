@@ -280,9 +280,11 @@ final class Tab: NSObject {
         savedTitle = lastTitle ?? savedTitle
     }
 
+    /// What the tab strip and the window title show. The page picks its title,
+    /// so it is cleaned (no bidi overrides, invisible characters or line
+    /// breaks); a title with nothing visible left shows the host instead.
     var displayTitle: String {
-        let title = self.title
-        if let t = title, !t.isEmpty { return t }
+        if let t = PageTitle.clean(title) { return t }
         if let h = url?.host { return h }
         return "New Tab"
     }
