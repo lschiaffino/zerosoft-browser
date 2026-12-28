@@ -7,10 +7,9 @@ final class TabSuspender {
     static let shared = TabSuspender()
 
     /// Idle minutes before a background tab is suspended; 0 turns the timer
-    /// off (memory pressure still suspends). `defaults write … tabSuspendMinutes`.
+    /// off (memory pressure still suspends). Settings ▸ General ▸ Advanced.
     static var policy: SuspensionPolicy {
-        let d = UserDefaults.standard
-        let minutes = d.object(forKey: "tabSuspendMinutes") as? Double ?? 10
+        let minutes = BrowserSettings.sleepMinutes(in: AppSettings.defaults)
         return SuspensionPolicy(idleTimeout: minutes > 0 ? minutes * 60 : nil)
     }
 

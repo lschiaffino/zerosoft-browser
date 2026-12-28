@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var zoomTest: ZoomTest?
     var privateTest: PrivateTest?
     var siteDataTest: SiteDataTest?
+    var settingsTest: SettingsTest?
 
     /// Back from ⌘H: front tabs whose process died meanwhile reload now.
     func applicationDidUnhide(_ notification: Notification) {
@@ -26,28 +27,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let args = CommandLine.arguments
+        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test", "--sitedata-test", "--settings-test"].contains { args.contains($0) }
+        // First, before anything reads a setting: tests never see or change
+        // the user's real settings.
+        if testMode { AppSettings.useTestSuite() }
         NSApp.mainMenu = MainMenu.build()
         installTabKeyMonitor()
         ContentBlocker.shared.prepare()
         TabSuspender.shared.windows = { [weak self] in self?.windows.filter { !$0.tabs.isEmpty } ?? [] } // includes minimized windows
         TabSuspender.shared.start()
 
-        let args = CommandLine.arguments
-        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test", "--sitedata-test"].contains { args.contains($0) }
         // Partial files left by a crash or force-quit are never resumed: drop them.
         DownloadManager.cleanPartialFolder()
         if let d = args.firstIndex(of: "--downloads-dir"), d + 1 < args.count {
             DownloadManager.shared.folder = URL(fileURLWithPath: args[d + 1], isDirectory: true)
         }
         let sessionFile = args.firstIndex(of: "--session-file").flatMap { $0 + 1 < args.count ? URL(fileURLWithPath: args[$0 + 1]) : nil }
-        // The private test starts from empty throwaway files, never the real ones.
-        if args.contains("--private-test") {
+        // The private and settings tests start from empty throwaway files, never the real ones.
+        if args.contains("--private-test") || args.contains("--settings-test") {
             let files = ["--session-file": SessionFile.defaultURL, "--history-file": HistoryManager.defaultURL, "--zoom-file": ZoomManager.defaultURL]
             for (flag, real) in files {
                 guard let f = args.firstIndex(of: flag), f + 1 < args.count else { print("private-test: needs \(flag)"); exit(2) }
                 let given = URL(fileURLWithPath: args[f + 1])
                 guard given.standardizedFileURL.resolvingSymlinksInPath() != real.standardizedFileURL.resolvingSymlinksInPath() else {
-                    print("private-test: refusing to use the real \(flag.dropFirst(2))"); exit(2)
+                    print("test: refusing to use the real \(flag.dropFirst(2))"); exit(2)
                 }
                 try? FileManager.default.removeItem(at: given)
             }
@@ -162,6 +166,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Its own private window only: no normal window, no real cookies.
             siteDataTest = SiteDataTest(output: URL(fileURLWithPath: args[i + 1]), page: page)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.siteDataTest?.run() }
+        } else if let i = args.firstIndex(of: "--settings-test"), i + 2 < args.count, let page = URL(string: args[i + 2]),
+                  let sf = sessionFile, let hf = historyFile, let zf = zoomFile {
+            show(BrowserWindowController(initialURL: nil))
+            settingsTest = SettingsTest(output: URL(fileURLWithPath: args[i + 1]), page: page, sessionFile: sf, historyFile: hf, zoomFile: zf)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.settingsTest?.run() }
         } else if let i = args.firstIndex(of: "--hang-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
             let wc = BrowserWindowController(initialURL: nil)
             windows.append(wc)
@@ -218,6 +227,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        AppSettings.cleanUpTestSuite()
         SessionManager.shared.saveNow()
         HistoryManager.shared.saveNow(wait: true)
         BookmarkManager.shared.flush()
@@ -300,6 +310,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
+    /// ⌘,
+    @objc func showSettings(_ sender: Any?) { SettingsWindowController.shared.show() }
+
     @objc func newWindow(_ sender: Any?) { show(BrowserWindowController(initialURL: nil)) }
 
     /// ⇧⌘N: a window with its own in-memory cookies and site data.
@@ -322,6 +335,8 @@ enum MainMenu {
         let appItem = NSMenuItem(); main.addItem(appItem)
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "About zerosoft browser", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Settings…", action: #selector(AppDelegate.showSettings(_:)), keyEquivalent: ",")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Hide", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(withTitle: "Quit zerosoft browser", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")

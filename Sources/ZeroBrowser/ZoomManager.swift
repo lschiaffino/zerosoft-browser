@@ -30,8 +30,13 @@ final class ZoomManager {
 
     /// The file is small (≤ 512 KB, ~100 bytes a site): read at launch so
     /// the first page already opens at its zoom.
+    private var testMode = false
+    private var customFile: URL?
+
     func configure(testMode: Bool, customFile: URL?) {
         let realFile = customFile == nil
+        self.testMode = testMode
+        self.customFile = customFile
         if testMode && realFile { file = nil; return }
         guard HistoryManager.userWantsHistory else {
             file = nil
@@ -46,6 +51,22 @@ final class ZoomManager {
             z.expire(now: Date())
             zoom = z
             if z.sites.count != before { save() }
+        }
+    }
+
+    /// Settings ▸ "Keep browsing history": off deletes the file and keeps
+    /// zoom levels in memory only (until quit); on writes them again.
+    func userChangedSaving() {
+        if testMode && customFile == nil { return }
+        let url = customFile ?? Self.defaultURL
+        if HistoryManager.userWantsHistory {
+            guard file == nil else { return }
+            file = url
+            scheduleSave()
+        } else {
+            pending?.cancel(); pending = nil
+            file = nil
+            deleteFile(url)
         }
     }
 

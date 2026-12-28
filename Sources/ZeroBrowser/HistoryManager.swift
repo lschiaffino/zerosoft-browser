@@ -34,9 +34,12 @@ final class HistoryManager {
         return base.appendingPathComponent("ZeroBrowser", isDirectory: true).appendingPathComponent("history.json")
     }
 
-    static var userWantsHistory: Bool {
-        UserDefaults.standard.object(forKey: "saveHistory") as? Bool ?? true
-    }
+    static var userWantsHistory: Bool { BrowserSettings.isOn(.saveHistory, in: AppSettings.defaults) }
+
+    private var testMode = false
+    private var usesRealFile = true
+    /// Bumped when saving is turned off: a file read still in flight is dropped.
+    private var generation = 0
 
     private var badFile: URL { file.deletingLastPathComponent().appendingPathComponent("history.bad.json") }
 
@@ -45,6 +48,8 @@ final class HistoryManager {
     func configure(testMode: Bool, customFile: URL?) {
         if let customFile { file = customFile }
         let realFile = customFile == nil
+        self.testMode = testMode
+        usesRealFile = realFile
         if testMode && realFile { enabled = false; return }
         guard Self.userWantsHistory else {
             enabled = false
@@ -53,11 +58,44 @@ final class HistoryManager {
         }
         enabled = true
         // Parsed off the main thread so a big history never delays launch.
-        let url = file
+        let url = file, gen = generation
         io.async {
             let exists = FileManager.default.fileExists(atPath: url.path)
             let parsed = PrivateFile.read(url, maxBytes: History.maxFileBytes).flatMap { History.decode($0, now: Date()) }
-            DispatchQueue.main.async { [weak self] in self?.finishLoading(parsed, fileExisted: exists) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, gen == self.generation, self.enabled else { return }
+                self.finishLoading(parsed, fileExisted: exists)
+            }
+        }
+    }
+
+    /// Settings ▸ "Keep browsing history": applies now. Off empties history
+    /// in memory and deletes the file (and set-aside copies); on starts a
+    /// new, empty history. A test without its own file never touches the
+    /// real one.
+    func userChangedSaving() {
+        if testMode && usesRealFile { return }
+        if Self.userWantsHistory {
+            guard !enabled else { return }
+            loaded = false
+            history = History()
+            configure(testMode: testMode, customFile: usesRealFile ? nil : file)
+        } else {
+            guard enabled else { return }
+            pending?.cancel(); pending = nil
+            generation += 1
+            enabled = false
+            loaded = false
+            dirty = false
+            early = []
+            clearedBeforeLoad = nil
+            history = History()
+            deleteFiles()
+            NotificationCenter.default.post(name: Self.didChange, object: nil)
+            // Waiters see history off (and empty) rather than waiting forever.
+            let waiting = onLoaded
+            onLoaded = []
+            waiting.forEach { $0() }
         }
     }
 

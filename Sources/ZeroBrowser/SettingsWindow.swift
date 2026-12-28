@@ -1,0 +1,302 @@
+import AppKit
+import BrowserCore
+
+/// Where settings are read and written. The app uses `.standard`; every test
+/// mode swaps in a throwaway suite first, so a test (or a click in Settings
+/// during one) never changes the user's real settings.
+enum AppSettings {
+    static var defaults: UserDefaults = .standard
+    static let testSuite = "org.zerosoft.browser.test-settings"
+
+    /// A clean suite for this test run (emptied again at quit).
+    static func useTestSuite() {
+        UserDefaults.standard.removePersistentDomain(forName: testSuite)
+        defaults = UserDefaults(suiteName: testSuite) ?? .standard
+    }
+
+    static func cleanUpTestSuite() {
+        guard defaults !== UserDefaults.standard else { return }
+        UserDefaults.standard.removePersistentDomain(forName: testSuite)
+    }
+}
+
+/// Settings (⌘,): a native window with toolbar panes, like Safari's. Every
+/// switch applies right away, no restart. One window, built on first use.
+final class SettingsWindowController: NSWindowController, NSWindowDelegate {
+    static let shared = SettingsWindowController()
+
+    let general = GeneralSettingsPane()
+    let privacy = PrivacySettingsPane()
+    private let tabs = NSTabViewController()
+
+    private init() {
+        let window = SettingsWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 300),
+                                    styleMask: [.titled, .closable], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.toolbarStyle = .preference
+        super.init(window: window)
+        tabs.tabStyle = .toolbar
+        for (pane, title, symbol) in [(general as NSViewController, "General", "gearshape"), (privacy, "Privacy", "hand.raised")] {
+            let item = NSTabViewItem(viewController: pane)
+            item.label = title
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+            tabs.addTabViewItem(item)
+        }
+        window.contentViewController = tabs
+        window.delegate = self
+        window.center()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show() {
+        general.refresh()
+        privacy.refresh()
+        showWindow(nil)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    func select(_ index: Int) { tabs.selectedTabViewItemIndex = index }
+}
+
+/// ⌘W closes Settings (the File menu's Close Tab is for browser windows).
+final class SettingsWindow: NSWindow {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if mods == .command, event.charactersIgnoringModifiers?.lowercased() == "w" || event.keyCode == 13 {
+            performClose(nil); return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
+// MARK: Pane building
+
+enum SettingsLayout {
+    static func checkbox(_ title: String, id: String, target: AnyObject, action: Selector) -> NSButton {
+        let b = NSButton(checkboxWithTitle: title, target: target, action: action)
+        b.identifier = NSUserInterfaceItemIdentifier(id)
+        return b
+    }
+
+    /// The small grey explanation under a control.
+    static func note(_ text: String) -> NSTextField {
+        let f = NSTextField(wrappingLabelWithString: text)
+        f.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        f.textColor = .secondaryLabelColor
+        f.preferredMaxLayoutWidth = 340
+        return f
+    }
+
+    static func label(_ text: String) -> NSTextField {
+        let f = NSTextField(labelWithString: text)
+        f.alignment = .right
+        return f
+    }
+
+    /// A control with its note below it, indented to line up with the
+    /// checkbox title.
+    static func stack(_ control: NSView, note text: String?) -> NSView {
+        let s = NSStackView(views: [control])
+        s.orientation = .vertical
+        s.alignment = .leading
+        s.spacing = 2
+        if let text {
+            let n = note(text)
+            let wrap = NSStackView(views: [n])
+            wrap.edgeInsets = NSEdgeInsets(top: 0, left: control is NSButton ? 20 : 0, bottom: 0, right: 0)
+            s.addArrangedSubview(wrap)
+        }
+        return s
+    }
+
+    /// Safari-style rows: right-aligned label, control (and note) on the right.
+    static func grid(_ rows: [(String, NSView)]) -> NSGridView {
+        let grid = NSGridView(views: rows.map { [label($0.0), $0.1] })
+        grid.rowSpacing = 14
+        grid.columnSpacing = 8
+        grid.column(at: 0).xPlacement = .trailing
+        grid.column(at: 0).width = 150
+        for i in 0..<grid.numberOfRows { grid.row(at: i).yPlacement = .top }
+        return grid
+    }
+
+    /// The window takes the pane's own height (the tab controller resizes
+    /// to `preferredContentSize` on switch); the open pane resizes now.
+    static func fit(_ pane: NSViewController) {
+        pane.view.layoutSubtreeIfNeeded()
+        let size = pane.view.fittingSize
+        pane.preferredContentSize = size
+        guard let window = pane.view.window, window.contentViewController?.children.contains(where: { $0 === pane && pane.view.superview != nil }) == true else { return }
+        var frame = window.frame
+        let content = window.frameRect(forContentRect: NSRect(origin: .zero, size: size))
+        frame.origin.y += frame.height - content.height
+        frame.size = content.size
+        window.setFrame(frame, display: true, animate: window.isVisible)
+    }
+
+    static func container(_ views: [NSView]) -> NSView {
+        let s = NSStackView(views: views)
+        s.orientation = .vertical
+        s.alignment = .leading
+        s.spacing = 16
+        s.edgeInsets = NSEdgeInsets(top: 24, left: 24, bottom: 24, right: 32)
+        s.translatesAutoresizingMaskIntoConstraints = false
+        let v = NSView()
+        v.addSubview(s)
+        NSLayoutConstraint.activate([
+            s.topAnchor.constraint(equalTo: v.topAnchor), s.bottomAnchor.constraint(equalTo: v.bottomAnchor),
+            s.leadingAnchor.constraint(equalTo: v.leadingAnchor), s.trailingAnchor.constraint(equalTo: v.trailingAnchor),
+            v.widthAnchor.constraint(equalToConstant: 560),
+        ])
+        return v
+    }
+}
+
+// MARK: General
+
+final class GeneralSettingsPane: NSViewController {
+    private(set) var restore: NSButton!
+    private(set) var bookmarksBar: NSButton!
+    private(set) var advancedToggle: NSButton!
+    private(set) var advanced: NSView!
+    private(set) var sleep: NSPopUpButton!
+
+    override func loadView() {
+        restore = SettingsLayout.checkbox("Reopen windows and tabs from last time", id: "restoreSession", target: self, action: #selector(toggleRestore(_:)))
+        bookmarksBar = SettingsLayout.checkbox("Show bookmarks bar", id: "showBookmarksBar", target: self, action: #selector(toggleBar(_:)))
+        sleep = NSPopUpButton(frame: .zero, pullsDown: false)
+        sleep.identifier = NSUserInterfaceItemIdentifier("tabSleep")
+        sleep.target = self
+        sleep.action = #selector(chooseSleep(_:))
+        let main = SettingsLayout.grid([
+            ("Startup:", SettingsLayout.stack(restore, note: "Kept on this Mac only. Private windows never come back. Turning this off forgets the last session.")),
+            ("Bookmarks:", SettingsLayout.stack(bookmarksBar, note: "Also View ▸ Show Bookmarks Bar (⇧⌘B).")),
+        ])
+        advanced = SettingsLayout.grid([
+            ("Tab sleep:", SettingsLayout.stack(sleep, note: "When a background tab sleeps, it frees its memory and reloads when you go back to it. When the Mac runs low on memory, tabs sleep sooner.")),
+        ])
+        advanced.isHidden = true
+        advancedToggle = NSButton(title: "", target: self, action: #selector(toggleAdvanced(_:)))
+        advancedToggle.bezelStyle = .disclosure
+        advancedToggle.setButtonType(.pushOnPushOff)
+        advancedToggle.identifier = NSUserInterfaceItemIdentifier("advancedToggle")
+        let advancedLabel = NSTextField(labelWithString: "Advanced")
+        let header = NSStackView(views: [advancedToggle, advancedLabel])
+        header.spacing = 4
+        let click = NSClickGestureRecognizer(target: self, action: #selector(clickAdvancedLabel(_:)))
+        advancedLabel.addGestureRecognizer(click)
+        view = SettingsLayout.container([main, header, advanced])
+        NotificationCenter.default.addObserver(self, selector: #selector(barChanged), name: BookmarksBarSetting.didChange, object: nil)
+        refresh()
+        SettingsLayout.fit(self)
+    }
+
+    func refresh() {
+        guard isViewLoaded else { return }
+        restore.state = SessionManager.userWantsRestore ? .on : .off
+        bookmarksBar.state = BookmarksBarSetting.isShown ? .on : .off
+        let current = BrowserSettings.sleepMinutes(in: AppSettings.defaults)
+        sleep.removeAllItems()
+        for m in BrowserSettings.sleepMenu(current: current) {
+            sleep.addItem(withTitle: BrowserSettings.sleepTitle(m))
+            sleep.lastItem?.representedObject = m
+        }
+        sleep.selectItem(at: sleep.itemArray.firstIndex { ($0.representedObject as? Double) == current } ?? 0)
+    }
+
+    @objc func toggleRestore(_ sender: NSButton) {
+        BrowserSettings.set(.restoreSession, sender.state == .on, in: AppSettings.defaults)
+        SessionManager.shared.userChangedRestore()
+    }
+
+    @objc func toggleBar(_ sender: NSButton) { BookmarksBarSetting.isShown = sender.state == .on }
+
+    @objc private func barChanged() { bookmarksBar?.state = BookmarksBarSetting.isShown ? .on : .off }
+
+    @objc func chooseSleep(_ sender: NSPopUpButton) {
+        guard let m = sender.selectedItem?.representedObject as? Double else { return }
+        BrowserSettings.setSleepMinutes(m, in: AppSettings.defaults)
+    }
+
+    @objc func toggleAdvanced(_ sender: NSButton) {
+        advanced.isHidden = sender.state != .on
+        SettingsLayout.fit(self)
+    }
+
+    @objc private func clickAdvancedLabel(_ g: NSGestureRecognizer) {
+        advancedToggle.state = advancedToggle.state == .on ? .off : .on
+        toggleAdvanced(advancedToggle)
+    }
+}
+
+// MARK: Privacy
+
+final class PrivacySettingsPane: NSViewController {
+    private(set) var history: NSButton!
+    private(set) var httpsOnly: NSButton!
+    /// The "turn off history?" sheet while it is up (tests).
+    private(set) var historyAlert: NSAlert?
+
+    override func loadView() {
+        history = SettingsLayout.checkbox("Keep browsing history", id: "saveHistory", target: self, action: #selector(toggleHistory(_:)))
+        httpsOnly = SettingsLayout.checkbox("HTTPS-Only Mode", id: "httpsOnly", target: self, action: #selector(toggleHTTPS(_:)))
+        let grid = SettingsLayout.grid([
+            ("History:", SettingsLayout.stack(history, note: "Kept on this Mac only, for address bar suggestions and the History menu. Turning this off deletes it, with the zoom you set for each site. Private windows never keep history.")),
+            ("Connections:", SettingsLayout.stack(httpsOnly, note: "Opens every site over HTTPS, and asks before loading one that only works over plain HTTP, where others on the network can read and change the page.")),
+        ])
+        view = SettingsLayout.container([grid])
+        refresh()
+        SettingsLayout.fit(self)
+    }
+
+    func refresh() {
+        guard isViewLoaded else { return }
+        history.state = HistoryManager.userWantsHistory ? .on : .off
+        httpsOnly.state = HTTPSOnly.enabledByUser ? .on : .off
+    }
+
+    @objc func toggleHistory(_ sender: NSButton) {
+        if sender.state == .on {
+            setHistory(true)
+            return
+        }
+        // Turning it off deletes history: ask first. Cancel is the default.
+        sender.state = .on
+        guard let window = view.window else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Stop keeping browsing history?"
+        alert.informativeText = "Your history on this Mac is deleted now, with the zoom you set for each site. Bookmarks, cookies and open tabs stay."
+        let off = alert.addButton(withTitle: "Turn Off and Delete")
+        off.hasDestructiveAction = true
+        let cancel = alert.addButton(withTitle: "Cancel")
+        historyAlert = alert
+        alert.beginSheetModal(for: window) { [weak self] response in
+            self?.historyAlert = nil
+            guard response == .alertFirstButtonReturn else { return }
+            self?.setHistory(false)
+        }
+        // NSAlert assigns key equivalents while laying out: Return is Cancel.
+        off.keyEquivalent = ""
+        cancel.keyEquivalent = "\r"
+    }
+
+    private func setHistory(_ on: Bool) {
+        BrowserSettings.set(.saveHistory, on, in: AppSettings.defaults)
+        HistoryManager.shared.userChangedSaving()
+        ZoomManager.shared.userChangedSaving()
+        history.state = on ? .on : .off
+    }
+
+    /// Applies to every open window now (private ones keep their own
+    /// exceptions, but follow the mode).
+    @objc func toggleHTTPS(_ sender: NSButton) {
+        let on = sender.state == .on
+        BrowserSettings.set(.httpsOnly, on, in: AppSettings.defaults)
+        SiteExceptionStore.shared.https.enabled = on
+        for w in (NSApp.delegate as? AppDelegate)?.windows ?? [] where w.exceptions !== SiteExceptionStore.shared {
+            w.exceptions.https.enabled = on
+        }
+    }
+}

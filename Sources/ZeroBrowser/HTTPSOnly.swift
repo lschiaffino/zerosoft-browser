@@ -4,7 +4,7 @@ import Foundation
 /// HTTPS-only helpers. `defaults write ZeroBrowser httpsOnly -bool false`
 /// turns the mode off (WebKit still upgrades hosts it knows support HTTPS).
 enum HTTPSOnly {
-    static var enabledByUser: Bool { UserDefaults.standard.object(forKey: "httpsOnly") as? Bool ?? true }
+    static var enabledByUser: Bool { BrowserSettings.isOn(.httpsOnly, in: AppSettings.defaults) }
 
     static func shouldOfferHTTP(after error: Error) -> Bool {
         let e = error as NSError
