@@ -28,6 +28,8 @@ final class DownloadItem {
     /// waiting for a decision then is refused.
     private(set) weak var exceptions: SiteExceptionStore?
 
+    var isRunning: Bool { state == .downloading || state == .waiting }
+
     init(site: String, source: URL?, webView: WKWebView?, exceptions: SiteExceptionStore) {
         self.site = site; sourceURL = source; self.webView = webView; self.exceptions = exceptions
     }
@@ -350,9 +352,34 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
-    func clearFinished() {
-        items.removeAll { $0.state != .downloading && $0.state != .waiting }
+    /// The list a window shows: the downloads its own pages started. A
+    /// private window's never show in normal windows or in other private
+    /// windows (normal windows share one store, so they share one list).
+    func items(for store: SiteExceptionStore) -> [DownloadItem] {
+        items.filter { $0.exceptions === store }
+    }
+
+    /// Clear in a window's list: only that window's finished downloads.
+    func clearFinished(for store: SiteExceptionStore) {
+        items.removeAll { $0.exceptions === store && !$0.isRunning }
         notify()
+    }
+
+    /// A private window closed: its finished downloads leave the list (the
+    /// files you saved stay in Downloads). Running ones keep going — you
+    /// allowed them — and leave the list when they end (see `finish`).
+    func privateWindowClosed(_ store: SiteExceptionStore) {
+        guard store.isPrivate else { return }
+        items.removeAll { $0.exceptions === store && !$0.isRunning }
+        notify()
+    }
+
+    /// Test aid (--private-test): a finished download listed for `store`.
+    func addFinishedForTest(name: String, store: SiteExceptionStore) {
+        let item = DownloadItem(site: "test.example", source: nil, webView: nil, exceptions: store)
+        item.name = name
+        item.state = .done
+        show(item)
     }
 
     /// A refused or over-limit download: not listed at all (a page can't
@@ -373,6 +400,8 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
     private func finish(_ item: DownloadItem, _ state: DownloadItem.State) {
         item.state = state
         item.observation = nil
+        // Its private window is gone: no list shows it any more.
+        if item.exceptions == nil { items.removeAll { $0 === item } }
         notify()
     }
 

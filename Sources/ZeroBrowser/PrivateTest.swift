@@ -197,9 +197,31 @@ final class PrivateTest {
                           "nor its pop-up and HTTP exceptions")
                     js(normal, "readMark()") { [self] m in
                         check(!m.contains(token), "the normal window doesn't see them either (\(m))")
-                        historyAndSession(p1, p2)
+                        downloadsStayInWindow(p1, p2)
                     }
                 }
+            }
+        }
+    }
+
+    /// A file downloaded in a private window is listed in that window only;
+    /// the screenshot shows its list. (A finished item is added directly:
+    /// the download flow itself is covered by --download-test.)
+    private func downloadsStayInWindow(_ p1: BrowserWindowController, _ p2: BrowserWindowController) {
+        let mgr = DownloadManager.shared
+        let name = "private-\(token).zip"
+        mgr.addFinishedForTest(name: name, store: p1.exceptions)
+        check(mgr.items(for: p1.exceptions).contains { $0.name == name }, "a private window's download is in its own list")
+        check(!mgr.items(for: normal.exceptions).contains { $0.name == name } && !mgr.items(for: p2.exceptions).contains { $0.name == name },
+              "not in the normal window's list or another private window's")
+        check(p1.downloadsButtonVisibleForTest && !normal.downloadsButtonVisibleForTest && !p2.downloadsButtonVisibleForTest,
+              "only the private window shows the Downloads button")
+        p1.window?.makeKeyAndOrderFront(nil)
+        p1.showDownloads(nil)
+        after(0.4) { [self] in
+            shoot(p1, suffix: "-downloads") { [self] in
+                p1.showDownloads(nil) // toggles closed
+                historyAndSession(p1, p2)
             }
         }
     }
@@ -220,6 +242,7 @@ final class PrivateTest {
         p1.window?.performClose(nil)
         after(0.8) { [self] in
             check(app?.windows.contains { $0.isPrivate } == false, "closed private windows are released")
+            check(!DownloadManager.shared.items.contains { $0.name.contains(token) }, "their downloads left the list with them")
             SessionManager.shared.saveNow()
             let after = (try? String(contentsOf: sessionFile, encoding: .utf8)) ?? ""
             check(after.contains("w=normal"), "closing the private windows keeps the normal session")
