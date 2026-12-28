@@ -33,8 +33,14 @@ enum SiteInfo {
     /// Popover content. `onRevoke` is offered only for an HTTPS-only exception.
     /// `mediaAllowed`: camera/microphone grants for frames on this page's
     /// site; when not empty, a row says so with `onStopMedia` ("Stop Allowing").
+    /// `siteDataStore`: the window's website data store; when given (and the
+    /// page is http(s)), a row says what the site keeps there and offers
+    /// `onClearSiteData(siteName)` (the site the confirmation names and clears).
     static func popover(for tab: Tab, httpExceptions: Set<String>, mediaAllowed: Set<MediaDevice> = [],
-                        onStopMedia: @escaping () -> Void = {}, onRevoke: @escaping (String) -> Void) -> NSPopover {
+                        onStopMedia: @escaping () -> Void = {},
+                        siteDataStore: WKWebsiteDataStore? = nil,
+                        onClearSiteData: @escaping (String) -> Void = { _ in },
+                        onRevoke: @escaping (String) -> Void) -> NSPopover {
         let state = security(of: tab, httpExceptions: httpExceptions)
         let host = SiteSecurity.displayHost(for: tab.committedURL)
         let vc = NSViewController()
@@ -97,6 +103,10 @@ enum SiteInfo {
             })
         }
 
+        if let store = siteDataStore, SiteData.canClear(url: tab.committedURL), !host.isEmpty {
+            rows.append(siteDataRows(host: host, store: store, isPrivate: tab.isPrivate, onClear: onClearSiteData))
+        }
+
         let stack = NSStackView(views: rows)
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -112,6 +122,39 @@ enum SiteInfo {
     }
 }
 
+extension SiteInfo {
+    /// "Cookies and stored data stored on this Mac." and the Clear button,
+    /// filled in once the store answers (enabled only if there is data).
+    static func siteDataRows(host: String, store: WKWebsiteDataStore, isPrivate: Bool,
+                             onClear: @escaping (String) -> Void) -> NSView {
+        let note = NSTextField(wrappingLabelWithString: "Checking cookies and site data…")
+        note.font = .systemFont(ofSize: 12)
+        note.textColor = .secondaryLabelColor
+        note.preferredMaxLayoutWidth = 280
+        note.setAccessibilityIdentifier("siteDataSummary")
+        let icon = NSImageView(image: NSImage(systemSymbolName: "tray.full", accessibilityDescription: nil) ?? NSImage())
+        icon.contentTintColor = .secondaryLabelColor
+        let row = NSStackView(views: [icon, note])
+        row.spacing = 6
+        var siteName = host
+        let button = ActionButton(title: "Clear Cookies and Site Data…") { onClear(siteName) }
+        button.isEnabled = false
+        button.setAccessibilityIdentifier("clearSiteData")
+        SiteDataManager.records(forHost: host, in: store) { records, name in
+            siteName = name
+            let types = records.reduce(into: Set<String>()) { $0.formUnion($1.dataTypes) }
+            note.stringValue = SiteData.summary(types: types, isPrivate: isPrivate)
+            button.isEnabled = !SiteData.kinds(ofTypes: types).isEmpty
+            button.toolTip = "Removes what \(name) stored \(isPrivate ? "in this private window" : "in this browser") and signs you out of it."
+        }
+        let box = NSStackView(views: [row, button])
+        box.orientation = .vertical
+        box.alignment = .leading
+        box.spacing = 6
+        return box
+    }
+}
+
 /// NSButton with a closure action.
 final class ActionButton: NSButton {
     private var handler: () -> Void = {}
@@ -123,5 +166,7 @@ final class ActionButton: NSButton {
         bezelStyle = .rounded
         controlSize = .small
     }
+    /// Replaces the action (for a closure that needs the button itself).
+    func onPress(_ handler: @escaping () -> Void) { self.handler = handler }
     @objc private func fire() { handler() }
 }

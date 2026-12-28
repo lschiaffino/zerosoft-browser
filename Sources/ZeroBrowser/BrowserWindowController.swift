@@ -67,6 +67,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// Lock / "Not Secure" at the start of the address bar; opens site info.
     private let securityButton = NSButton(title: "", target: nil, action: nil)
     private var siteInfoPopover: NSPopover?
+    /// Test aid: the "Clear cookies and site data" question on screen.
+    var siteDataAlertForTest: NSAlert?
     /// Test aid (in-app screenshots): the open popover's view and its button.
     var siteInfoForCapture: (NSView, NSView)? {
         guard let p = siteInfoPopover, p.isShown, let v = p.contentViewController?.view else { return nil }
@@ -552,7 +554,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         let top = MediaSite.key(tab.committedURL)
         let popover = SiteInfo.popover(for: tab, httpExceptions: exceptions.https.exceptions,
                                        mediaAllowed: top.isEmpty ? [] : exceptions.media.allowedDevices(onTop: top),
-                                       onStopMedia: { [weak self] in self?.stopAllowingMedia(onTop: top) }) { [weak self, weak tab] host in
+                                       onStopMedia: { [weak self] in self?.stopAllowingMedia(onTop: top) },
+                                       siteDataStore: dataStore,
+                                       onClearSiteData: { [weak self] name in self?.confirmClearSiteData(siteName: name) }) { [weak self, weak tab] host in
             self?.siteInfoPopover?.close()
             self?.exceptions.https.revokeHTTP(for: host)
             NotificationCenter.default.post(name: SiteInfo.exceptionsChanged, object: nil)

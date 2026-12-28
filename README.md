@@ -252,6 +252,16 @@ Swift + AppKit + WKWebView. Private repo, not released.
   grant and stops capture in every tab of that window set showing the site
   (normal windows share one set; each private window has its own). All of it
   follows WebKit's own capture state, so it shows what is really open.
+- Cookies and site data. Site Info (the lock) says what the site keeps
+  (cookies, stored data, cached files) and has Clear Cookies and Site
+  Data…, one click from the address bar (Chrome: three levels deep). The
+  sheet names the site, says it signs you out, and Return is Cancel. Only
+  that site's own records go: `www.example.com` clears `example.com`, never
+  a lookalike, and a user site on a shared host (`alice.github.io`) never
+  takes `github.io`'s data. A private window clears its own in-memory data.
+  Clear History… keeps you signed in unless you tick "Also clear cookies and
+  website data" (off by default; Safari's Clear History always signs you
+  out unless you hold ⌥); ticked, it removes data changed in the same range.
 - Built-in tracker/ad blocking: a starter list compiled to `WKContentRuleList`
   (runs inside WebKit; first page load waits for the rules)
 - Agent sidebar (⌘E): reads a snapshot of the current tab from an isolated
@@ -301,6 +311,7 @@ python3 -I scripts/serve-test-pages.py Tests/MediaPages 8797   # in another term
 .build/debug/ZeroBrowser --media-test out.png http://127.0.0.1:8797/index.html   # camera/microphone: sheet, defaults, per device, frame pair, budget, background tab, in-use indicator, Stop Allowing
 python3 -I scripts/serve-test-pages.py Tests/PrivatePages 8791   # in another terminal
 .build/debug/ZeroBrowser --history-file /tmp/h.json --session-file /tmp/s.json --zoom-file /tmp/z.json --private-test out.png http://127.0.0.1:8791/index.html   # private windows: own storage, no history/session/zoom
+.build/debug/ZeroBrowser --sitedata-test out.png http://127.0.0.1:8791/index.html   # same pages (localhost must reach them): clear one site's cookies and data, Clear History's data option; in-memory store only
 ```
 
 ## Prompt-injection suite
