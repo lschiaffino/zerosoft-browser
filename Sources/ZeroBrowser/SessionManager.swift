@@ -67,9 +67,11 @@ final class SessionManager {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
     }
 
+    /// Windows that belong in the session file: never private ones.
+    func savedWindows() -> [BrowserWindowController] { windows().filter { $0.mode.savedInSession } }
+
     func currentSnapshot() -> SessionSnapshot {
-        let ws = windows().filter { !$0.tabs.isEmpty }.map { $0.sessionWindow() }.filter { !$0.tabs.isEmpty }
-        return SessionSnapshot(windows: Array(ws.prefix(SessionSnapshot.maxWindows)))
+        SessionSnapshot.from(windows().filter { !$0.tabs.isEmpty }.map { (mode: $0.mode, window: $0.sessionWindow()) })
     }
 
     /// Writes the current session. With no window open (the last window was
@@ -79,7 +81,8 @@ final class SessionManager {
     func saveNow() {
         pending?.cancel(); pending = nil
         guard enabled else { return }
-        guard windows().contains(where: { !$0.tabs.isEmpty }) else { return }
+        // Only private windows open: the last normal session stays as it was.
+        guard savedWindows().contains(where: { !$0.tabs.isEmpty }) else { return }
         let s = currentSnapshot()
         guard s != lastWritten else { return }
         if s.isEmpty {

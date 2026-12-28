@@ -1,0 +1,38 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Private window test page</title>
+<style>
+  :root { color-scheme: light dark; font: 15px -apple-system, sans-serif; }
+  body { max-width: 640px; margin: 48px auto; line-height: 1.5; }
+  code { font-size: 13px; }
+</style>
+</head>
+<body>
+<h1>Private window test page</h1>
+<p>This page stores a mark in a cookie and in localStorage, then shows what
+it can read back. A private window has its own storage: another private
+window or a normal window never sees its mark.</p>
+<p>Cookie: <code id="cookie"></code></p>
+<p>localStorage: <code id="storage"></code></p>
+<script>
+  function readMark() {
+    const c = document.cookie.split('; ').find(s => s.startsWith('zsmark='));
+    return JSON.stringify({ cookie: c ? c.slice(7) : '', storage: localStorage.getItem('zsmark') || '' });
+  }
+  function setMark(v) {
+    document.cookie = 'zsmark=' + v + '; path=/; max-age=86400';
+    localStorage.setItem('zsmark', v);
+    show();
+    return readMark();
+  }
+  function show() {
+    const m = JSON.parse(readMark());
+    document.getElementById('cookie').textContent = m.cookie || '(none)';
+    document.getElementById('storage').textContent = m.storage || '(none)';
+  }
+  show();
+</script>
+</body>
+</html>

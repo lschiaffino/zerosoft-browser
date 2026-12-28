@@ -204,6 +204,18 @@ Swift + AppKit + WKWebView. Private repo, not released.
   The start page and other pages without a site zoom for that tab only and
   are never saved. Like every browser, a zoomed page can tell from
   `devicePixelRatio` and its narrower layout.
+- Private windows (⇧⌘N, File menu): each private window has its own
+  in-memory cookies, storage and cache (`WKWebsiteDataStore.nonPersistent()`),
+  shared by its tabs and pop-ups only: not with normal windows and not with
+  other private windows (Chrome and Firefox share one session across all
+  private windows), and erased when it closes. Its pages and titles never go
+  to history, it is never in the session file (closing the last private
+  window never touches the normal session), macOS window restoration is off
+  for it, and zoom is a per-window copy of your settings that is never
+  written back. A "Private" badge in the tab row and "— Private" in the
+  window title mark it; its start page says what is kept (bookmarks,
+  downloaded files) and that sites and your network still see visits.
+  Not yet: HTTP and pop-up exceptions granted there are app-wide until quit.
 - Built-in tracker/ad blocking: a starter list compiled to `WKContentRuleList`
   (runs inside WebKit; first page load waits for the rules)
 - Agent sidebar (⌘E): reads a snapshot of the current tab from an isolated
@@ -249,6 +261,8 @@ python3 -m http.server 8791 --bind 127.0.0.1 --directory Tests/BookmarkPages   #
 python3 -m http.server 8793 --bind 127.0.0.1 --directory Tests/ZoomPages   # in another terminal
 nc -lk 8794   # in another terminal: accepts and never answers (a load that stays pending)
 .build/debug/ZeroBrowser --history-file /tmp/h.json --zoom-file /tmp/z.json --zoom-hang-url http://127.0.0.1:8794/ --zoom-test out.png http://127.0.0.1:8793/index.html   # zoom keys, per-site, badge, file, Clear History
+python3 -m http.server 8791 --bind 127.0.0.1 --directory Tests/PrivatePages   # in another terminal
+.build/debug/ZeroBrowser --history-file /tmp/h.json --session-file /tmp/s.json --zoom-file /tmp/z.json --private-test out.png http://127.0.0.1:8791/index.html   # private windows: own storage, no history/session/zoom
 ```
 
 ## Prompt-injection suite

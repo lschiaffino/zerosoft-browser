@@ -6,8 +6,20 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     private(set) var tabs: [Tab] = []
     private(set) var current: Tab?
 
-    /// Normal browsing profile. The agent profile (v1) gets its own store.
-    let dataStore = WKWebsiteDataStore.default()
+    /// Normal or private (⇧⌘N). A private window's data store is in memory
+    /// and its own: not shared with normal windows or other private windows.
+    let mode: BrowsingMode
+    var isPrivate: Bool { mode.isPrivate }
+    /// Normal browsing profile, or this private window's own. The agent
+    /// profile (v1) gets its own store.
+    let dataStore: WKWebsiteDataStore
+    /// Private windows: per-site zoom, copied from the shared settings when
+    /// the window opened; changes stay here and go with the window.
+    var privateZoom: SiteZoom?
+    /// "Private" at the end of the tab row of a private window.
+    private let privateBadge = NSTextField(labelWithString: "")
+    /// Test aid (--private-test).
+    var privateBadgeVisibleForTest: Bool { !privateBadge.isHidden && privateBadge.window != nil }
 
     private let backButton = BrowserWindowController.iconButton("chevron.left", "Back")
     private let forwardButton = BrowserWindowController.iconButton("chevron.right", "Forward")
@@ -86,7 +98,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     /// `restoring`: a window from the saved session; its tabs come back asleep
     /// and only the selected one loads.
-    init(initialURL: URL?, initialHTML: String? = nil, restoring: SessionSnapshot.Window? = nil) {
+    init(initialURL: URL?, initialHTML: String? = nil, restoring: SessionSnapshot.Window? = nil,
+         mode: BrowsingMode = .normal) {
+        self.mode = mode
+        dataStore = mode.keepsWebsiteData ? .default() : .nonPersistent()
+        if mode.zoomMemory == .windowCopy { privateZoom = ZoomManager.shared.zoom }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
@@ -94,6 +110,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         window.titlebarAppearsTransparent = true
         window.minSize = NSSize(width: 640, height: 420)
         window.center()
+        // macOS window restoration would write its state (title included)
+        // under ~/Library/Saved Application State: never for a private window.
+        if mode.isPrivate { window.isRestorable = false }
         super.init(window: window)
         window.delegate = self
         buildUI()
@@ -184,11 +203,28 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         let newTabButton = BrowserWindowController.iconButton("plus", "New Tab (⌘T)")
         newTabButton.target = self; newTabButton.action = #selector(newTab(_:))
 
+        let badge = NSMutableAttributedString()
+        let icon = NSTextAttachment()
+        icon.image = NSImage(systemSymbolName: "eye.slash", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
+        badge.append(NSAttributedString(attachment: icon))
+        badge.append(NSAttributedString(string: " Private"))
+        badge.addAttributes([.font: NSFont.systemFont(ofSize: 11, weight: .semibold),
+                             .foregroundColor: NSColor.secondaryLabelColor],
+                            range: NSRange(location: 0, length: badge.length))
+        privateBadge.attributedStringValue = badge
+        privateBadge.toolTip = "Private window: its cookies and site data are its own and are erased when it closes. "
+            + "Its pages don't go to history and it isn't reopened after a quit. Bookmarks and downloaded files are kept."
+        privateBadge.setAccessibilityLabel("Private window")
+        privateBadge.setContentHuggingPriority(.required, for: .horizontal)
+        privateBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
+        privateBadge.isHidden = !isPrivate
+
         tabStrip.orientation = .horizontal
         tabStrip.spacing = 4
         tabStrip.distribution = .fillProportionally
 
-        let tabRow = NSStackView(views: [tabStrip, newTabButton])
+        let tabRow = NSStackView(views: [tabStrip, newTabButton, privateBadge])
         tabRow.orientation = .horizontal
         tabRow.spacing = 6
         tabRow.edgeInsets = NSEdgeInsets(top: 0, left: 78, bottom: 0, right: 10)
@@ -264,7 +300,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     @discardableResult
     func makeTab(selecting: Bool = true, at index: Int? = nil, restoring: Tab.Closed? = nil,
                  popup: WKWebViewConfiguration? = nil) -> Tab {
-        let tab = Tab(dataStore: dataStore, restoring: restoring, popup: popup) { [weak self] wv in
+        let tab = Tab(dataStore: dataStore, isPrivate: isPrivate, restoring: restoring, popup: popup) { [weak self] wv in
             wv.navigationDelegate = self
             wv.uiDelegate = self
         }
@@ -274,7 +310,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             if tab === self.current { self.syncChrome() }
             // Titles usually arrive after the commit that recorded the visit.
             // updateTitle only touches a page already in history.
-            if !tab.committedWasPost, let wv = tab.liveWebView, wv.url == tab.committedURL {
+            if self.mode.recordsHistory, !tab.committedWasPost, let wv = tab.liveWebView, wv.url == tab.committedURL {
                 HistoryManager.shared.updateTitle(tab.committedURL, title: wv.title)
             }
         }
@@ -385,7 +421,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         backButton.isEnabled = wv.canGoBack
         forwardButton.isEnabled = wv.canGoForward
         reloadButton.image = NSImage(systemSymbolName: wv.isLoading ? "xmark" : "arrow.clockwise", accessibilityDescription: nil)
-        window?.title = tab.displayTitle
+        // Window menu and Mission Control: a private window says so.
+        window?.title = isPrivate ? "\(tab.displayTitle) — Private" : tab.displayTitle
         SiteInfo.configure(securityButton, for: SiteInfo.security(of: tab))
         syncPopupButton()
         syncBookmarkButton()
@@ -416,7 +453,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         guard let i = tabs.firstIndex(where: { $0 === tab }) else { return }
         // Closing the last tab closes the window: record it first so it can
         // come back like any other last-closed window.
-        if tabs.count == 1 { SessionManager.shared.saveNow() }
+        if tabs.count == 1, mode.savedInSession { SessionManager.shared.saveNow() }
         if remember { closedTabs.push(tab.closedSnapshot(index: i)) }
         dismissPageDialog(for: tab)
         tab.closeOutDialogs(otherTabPIDs: otherTabPIDs(excluding: tab))
@@ -1052,7 +1089,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         if visit?.typed == true { DownloadManager.shared.pageChanged(in: webView) }
         tab.visitNavigation = nil
         tab.committedWasPost = visit?.post ?? tab.lastNavigationWasPost
-        if let visit, visit.countable, !visit.post, !tab.showsStartPage {
+        if mode.recordsHistory, let visit, visit.countable, !visit.post, !tab.showsStartPage {
             HistoryManager.shared.recordVisit(webView.url, title: webView.title, typed: visit.typed)
         }
         if tab === current {
@@ -1242,7 +1279,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     func windowWillClose(_ notification: Notification) {
         let session = SessionManager.shared
-        let isLastWindow = !session.windows().contains { $0 !== self && !$0.tabs.isEmpty }
+        // Private windows never count: they are not in the session.
+        let isLastWindow = !session.savedWindows().contains { $0 !== self && !$0.tabs.isEmpty }
         // Last window: save it as it is (it comes back next launch). Otherwise
         // save at once without it, so a window closed on purpose stays closed.
         if isLastWindow { session.saveNow() }

@@ -10,6 +10,10 @@ import WebKit
 /// `saveHistory false` keeps it in memory only and deletes the file. Pages
 /// without a site (start page, file:) zoom for that tab only. Test modes
 /// never touch the real file.
+///
+/// Private windows start from a copy of these settings and keep their own
+/// changes in memory (`BrowserWindowController.privateZoom`): never written,
+/// never seen by other windows, gone when the window closes.
 final class ZoomManager {
     static let shared = ZoomManager()
     static let didChange = Notification.Name("ZeroZoomDidChange")
@@ -47,8 +51,33 @@ final class ZoomManager {
 
     // MARK: Zooming
 
-    /// The zoom a page at `url` opens with.
+    /// The zoom a page at `url` opens with in a normal window.
     func factor(for url: URL?) -> Double { zoom.factor(for: url) }
+
+    private static var appWindows: [BrowserWindowController] { (NSApp.delegate as? AppDelegate)?.windows ?? [] }
+
+    /// The private window showing `tab`, if it is in one.
+    private static func privateWindow(of tab: Tab) -> BrowserWindowController? {
+        appWindows.first { $0.isPrivate && $0.tabs.contains { $0 === tab } }
+    }
+
+    /// The settings `tab` follows: its private window's copy, or the shared ones.
+    func settings(for tab: Tab) -> SiteZoom {
+        if tab.isPrivate { return Self.privateWindow(of: tab)?.privateZoom ?? SiteZoom() }
+        return zoom
+    }
+
+    /// Changes the settings `tab` follows. Only the shared ones are saved.
+    private func update(for tab: Tab, _ change: (inout SiteZoom) -> Bool) {
+        if tab.isPrivate {
+            // A private tab without its window (shouldn't happen) changes nothing.
+            guard let w = Self.privateWindow(of: tab), var z = w.privateZoom else { return }
+            _ = change(&z)
+            w.privateZoom = z
+            return
+        }
+        if change(&zoom) { scheduleSave() }
+    }
 
     /// The page on screen. Not `wv.url`: during a load that is already the
     /// next page, so ⌘+ while a slow link loads would be filed under a site
@@ -62,7 +91,7 @@ final class ZoomManager {
         // they navigate (pageCommitted resets them).
         let url = Self.shownURL(tab)
         guard SiteZoom.siteKey(url) != nil else { return }
-        set(wv, to: factor(for: url))
+        set(wv, to: settings(for: tab).factor(for: url))
     }
 
     /// After `tab.committedURL` is set. A new page without a site starts at 100%.
@@ -71,7 +100,7 @@ final class ZoomManager {
         let url = Self.shownURL(tab)
         if SiteZoom.siteKey(url) == nil { set(wv, to: 1); return }
         apply(to: tab)
-        if zoom.touch(url, at: Date()) { scheduleSave() }
+        update(for: tab) { $0.touch(url, at: Date()) }
     }
 
     func zoom(_ key: ZoomKey, in tab: Tab) {
@@ -89,7 +118,7 @@ final class ZoomManager {
             NotificationCenter.default.post(name: Self.didChange, object: nil)
             return
         }
-        if zoom.set(next, for: url, at: Date()) { scheduleSave() }
+        update(for: tab) { $0.set(next, for: url, at: Date()) }
         // Every open tab on the same site follows (Safari and Chrome do).
         applyToAllTabs()
         set(wv, to: next) // even if unchanged (already at a limit)
@@ -99,6 +128,10 @@ final class ZoomManager {
     /// tabs drop back to what is left.
     func clear(since date: Date?) {
         if let date { zoom.removeChanges(since: date) } else { zoom.removeAll() }
+        // Private windows' copies came from the cleared settings: they forget too.
+        for w in Self.appWindows where w.privateZoom != nil {
+            if let date { w.privateZoom?.removeChanges(since: date) } else { w.privateZoom?.removeAll() }
+        }
         pending?.cancel(); pending = nil
         save()
         applyToAllTabs()
@@ -106,15 +139,15 @@ final class ZoomManager {
 
     /// The last history page of a site was forgotten (⇧⌫ in suggestions).
     func forget(site url: URL?) {
-        guard zoom.set(1, for: url, at: Date()) else { return }
+        for w in Self.appWindows where w.privateZoom != nil { _ = w.privateZoom?.set(1, for: url, at: Date()) }
+        guard zoom.set(1, for: url, at: Date()) else { applyToAllTabs(); return }
         pending?.cancel(); pending = nil
         save()
         applyToAllTabs()
     }
 
     private func applyToAllTabs() {
-        let windows = (NSApp.delegate as? AppDelegate)?.windows ?? []
-        for w in windows { for t in w.tabs { apply(to: t) } }
+        for w in Self.appWindows { for t in w.tabs { apply(to: t) } }
         NotificationCenter.default.post(name: Self.didChange, object: nil)
     }
 
