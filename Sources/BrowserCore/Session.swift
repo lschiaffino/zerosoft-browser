@@ -164,6 +164,11 @@ public struct SessionFile: Sendable {
     }
 
     public func delete() { try? FileManager.default.removeItem(at: url) }
+
+    /// Deletes the copy `setAside()` kept (it lists tabs too).
+    public func deleteSetAside() {
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent().appendingPathComponent("session.bad.json"))
+    }
 }
 
 /// Owner-only files in our Application Support folder (session, history).

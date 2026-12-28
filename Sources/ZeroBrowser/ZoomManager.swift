@@ -30,8 +30,13 @@ final class ZoomManager {
 
     /// The file is small (≤ 512 KB, ~100 bytes a site): read at launch so
     /// the first page already opens at its zoom.
+    private var testMode = false
+    private var customFile: URL?
+
     func configure(testMode: Bool, customFile: URL?) {
         let realFile = customFile == nil
+        self.testMode = testMode
+        self.customFile = customFile
         if testMode && realFile { file = nil; return }
         guard HistoryManager.userWantsHistory else {
             file = nil
@@ -47,6 +52,23 @@ final class ZoomManager {
             zoom = z
             if z.sites.count != before { save() }
         }
+    }
+
+    /// Settings ▸ "Keep browsing history". Off forgets every site's zoom
+    /// (memory, private windows' copies, the file) and open tabs go back to
+    /// 100%; later zooms stay in memory only. On starts empty, so zooms made
+    /// while history was off are never written.
+    func userChangedSaving() {
+        if testMode && customFile == nil { return }
+        let url = customFile ?? Self.defaultURL
+        let on = HistoryManager.userWantsHistory
+        if on, file != nil { return }
+        pending?.cancel(); pending = nil
+        zoom.removeAll()
+        for w in Self.appWindows where w.privateZoom != nil { w.privateZoom?.removeAll() }
+        file = on ? url : nil
+        deleteFile(url)
+        applyToAllTabs()
     }
 
     // MARK: Zooming

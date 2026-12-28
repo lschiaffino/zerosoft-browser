@@ -19,22 +19,44 @@ final class SessionManager {
     private var pending: DispatchWorkItem?
     private var lastWritten: SessionSnapshot?
 
-    static var userWantsRestore: Bool {
-        UserDefaults.standard.object(forKey: "restoreSession") as? Bool ?? true
-    }
+    static var userWantsRestore: Bool { BrowserSettings.isOn(.restoreSession, in: AppSettings.defaults) }
+
+    private var testMode = false
+    private var usesRealFile = true
 
     /// `customFile`: `--session-file path` (tests and manual checks). Test
     /// modes without one never read, write or delete the real session.
     func configure(testMode: Bool, customFile: URL?) {
         if let customFile { file = SessionFile(url: customFile) }
         let realFile = customFile == nil
+        self.testMode = testMode
+        usesRealFile = realFile
         if testMode && realFile { enabled = false; return }
         guard Self.userWantsRestore else {
             enabled = false
-            if realFile { file.delete() } // turning it off forgets the last session
+            if realFile { file.delete(); file.deleteSetAside() } // turning it off forgets the last session
             return
         }
         enabled = true
+    }
+
+    /// Settings ▸ "Reopen windows and tabs": applies now. Off forgets the
+    /// last session (deletes the file); on saves the current one. A test
+    /// without its own file never touches the real one.
+    func userChangedRestore() {
+        if testMode && usesRealFile { enabled = false; return }
+        if Self.userWantsRestore {
+            guard !enabled else { return }
+            enabled = true
+            lastWritten = nil
+            scheduleSave()
+        } else {
+            pending?.cancel(); pending = nil
+            enabled = false
+            lastWritten = nil
+            file.delete()
+            file.deleteSetAside()
+        }
     }
 
     /// The session to restore at launch, or nil.
