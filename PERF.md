@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-28 | private-window site exceptions (#26), median of 5; main (#24) same session: 5 tabs 202.0, startup 268 | 78.4 | 201.9 | n/a | 262 | 696 (busy machine; main 5-tab firstLoad 2115 vs 2003 here) |
 | 2026-12-28 | background hang probe (#23), median of 5 | 78.7 | 204.2 | n/a | 280 (5-tab runs: 260) | 461 |
 | 2026-12-28 | page zoom (#22), median of 5 (main same session: 78.3 / 203.7 / 265 / 445) | 77.8 | 203.7 | n/a | 261 (5-tab runs: 263) | 481 |
 | 2026-12-28 | bookmark suggestions (#21), median of 5 | 77.1 | 203.9 | n/a | 261 (5-tab runs: 266) | 492 |
@@ -75,6 +76,10 @@ fixes: a reload of a page stuck in `for (;;) {}` never finished before (the
 tab stayed dead until closed); now Stop Page or ⌘R gets a working tab back
 in about 3 s, and a closed frozen tab no longer leaves its process burning a
 CPU core (`--hang-test`).
+
+Private-window site exceptions (#26): one pointer per window and one
+reference per download; nothing on the page-load path. Private windows (#24)
+were not benched separately: the normal-window path is unchanged.
 
 Bookmark suggestions (#21): matching runs on every keystroke, on the main
 thread, over a cached search text per bookmark (UTF-8 `memmem`, as history

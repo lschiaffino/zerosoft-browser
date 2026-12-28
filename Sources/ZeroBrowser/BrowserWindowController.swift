@@ -16,6 +16,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// Private windows: per-site zoom, copied from the shared settings when
     /// the window opened; changes stay here and go with the window.
     var privateZoom: SiteZoom?
+    /// HTTP, pop-up and download exceptions: the shared set, or this private
+    /// window's own (see `SiteExceptions.forPrivateWindow`).
+    let exceptions: SiteExceptionStore
     /// "Private" at the end of the tab row of a private window.
     private let privateBadge = NSTextField(labelWithString: "")
     /// Test aid (--private-test).
@@ -103,6 +106,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         self.mode = mode
         dataStore = mode.keepsWebsiteData ? .default() : .nonPersistent()
         if mode.zoomMemory == .windowCopy { privateZoom = ZoomManager.shared.zoom }
+        exceptions = mode.isPrivate ? .privateCopy() : .shared
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
@@ -423,7 +427,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         reloadButton.image = NSImage(systemSymbolName: wv.isLoading ? "xmark" : "arrow.clockwise", accessibilityDescription: nil)
         // Window menu and Mission Control: a private window says so.
         window?.title = isPrivate ? "\(tab.displayTitle) — Private" : tab.displayTitle
-        SiteInfo.configure(securityButton, for: SiteInfo.security(of: tab))
+        SiteInfo.configure(securityButton, for: SiteInfo.security(of: tab, httpExceptions: exceptions.https.exceptions))
         syncPopupButton()
         syncBookmarkButton()
         syncZoomButton()
@@ -499,9 +503,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     @objc func showSiteInfo(_ sender: Any?) {
         guard let tab = current, !securityButton.isHidden else { return }
         siteInfoPopover?.close()
-        let popover = SiteInfo.popover(for: tab) { [weak self, weak tab] host in
+        let popover = SiteInfo.popover(for: tab, httpExceptions: exceptions.https.exceptions) { [weak self, weak tab] host in
             self?.siteInfoPopover?.close()
-            HTTPSOnly.shared.policy.revokeHTTP(for: host)
+            self?.exceptions.https.revokeHTTP(for: host)
             NotificationCenter.default.post(name: SiteInfo.exceptionsChanged, object: nil)
             // A fresh navigation goes through HTTPS-only again (https first, then ask).
             if let tab, let url = tab.url, url.host?.lowercased() == host.lowercased() { tab.load(url) }
@@ -931,7 +935,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                 return
             }
             if let url = request.url, let host = url.host?.lowercased() {
-                switch HTTPSOnly.shared.policy.decide(url, upgrading: Set(tab.httpsAttempts.keys)) {
+                switch exceptions.https.decide(url, upgrading: Set(tab.httpsAttempts.keys)) {
                 case .allow: break
                 case .upgrade(let secure):
                     decisionHandler(.cancel)
@@ -984,7 +988,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     func startLinkDownload(_ navigationAction: WKNavigationAction, in webView: WKWebView,
                            decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         let request = navigationAction.request
-        guard let url = request.url, case .upgrade(let secure) = HTTPSOnly.shared.policy.decide(url, upgrading: []) else {
+        guard let url = request.url, case .upgrade(let secure) = exceptions.https.decide(url, upgrading: []) else {
             decisionHandler(.download)
             return
         }
@@ -992,8 +996,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         let site = downloadSite(navigationAction, in: webView)
         var secureRequest = request
         secureRequest.url = secure
+        let store = exceptions
         webView.startDownload(using: secureRequest) { download in
-            DownloadManager.shared.track(download, site: site, webView: webView)
+            DownloadManager.shared.track(download, site: site, webView: webView, exceptions: store)
         }
     }
 
@@ -1007,7 +1012,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     /// `<a download>`: consent belongs to the frame that has the link.
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
-        DownloadManager.shared.track(download, site: downloadSite(navigationAction, in: webView), webView: webView)
+        DownloadManager.shared.track(download, site: downloadSite(navigationAction, in: webView), webView: webView, exceptions: exceptions)
     }
 
     /// A main-frame response that can't be shown (subframe ones are refused
@@ -1022,7 +1027,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         tab?.navigationInitiator = nil
         // This main-frame navigation ended as a download: its history state goes.
         tab?.visitNavigation = nil
-        DownloadManager.shared.track(download, site: site ?? "", webView: webView)
+        DownloadManager.shared.track(download, site: site ?? "", webView: webView, exceptions: exceptions)
     }
 
     /// An https attempt we made in place of http answered with a status that
@@ -1260,7 +1265,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         alert.beginSheetModal(for: window) { [weak self, weak tab] response in
             guard let self, let tab, self.tabs.contains(where: { $0 === tab }) else { return }
             if response == .alertSecondButtonReturn {
-                HTTPSOnly.shared.policy.allowHTTP(for: host)
+                exceptions.https.allowHTTP(for: host)
                 tab.httpsAttempts = [:]
                 tab.nextNavigationCountable = true // the user chose to go there
                 tab.flushSuppressedDialogs() // WebKit holds the load behind a waiting dialog
