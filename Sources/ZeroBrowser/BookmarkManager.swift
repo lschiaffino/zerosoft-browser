@@ -26,21 +26,43 @@ final class BookmarkManager {
         if let customFile { file = customFile } else if testMode { file = nil }
         guard let url = file else { loaded = true; return }
         io.async {
-            let exists = FileManager.default.fileExists(atPath: url.path)
-            let parsed = PrivateFile.read(url, maxBytes: Bookmarks.maxFileBytes).flatMap { Bookmarks.decode($0, now: Date()) }
-            DispatchQueue.main.async { [weak self] in self?.finishLoading(parsed, fileExisted: exists, from: url) }
+            let state = Self.read(url)
+            DispatchQueue.main.async { [weak self] in self?.finishLoading(state, from: url) }
         }
     }
 
-    private func finishLoading(_ parsed: Bookmarks?, fileExisted: Bool, from url: URL) {
+    enum LoadState { case missing, parsed(Bookmarks), unusable, unreadable }
+
+    /// "Unusable" (corrupt, oversized, newer version) is set aside; a read
+    /// that failed for another reason (I/O, permissions) is left alone.
+    static func read(_ url: URL) -> LoadState {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: url.path) else { return .missing }
+        guard let size = (try? fm.attributesOfItem(atPath: url.path))?[.size] as? Int else { return .unreadable }
+        guard size <= Bookmarks.maxFileBytes else { return .unusable }
+        guard let data = try? Data(contentsOf: url) else { return .unreadable }
+        return Bookmarks.decode(data, now: Date()).map { .parsed($0) } ?? .unusable
+    }
+
+    private func finishLoading(_ state: LoadState, from url: URL) {
         // Bookmarks added before the file finished loading are kept after it.
         let early = bookmarks.items
-        if let parsed {
-            bookmarks = parsed
-        } else if fileExisted {
-            let aside = url.deletingLastPathComponent().appendingPathComponent("bookmarks.bad-\(Int(Date().timeIntervalSince1970)).json")
-            try? FileManager.default.moveItem(at: url, to: aside)
-            NSLog("zerosoft: bookmarks file unusable, moved to \(aside.lastPathComponent)")
+        switch state {
+        case .missing: break
+        case .parsed(let parsed): bookmarks = parsed
+        case .unusable:
+            let aside = url.deletingLastPathComponent().appendingPathComponent("bookmarks.bad-\(UUID().uuidString.prefix(8)).json")
+            do {
+                try FileManager.default.moveItem(at: url, to: aside)
+                NSLog("zerosoft: bookmarks file unusable, moved to \(aside.lastPathComponent)")
+            } catch {
+                // Couldn't set it aside: never write over it. Memory only until quit.
+                file = nil
+                NSLog("zerosoft: bookmarks file unusable and could not be moved; not saving this session")
+            }
+        case .unreadable:
+            file = nil
+            NSLog("zerosoft: bookmarks file could not be read; not saving this session")
         }
         for b in early where bookmarks.bookmark(for: URL(string: b.url)) == nil {
             bookmarks.restore(b, at: bookmarks.count)
@@ -65,19 +87,14 @@ final class BookmarkManager {
     }
 
     func remove(_ id: UUID) {
-        guard let i = bookmarks.index(of: id), let removed = bookmarks.remove(id: id) else { return }
-        // Undo (⌘Z) puts it back where it was.
-        // The browser window's (the popover's own window is gone by then).
-        let undo = BrowserWindowController.front?.window?.undoManager
-        undo?.registerUndo(withTarget: self) { mgr in
-            mgr.bookmarks.restore(removed, at: i)
-            mgr.changed()
-        }
-        undo?.setActionName("Remove Bookmark")
-        changed()
+        if bookmarks.remove(id: id) != nil { changed() }
     }
 
+    /// Bumped on every change, so the menu rebuilds only when needed.
+    private(set) var generation = 0
+
     private func changed() {
+        generation += 1
         save()
         NotificationCenter.default.post(name: Self.didChange, object: nil)
     }
@@ -106,7 +123,11 @@ final class BookmarkManager {
 final class BookmarksMenu: NSObject, NSMenuDelegate {
     static let shared = BookmarksMenu()
     private var fixedItems = 0
-    private var addItem: NSMenuItem?
+    /// The list is rebuilt only after a change (BookmarkManager.generation).
+    private var built: (menu: ObjectIdentifier, generation: Int)?
+    /// A flat menu stops here (a manager window with search comes later).
+    static let maxItems = 100
+    private static let starImage = NSImage(systemSymbolName: "star", accessibilityDescription: nil)
 
     func build() -> NSMenu {
         let menu = NSMenu(title: "Bookmarks")
@@ -114,7 +135,6 @@ final class BookmarksMenu: NSObject, NSMenuDelegate {
         // item shows the shortcut and works from the menu.
         let add = NSMenuItem(title: "Bookmark This Page…", action: #selector(BrowserWindowController.bookmarkPage(_:)), keyEquivalent: "d")
         menu.addItem(add)
-        addItem = add
         menu.addItem(.separator())
         fixedItems = menu.items.count
         menu.delegate = self
@@ -123,18 +143,26 @@ final class BookmarksMenu: NSObject, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         let wc = BrowserWindowController.front
-        addItem?.title = wc?.currentBookmark != nil ? "Edit Bookmark…" : "Bookmark This Page…"
+        menu.items.first?.title = wc?.currentBookmark != nil ? "Edit Bookmark…" : "Bookmark This Page…"
     }
 
     func menuWillOpen(_ menu: NSMenu) {
+        let mgr = BookmarkManager.shared
+        if let built, built.menu == ObjectIdentifier(menu), built.generation == mgr.generation { return }
+        built = (ObjectIdentifier(menu), mgr.generation)
         while menu.items.count > fixedItems { menu.removeItem(at: fixedItems) }
-        let items = BookmarkManager.shared.bookmarks.items
+        let items = mgr.bookmarks.items
         if items.isEmpty {
             let none = NSMenuItem(title: "No Bookmarks", action: nil, keyEquivalent: "")
             none.isEnabled = false
             menu.addItem(none)
         }
-        for b in items { menu.addItem(Self.item(for: b, target: self)) }
+        for b in items.prefix(Self.maxItems) { menu.addItem(Self.item(for: b, target: self)) }
+        if items.count > Self.maxItems {
+            let more = NSMenuItem(title: "\(items.count - Self.maxItems) more not shown", action: nil, keyEquivalent: "")
+            more.isEnabled = false
+            menu.addItem(more)
+        }
     }
 
     /// "Name   site" with the site in secondary color: a page can choose its
@@ -152,7 +180,7 @@ final class BookmarksMenu: NSObject, NSMenuDelegate {
                 .font: NSFont.menuFont(ofSize: font.pointSize - 1), .foregroundColor: NSColor.secondaryLabelColor]))
         }
         item.attributedTitle = s
-        item.image = NSImage(systemSymbolName: "star", accessibilityDescription: nil)
+        item.image = starImage
         return item
     }
 
@@ -170,19 +198,29 @@ final class BookmarksMenu: NSObject, NSMenuDelegate {
 }
 
 /// The popover under the star: name field, the site it belongs to, Remove
-/// and Done. Changes to the name apply when it closes (Return, Escape,
-/// click outside), like Chrome's bubble.
+/// and Done. A changed name applies when it closes (Return, Done, click
+/// outside, quitting the app), like Chrome's bubble; Escape in the field
+/// keeps the old name.
 final class BookmarkPopover: NSObject, NSPopoverDelegate, NSTextFieldDelegate {
     let popover = NSPopover()
     let nameField = NSTextField()
     private let id: UUID
+    private let url: String
     private let originalTitle: String
-    private var removed = false
+    /// Removed, cancelled or already applied: nothing more to write.
+    private var finished = false
+    private var quitObserver: NSObjectProtocol?
+    deinit { if let quitObserver { NotificationCenter.default.removeObserver(quitObserver) } }
 
     init(bookmark b: Bookmark, isNew: Bool) {
         id = b.id
+        url = b.url
         originalTitle = b.title
         super.init()
+        quitObserver = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.apply()
+            BookmarkManager.shared.flush()
+        }
         let heading = NSTextField(labelWithString: isNew ? "Bookmark Added" : "Edit Bookmark")
         heading.font = .boldSystemFont(ofSize: 13)
         nameField.stringValue = b.title
@@ -222,8 +260,8 @@ final class BookmarkPopover: NSObject, NSPopoverDelegate, NSTextFieldDelegate {
     }
 
     @objc func removeBookmark(_ sender: Any?) {
-        removed = true
-        BookmarkManager.shared.remove(id)
+        finished = true
+        BookmarkManager.shared.remove(resolvedID ?? id)
         popover.close()
     }
 
@@ -233,14 +271,29 @@ final class BookmarkPopover: NSObject, NSPopoverDelegate, NSTextFieldDelegate {
         if selector == #selector(NSResponder.insertNewline(_:)) { done(nil); return true }
         // Escape keeps the name it had.
         if selector == #selector(NSResponder.cancelOperation(_:)) {
-            nameField.stringValue = originalTitle
+            finished = true
             popover.close()
             return true
         }
         return false
     }
 
-    func popoverWillClose(_ notification: Notification) {
-        if !removed { BookmarkManager.shared.rename(id, to: nameField.stringValue) }
+    func popoverWillClose(_ notification: Notification) { apply() }
+
+    /// The bookmark this popover edits: by id, or by address if the id was
+    /// merged away when the file finished loading.
+    private var resolvedID: UUID? {
+        let mgr = BookmarkManager.shared
+        return mgr.bookmarks.bookmark(id: id)?.id ?? mgr.bookmark(for: URL(string: url))?.id
+    }
+
+    /// Only a name the user actually changed is written, so a stale popover
+    /// in another window can't put back an older name.
+    private func apply() {
+        guard !finished else { return }
+        finished = true
+        let typed = nameField.stringValue
+        guard typed != originalTitle, let target = resolvedID else { return }
+        BookmarkManager.shared.rename(target, to: typed)
     }
 }

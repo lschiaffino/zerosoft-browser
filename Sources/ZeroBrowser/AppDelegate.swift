@@ -41,6 +41,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let historyFile = args.firstIndex(of: "--history-file").flatMap { $0 + 1 < args.count ? URL(fileURLWithPath: args[$0 + 1]) : nil }
         HistoryManager.shared.configure(testMode: testMode, customFile: historyFile)
         let bookmarksFile = args.firstIndex(of: "--bookmarks-file").flatMap { $0 + 1 < args.count ? URL(fileURLWithPath: args[$0 + 1]) : nil }
+        // The bookmark test starts from an empty throwaway file every run.
+        if args.contains("--bookmark-test"), let bookmarksFile { try? FileManager.default.removeItem(at: bookmarksFile) }
         BookmarkManager.shared.configure(testMode: testMode, customFile: bookmarksFile)
         // Test aid for light/dark screenshots: --appearance dark|light.
         if let i = args.firstIndex(of: "--appearance"), i + 1 < args.count {
@@ -168,7 +170,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let wc = Self.controllerUnderPageDialog(NSApp.keyWindow) {
                 return Self.handleKeyUnderPageDialog(event, in: wc) ? nil : event
             }
-            guard let wc = NSApp.keyWindow?.windowController as? BrowserWindowController else { return event }
+            // The event's own window first (it is the key window for real
+            // typing; synthesized test events name theirs).
+            guard let wc = (event.window ?? NSApp.keyWindow)?.windowController as? BrowserWindowController else { return event }
             return Self.handleTabKey(event, in: wc) ? nil : event
         }
     }

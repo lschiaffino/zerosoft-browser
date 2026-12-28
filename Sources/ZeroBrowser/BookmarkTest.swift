@@ -29,12 +29,28 @@ final class BookmarkTest {
     private var starFilled: Bool { star.contentTintColor != nil }
     private var host: String { "\(page.host ?? ""):\(page.port ?? 80)" }
 
-    /// ⌘D the way AppKit delivers it: the app's key monitor first.
-    private func commandD() -> Bool {
-        guard let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
-                                       windowNumber: controller.window?.windowNumber ?? 0, context: nil,
-                                       characters: "d", charactersIgnoringModifiers: "d", isARepeat: false, keyCode: 2) else { return false }
-        return AppDelegate.handleTabKey(e, in: controller)
+    /// A key event through NSApp.sendEvent, the path real typing takes (key
+    /// monitors, then the window and its first responder).
+    /// `consumed`: whether an earlier stage took the event (then it is not
+    /// delivered again).
+    private func send(_ chars: String, keyCode: UInt16, mods: NSEvent.ModifierFlags, to window: NSWindow?,
+                      consumed: () -> Bool = { false }) {
+        guard let window, let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods, timestamp: ProcessInfo.processInfo.systemUptime,
+                                                   windowNumber: window.windowNumber, context: nil,
+                                                   characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: keyCode) else { return }
+        NSApp.sendEvent(e)
+        if NSApp.keyWindow !== window, !consumed() {
+            // No key window in a headless session: AppKit drops key events
+            // after the monitors. Deliver as the window would.
+            if !window.performKeyEquivalent(with: e) { window.firstResponder?.keyDown(with: e) }
+        }
+    }
+
+    private func commandD() {
+        let before = (mgr.bookmarks.count, controller.bookmarkPopoverForTest != nil)
+        send("d", keyCode: 2, mods: .command, to: controller.window) { [self] in
+            (mgr.bookmarks.count, controller.bookmarkPopoverForTest != nil) != before
+        }
     }
 
     func run() {
@@ -45,7 +61,7 @@ final class BookmarkTest {
         check(mgr.loaded && mgr.bookmarks.isEmpty, "starts with an empty bookmarks file")
         check(star.isHidden, "no star on the start page")
         let before = mgr.bookmarks.count
-        _ = commandD()
+        commandD()
         check(mgr.bookmarks.count == before && controller.bookmarkPopoverForTest == nil, "⌘D on the start page saves nothing")
         load(page) { [self] in addWithKey() }
     }
@@ -54,7 +70,22 @@ final class BookmarkTest {
         check(!star.isHidden && !starFilled, "empty star on a web page")
         guard let wv = controller.current?.liveWebView else { return finish() }
         controller.window?.makeFirstResponder(wv)
-        check(commandD(), "⌘D is taken before the page")
+        // Control: the same path delivers ⌘K to the page, so the ⌘D check below can fail.
+        send("k", keyCode: 40, mods: .command, to: controller.window)
+        after(0.4) { [self] in
+            wv.evaluateJavaScript("JSON.stringify(seenKeys)") { [self] v, _ in
+                let seen = v as? String ?? "?"
+                check(seen.contains("cmd+k"), "control: the page sees ⌘K sent the same way (saw \(seen))")
+                wv.evaluateJavaScript("seenKeys = []; true") { [self] _, _ in
+                    controller.window?.makeFirstResponder(wv)
+                    commandD()
+                    after(0.4) { [self] in addedWithKey(wv) }
+                }
+            }
+        }
+    }
+
+    private func addedWithKey(_ wv: WKWebView) {
         let b = mgr.bookmark(for: page)
         check(b != nil, "⌘D saves the page")
         check(b?.title == "PayPal — Log in", "named after the page title (got \(b?.title ?? "nil"))")
@@ -71,9 +102,10 @@ final class BookmarkTest {
 
     private func rename() {
         guard let pop = controller.bookmarkPopoverForTest, let id = mgr.bookmark(for: page)?.id else { check(false, "popover still open"); return finish() }
-        // Escape keeps the old name.
+        // Escape (a real key event to the popover's window) keeps the old name.
         pop.nameField.stringValue = "Typed then cancelled"
-        _ = pop.control(pop.nameField, textView: NSTextView(), doCommandBy: #selector(NSResponder.cancelOperation(_:)))
+        pop.nameField.window?.makeFirstResponder(pop.nameField)
+        send("\u{1b}", keyCode: 53, mods: [], to: pop.nameField.window) { !pop.popover.isShown }
         after(0.5) { [self] in
             check(mgr.bookmarks.bookmark(id: id)?.title == "PayPal — Log in", "Escape keeps the name")
             check(controller.bookmarkPopoverForTest == nil, "Escape closes the popover")
@@ -82,7 +114,8 @@ final class BookmarkTest {
                 guard let pop = controller.bookmarkPopoverForTest else { check(false, "⌘D on a saved page reopens the popover"); return finish() }
                 check(mgr.bookmarks.count == 1, "⌘D on a saved page doesn't add a second one")
                 pop.nameField.stringValue = "Local test page"
-                _ = pop.control(pop.nameField, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:)))
+                pop.nameField.window?.makeFirstResponder(pop.nameField)
+                send("\r", keyCode: 36, mods: [], to: pop.nameField.window) { !pop.popover.isShown }
                 after(0.5) { [self] in
                     check(mgr.bookmarks.bookmark(id: id)?.title == "Local test page", "Return saves the new name")
                     check(controller.bookmarkPopoverForTest == nil, "Return closes the popover")
@@ -122,8 +155,9 @@ final class BookmarkTest {
             pop.removeBookmark(nil)
             after(0.4) { [self] in
                 check(mgr.bookmarks.isEmpty && !starFilled, "Remove deletes it and empties the star")
-                controller.window?.undoManager?.undo()
-                check(mgr.bookmarks.count == 1 && starFilled && mgr.bookmark(for: page)?.title == "Local test page", "⌘Z brings it back with its name")
+                controller.bookmarkPage(nil)
+                controller.bookmarkPopoverForTest?.done(nil)
+                check(mgr.bookmarks.count == 1 && starFilled, "⌘D saves it again")
                 secrets()
             }
         }
@@ -137,13 +171,14 @@ final class BookmarkTest {
             controller.bookmarkPage(nil)
             controller.bookmarkPopoverForTest?.done(nil)
             check(starFilled, "page with a token in its address shows as saved")
+            check(mgr.bookmarks.count == 2, "two bookmarks now")
             mgr.flush()
             after(0.3) { [self] in
                 guard let i = CommandLine.arguments.firstIndex(of: "--bookmarks-file") else { check(false, "--bookmarks-file given"); return finish() }
                 let path = CommandLine.arguments[i + 1]
                 let text = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
                 let perms = (try? FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int) ?? nil
-                check(text.contains("Local test page") && text.contains("view=2"), "file has both bookmarks")
+                check(text.contains("view=2") && text.contains("index.html"), "file has both bookmarks")
                 check(!text.contains("SECRET123"), "file never has the token")
                 check(perms == 0o600, "file is 0600 (got \(String(perms ?? 0, radix: 8)))")
                 menuShot()

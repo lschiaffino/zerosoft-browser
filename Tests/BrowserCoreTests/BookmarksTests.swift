@@ -140,4 +140,26 @@ import Testing
         #expect(Bookmarks.decode(Data(#"{"version":2,"items":[]}"#.utf8), now: now) == nil)
         #expect(Bookmarks.decode(Data(count: Bookmarks.maxFileBytes + 1), now: now) == nil)
     }
+
+    @Test func testCombiningMarkTitleCantBloatTheFile() throws {
+        var b = Bookmarks()
+        // One Character, 200,001 scalars (a "one-letter" title of ~400 KB).
+        let zalgo = "a" + String(repeating: "\u{301}", count: 200_000)
+        let added = b.add(URL(string: "https://zalgo.test/"), title: zalgo, at: now)
+        let x = try #require(added)
+        #expect(x.title.unicodeScalars.count <= Bookmarks.maxTitleLength)
+        #expect(try b.encoded().count < 2_000)
+    }
+
+    @Test func testWorstCaseFileIsReadable() throws {
+        // The biggest list the writer allows must load back (never set aside).
+        var b = Bookmarks()
+        let path = String(repeating: "p", count: Bookmarks.maxURLLength - 40)
+        let title = String(repeating: "\u{1F600}", count: 400) // 4-byte scalars, over the cap
+        for i in 0..<Bookmarks.maxCount { b.add(URL(string: "https://h.test/\(i)/\(path)"), title: title, at: now) }
+        #expect(b.count == Bookmarks.maxCount)
+        let data = try b.encoded()
+        #expect(data.count <= Bookmarks.maxFileBytes)
+        #expect(Bookmarks.decode(data, now: now)?.count == Bookmarks.maxCount)
+    }
 }

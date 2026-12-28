@@ -465,9 +465,19 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     /// The page in this tab as a bookmark can hold it (nil: start page, not
     /// http(s), or a crashed/blank tab).
+    /// While a load is in flight `webView.url` is already the address being
+    /// loaded; the page on screen is the committed one, so that is what ⌘D
+    /// saves (a stalled navigation to another site can't be bookmarked by
+    /// accident). Idle, `webView.url` also follows same-page pushState.
     var bookmarkableURL: URL? {
-        guard let tab = current, !tab.showsStartPage, let url = tab.url, Bookmarks.canBookmark(url) else { return nil }
-        return url
+        guard let tab = current, !tab.showsStartPage else { return nil }
+        let url: URL?
+        if let wv = tab.liveWebView {
+            url = wv.isLoading ? tab.committedURL : wv.url
+        } else {
+            url = tab.url
+        }
+        return Bookmarks.canBookmark(url) ? url : nil
     }
 
     var currentBookmark: Bookmark? { BookmarkManager.shared.bookmark(for: bookmarkableURL) }
@@ -488,10 +498,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         guard let url = bookmarkableURL, let tab = current else { NSSound.beep(); return }
         if let open = bookmarkPopover, open.popover.isShown { open.done(nil); return }
         let existing = BookmarkManager.shared.bookmark(for: url)
-        // Mid-load to another address the title is still the old page's: the
-        // name falls back to the address rather than borrowing it.
-        let midLoad = tab.liveWebView?.isLoading == true && tab.committedURL != url
-        guard let b = existing ?? BookmarkManager.shared.add(url, title: midLoad ? nil : tab.title) else { NSSound.beep(); return }
+        guard let b = existing ?? BookmarkManager.shared.add(url, title: tab.title) else { NSSound.beep(); return }
         syncBookmarkButton()
         let pop = BookmarkPopover(bookmark: b, isNew: existing == nil)
         bookmarkPopover = pop

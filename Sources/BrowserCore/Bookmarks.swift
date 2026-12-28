@@ -31,8 +31,11 @@ public struct Bookmarks: Codable, Equatable, Sendable {
     public static let currentVersion = 1
     public static let maxCount = 10_000
     public static let maxTitleLength = 300
-    /// Larger files are refused before parsing (10k bookmarks ≈ 3 MB).
-    public static let maxFileBytes = 8 * 1024 * 1024
+    /// Larger files are refused before parsing. Sized for the worst file the
+    /// writer can produce (10k bookmarks × (2 KB URL + 300 scalars × 4 bytes,
+    /// JSON-escaped) ≈ 40 MB); `encoded()` refuses to write past it, so the
+    /// browser never writes a file it would refuse to read.
+    public static let maxFileBytes = 64 * 1024 * 1024
     public static let maxURLLength = History.maxURLLength
 
     public var version = currentVersion
@@ -102,8 +105,12 @@ public struct Bookmarks: Codable, Equatable, Sendable {
 
     public func index(of id: UUID) -> Int? { items.firstIndex { $0.id == id } }
 
+    /// Capped by Unicode scalars, not Characters: one Character can carry
+    /// millions of combining marks (a 9 MB "one-letter" page title).
     static func title(_ raw: String?, for url: String) -> String {
-        History.cleanTitle(raw.map { String($0.prefix(maxTitleLength * 4)) }).map { String($0.prefix(maxTitleLength)) }
+        func capped(_ s: String, _ n: Int) -> String { String(String.UnicodeScalarView(s.unicodeScalars.prefix(n))) }
+        return History.cleanTitle(raw.map { capped($0, maxTitleLength * 4) }).map { capped($0, maxTitleLength) }
+            .flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
             ?? History.displayForm(url)
     }
 
@@ -127,9 +134,11 @@ public struct Bookmarks: Codable, Equatable, Sendable {
 
     public func encoded() throws -> Data {
         let e = JSONEncoder()
-        e.outputFormatting = [.sortedKeys, .prettyPrinted]
+        e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         e.dateEncodingStrategy = .iso8601
-        return try e.encode(self)
+        let data = try e.encode(self)
+        guard data.count <= Self.maxFileBytes else { throw CocoaError(.fileWriteOutOfSpace) }
+        return data
     }
 
     /// Parses a bookmarks file. nil for corrupt files or an unknown version

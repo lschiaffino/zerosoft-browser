@@ -168,13 +168,16 @@ Swift + AppKit + WKWebView. Private repo, not released.
   see it. The Bookmarks menu lists them with the real site next to each name
   in gray: a page titled "PayPal — Log in" on another host shows that host,
   and international lookalike hosts show as punycode (`xn--pple-43d.com`).
-  ⌘-click opens a bookmark in a background tab; ⌘Z undoes a removal. Only
+  ⌘-click opens a bookmark in a background tab. The menu lists the first
+  100 (a bookmarks window with search comes later). Only
   http(s) pages can be saved: no `javascript:` bookmarklets, `file:` or
   `data:`. Credentials and token-looking parameters are stripped like in
-  history, names are cleaned (no line breaks, no right-to-left overrides).
+  history, names are cleaned (no line breaks, no right-to-left overrides) and
+  capped at 300 Unicode scalars, so a page title can't bloat the file.
   Stored in `bookmarks.json` (0600) in `~/Library/Application Support/ZeroBrowser`.
-  No sync, no favicon fetching, no account. An unreadable file is set aside,
-  never overwritten.
+  No sync, no favicon fetching, no account. A corrupt file is set aside and
+  never overwritten; if it can't be moved or read, bookmarks stay in memory
+  for that session instead of replacing it.
 - Built-in tracker/ad blocking: a starter list compiled to `WKContentRuleList`
   (runs inside WebKit; first page load waits for the rules)
 - Agent sidebar (⌘E): reads a snapshot of the current tab from an isolated
