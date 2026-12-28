@@ -1089,6 +1089,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         // Only an address the user typed resets the dialog count and silence.
         if let typed = tab.typedLoad, typed === navigation {
             tab.dialogGate.userNavigated()
+            tab.media.userNavigated()
             tab.crashRecovery.reset()
             tab.typedLoad = nil
         }

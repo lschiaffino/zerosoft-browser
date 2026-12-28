@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Media permission test</title>
+<style>body{font:15px -apple-system,sans-serif;margin:24px} iframe{width:420px;height:90px;border:1px solid #888}</style>
+<h1>Media permission test</h1>
+<p>The test calls <code>ask()</code> and reads <code>window.__results</code>.</p>
+<pre id="log"></pre>
+<script>
+window.__results = {};
+const log = (s) => { document.getElementById('log').textContent += s + '\n'; };
+// kind: "audio", "video" or "both". The answer lands in __results[id].
+window.ask = (id, kind) => {
+  const c = { audio: kind !== 'video', video: kind !== 'audio' };
+  window.__results[id] = 'pending';
+  navigator.mediaDevices.getUserMedia(c)
+    .then(s => { s.getTracks().forEach(t => t.stop()); window.__results[id] = 'granted'; log(id + ' granted'); })
+    .catch(e => { window.__results[id] = e.name; log(id + ' ' + e.name); });
+};
+// The cross-origin frame answers by postMessage.
+window.addEventListener('message', (e) => {
+  if (e.data && e.data.id) { window.__results[e.data.id] = e.data.result; log(e.data.id + ' (frame) ' + e.data.result); }
+});
+window.askFrame = (id, kind) => {
+  window.__results[id] = 'pending';
+  document.getElementById('widget').contentWindow.postMessage({ id: id, kind: kind }, '*');
+};
+// The frame is another site: localhost when the page is on 127.0.0.1.
+const f = document.createElement('iframe');
+f.id = 'widget';
+f.allow = 'camera; microphone';
+f.src = location.protocol + '//localhost:' + location.port + '/frame.html';
+document.body.appendChild(f);
+</script>

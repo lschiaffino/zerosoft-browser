@@ -46,4 +46,9 @@ final class SiteExceptionStore {
         get { value.downloads }
         set { value.downloads = newValue }
     }
+
+    var media: MediaConsent {
+        get { value.media }
+        set { value.media = newValue }
+    }
 }

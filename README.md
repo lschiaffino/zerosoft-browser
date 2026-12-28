@@ -216,6 +216,27 @@ Swift + AppKit + WKWebView. Private repo, not released.
   window title mark it; its start page says what is kept (bookmarks,
   downloaded files) and that sites and your network still see visits.
   Not yet: HTTP and pop-up exceptions granted there are app-wide until quit.
+- Camera and microphone (video calls). Before this, WebKit hid
+  `navigator.mediaDevices` from the browser altogether (it needs the app to
+  declare camera/microphone use), so no call site worked. A site asks with a
+  native sheet on its tab: "Allow “meet.example” to use your camera?". An
+  embedded frame is named with the page it sits on ("Allow “widget.example”,
+  embedded in “news.example”…"), and its answer covers only that pair. Only the
+  tab in front can ask; a background tab is refused without a question. "Don't
+  Allow" is the default (Return) and Allow is disabled for 0.75 s, so a click
+  or key the page times can't grant it. Each device is its own answer
+  (allowing the camera doesn't allow the microphone). A refusal holds for the
+  tab until you type an address, and a page gets at most 3 questions until
+  then (per site). Allow lasts until quit, in memory; private windows start with no grants
+  and keep their own. Frames without a host, and plain http other than this
+  Mac (localhost, 127.x, ::1), are refused. Allow stays disabled until the
+  browser has been the active app for 0.75 s with no click or key press, so a
+  sheet that came up behind another app, or under a page that keeps you
+  clicking, is never armed when your click lands. A tab's 3 questions are
+  counted per site. macOS asks too: until the browser ships as a signed .app
+  with a bundle id, macOS files that answer under whatever launched it (e.g.
+  Terminal) or this exact build. Not yet: an in-use indicator with a one-click
+  stop, and revoking from Site Info.
 - Built-in tracker/ad blocking: a starter list compiled to `WKContentRuleList`
   (runs inside WebKit; first page load waits for the rules)
 - Agent sidebar (⌘E): reads a snapshot of the current tab from an isolated
@@ -261,6 +282,8 @@ python3 -m http.server 8791 --bind 127.0.0.1 --directory Tests/BookmarkPages   #
 python3 -m http.server 8793 --bind 127.0.0.1 --directory Tests/ZoomPages   # in another terminal
 nc -lk 8794   # in another terminal: accepts and never answers (a load that stays pending)
 .build/debug/ZeroBrowser --history-file /tmp/h.json --zoom-file /tmp/z.json --zoom-hang-url http://127.0.0.1:8794/ --zoom-test out.png http://127.0.0.1:8793/index.html   # zoom keys, per-site, badge, file, Clear History
+python3 -m http.server 8797 --bind :: --directory Tests/MediaPages   # in another terminal (:: so localhost reaches it: the cross-site frame)
+.build/debug/ZeroBrowser --media-test out.png http://127.0.0.1:8797/index.html   # camera/microphone: sheet, defaults, per device, frame pair, budget, background tab
 python3 -m http.server 8791 --bind 127.0.0.1 --directory Tests/PrivatePages   # in another terminal
 .build/debug/ZeroBrowser --history-file /tmp/h.json --session-file /tmp/s.json --zoom-file /tmp/z.json --private-test out.png http://127.0.0.1:8791/index.html   # private windows: own storage, no history/session/zoom
 ```
