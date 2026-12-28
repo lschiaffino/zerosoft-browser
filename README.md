@@ -187,6 +187,13 @@ Swift + AppKit + WKWebView. Private repo, not released.
   No sync, no favicon fetching, no account. A corrupt file is set aside and
   never overwritten; if it can't be moved or read, bookmarks stay in memory
   for that session instead of replacing it.
+- Bookmarks bar (⇧⌘B, View → Show Bookmarks Bar): your bookmarks in list
+  order under the toolbar, as many as fit; » lists the rest with their real
+  sites, like the menu. Click opens in this tab, ⌘-click in a background tab;
+  right-click has Open in New Tab, Copy Address and Delete. Each button's
+  tooltip gives the full name and the real site. ⇧⌘B is handled before the
+  page, like ⌘D. Off by default, one setting for all windows (private ones
+  too, since bookmarks are kept there).
 - Page zoom: ⌘+ (or ⌘=), ⌘−, ⌘0 and View → Zoom In / Zoom Out / Actual
   Size, in Chrome's steps from 50% to 300%. The zoom is remembered per site
   (host without "www.", port kept) and every open tab on that site follows.
@@ -286,7 +293,7 @@ python3 -m http.server 8771 --bind :: --directory Tests/PopupPages   # in anothe
 python3 -m http.server 8791 --bind 127.0.0.1 --directory Tests/HangPages   # in another terminal
 .build/debug/ZeroBrowser --hang-test out.png http://127.0.0.1:8791/index.html   # frozen pages: bar, Wait, Stop Page, ⌘R, frozen background tab, alert, shared popup process
 python3 -m http.server 8791 --bind 127.0.0.1 --directory Tests/BookmarkPages   # in another terminal
-.build/debug/ZeroBrowser --bookmarks-file /tmp/b.json --bookmark-test out.png http://127.0.0.1:8791/index.html   # ⌘D, star, popover, menu, file
+.build/debug/ZeroBrowser --bookmarks-file /tmp/b.json --bookmark-test out.png http://127.0.0.1:8791/index.html   # ⌘D, star, popover, menu, file, bookmarks bar (port 8791 is fixed)
 python3 -m http.server 8793 --bind 127.0.0.1 --directory Tests/ZoomPages   # in another terminal
 nc -lk 8794   # in another terminal: accepts and never answers (a load that stays pending)
 .build/debug/ZeroBrowser --history-file /tmp/h.json --zoom-file /tmp/z.json --zoom-hang-url http://127.0.0.1:8794/ --zoom-test out.png http://127.0.0.1:8793/index.html   # zoom keys, per-site, badge, file, Clear History

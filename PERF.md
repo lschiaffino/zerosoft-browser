@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-28 | bookmarks bar (hidden, the default) | 79.2 | 202.4 | n/a | 256 | 691 |
 | 2026-12-28 | camera/microphone in-use indicator | 78.9 | 201.8 | n/a | 258 | 721 |
 | 2026-12-28 | camera/microphone permission (#29) | 79.3 | 202.6 | n/a | 268 | 760 (busy machine) |
 | 2026-12-28 | per-window downloads list (#27), median of 5 | 78.7 | 201.8 | n/a | 271 | 722 (busy machine) |
@@ -79,6 +80,11 @@ fixes: a reload of a page stuck in `for (;;) {}` never finished before (the
 tab stayed dead until closed); now Stop Page or ⌘R gets a working tab back
 in about 3 s, and a closed frozen tab no longer leaves its process burning a
 CPU core (`--hang-test`).
+
+Bookmarks bar: nothing when hidden (the default) but one view with no
+subviews built; when shown, one button per bookmark up to 50 (never the
+whole 10,000-item list) rebuilt only when the bookmarks change, and a
+width fit on resize. Footprint and startup flat (bench runs with it hidden).
 
 Camera/microphone in-use indicator: two more KVO observations per live
 web view (capture state, which changes only when a page starts, pauses or

@@ -73,6 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             try? FileManager.default.removeItem(at: bookmarksFile)
         }
         BookmarkManager.shared.configure(testMode: testMode, customFile: bookmarksFile)
+        BookmarksBarSetting.persists = !testMode
         let zoomFile = args.firstIndex(of: "--zoom-file").flatMap { $0 + 1 < args.count ? URL(fileURLWithPath: args[$0 + 1]) : nil }
         if let zoomFile, zoomFile.standardizedFileURL.resolvingSymlinksInPath() == ZoomManager.defaultURL.standardizedFileURL.resolvingSymlinksInPath() {
             print("refusing to use the real zoom file in a test"); exit(2)
@@ -273,7 +274,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Hebrew) AppKit falls back to the QWERTY key, so do we.
         var key = event.charactersIgnoringModifiers?.lowercased() ?? ""
         if !key.isEmpty, !key.unicodeScalars.allSatisfy(\.isASCII) {
-            key = event.keyCode == 3 ? "f" : event.keyCode == 5 ? "g" : event.keyCode == 2 ? "d" : key
+            key = event.keyCode == 3 ? "f" : event.keyCode == 5 ? "g" : event.keyCode == 2 ? "d" : event.keyCode == 11 ? "b" : key
         }
         // ⌘+ / ⌘− / ⌘0 too: the page can't block zooming or see the keys.
         if let z = ZoomKey.match(characters: event.charactersIgnoringModifiers, keyCode: event.keyCode,
@@ -283,6 +284,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // ⌘D the same way: a page can't swallow it or learn you bookmarked it.
         if key == "d", mods == .command { wc.bookmarkPage(nil); return true }
+        // ⇧⌘B (bookmarks bar) too: a page can't keep the bar from toggling.
+        // Held down, it toggles once (not every window flickering per repeat).
+        if key == "b", mods == [.command, .shift] { if !event.isARepeat { wc.toggleBookmarksBar(nil) }; return true }
         if key == "f", mods == .command { wc.showFind(nil); return true }
         if key == "g", mods == .command || mods == [.command, .shift] {
             mods.contains(.shift) ? wc.findPrevious(nil) : wc.findNext(nil); return true
@@ -351,6 +355,7 @@ enum MainMenu {
         view.addItem(withTitle: "Toggle Agent", action: #selector(BrowserWindowController.toggleAgent(_:)), keyEquivalent: "e")
         let downloads = view.addItem(withTitle: "Show Downloads", action: #selector(BrowserWindowController.showDownloads(_:)), keyEquivalent: "l")
         downloads.keyEquivalentModifierMask = [.command, .option]
+        view.addItem(withTitle: "Show Bookmarks Bar", action: #selector(BrowserWindowController.toggleBookmarksBar(_:)), keyEquivalent: "B")
         view.addItem(.separator())
         view.addItem(withTitle: "Actual Size", action: #selector(BrowserWindowController.actualSize(_:)), keyEquivalent: "0")
         view.addItem(withTitle: "Zoom In", action: #selector(BrowserWindowController.zoomIn(_:)), keyEquivalent: "+")

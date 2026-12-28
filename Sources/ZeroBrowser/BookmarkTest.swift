@@ -269,7 +269,96 @@ final class BookmarkTest {
             ])
             shoot(suffix: "-menu") { [self] in
                 stack.removeFromSuperview()
-                finish()
+                barToggle()
+            }
+        }
+    }
+
+    // MARK: Bookmarks bar
+
+    private var bar: BookmarksBarView { controller.bookmarksBar }
+    private var realSetting: Bool?
+
+    /// ⇧⌘B through the real key path: shows the bar, the page never sees it.
+    private func barToggle() {
+        check(bar.isHidden, "the bookmarks bar starts hidden")
+        realSetting = UserDefaults.standard.object(forKey: BookmarksBarSetting.key) as? Bool
+        let item = NSMenuItem(title: "", action: #selector(BrowserWindowController.toggleBookmarksBar(_:)), keyEquivalent: "")
+        _ = controller.validateMenuItem(item)
+        check(item.title == "Show Bookmarks Bar", "View menu says Show Bookmarks Bar (\(item.title))")
+        guard let wv = controller.current?.liveWebView else { return finish() }
+        wv.evaluateJavaScript("seenKeys = []; true") { [self] _, _ in
+            controller.window?.makeFirstResponder(wv)
+            send("B", keyCode: 11, mods: [.command, .shift], to: controller.window) { !self.bar.isHidden }
+            after(0.4) { [self] in
+                check(!bar.isHidden && bar.frame.height == BookmarksBarView.height, "⇧⌘B shows the bar (h \(bar.frame.height))")
+                _ = controller.validateMenuItem(item)
+                check(item.title == "Hide Bookmarks Bar", "and the menu then says Hide Bookmarks Bar")
+                wv.evaluateJavaScript("JSON.stringify(seenKeys)") { [self] v, _ in
+                    check((v as? String) == "[]", "the page never saw ⇧⌘B (saw \(v as? String ?? "?"))")
+                    barContents()
+                }
+            }
+        }
+    }
+
+    /// Many bookmarks: as many buttons as fit, the rest under » with their sites.
+    private func barContents() {
+        for i in 1...40 {
+            _ = mgr.add(URL(string: "http://127.0.0.1:\(page.port ?? 80)/index.html?n=\(i)"), title: "Saved page number \(i)")
+        }
+        after(0.5) { [self] in
+            controller.window?.contentView?.layoutSubtreeIfNeeded()
+            let total = mgr.bookmarks.count
+            let shown = bar.visibleButtonsForTest
+            check(!shown.isEmpty && shown.count < total, "some bookmarks fit on the bar (\(shown.count) of \(total))")
+            check(shown.allSatisfy { $0.frame.maxX <= bar.chevron.frame.minX }, "no button runs under the » button")
+            check(!bar.chevron.isHidden, "» shows when some don't fit")
+            let overflow = bar.overflowItemsForTest
+            check(overflow.count == total - shown.count, "» lists every other bookmark (\(overflow.count))")
+            check(overflow.first?.attributedTitle?.string.contains(host) == true, "» items show the real site")
+            check(shown.first?.title == "PayPal — Log in", "the first button is the first bookmark (\(shown.first?.title ?? "-"))")
+            check(shown.first?.toolTip?.hasPrefix("\(host): ") == true, "its tooltip leads with the real site (\(shown.first?.toolTip ?? "-"))")
+            shoot(suffix: "-bar") { [self] in barOpen() }
+        }
+    }
+
+    /// Click opens in this tab; Delete from the context menu removes it.
+    private func barOpen() {
+        guard let second = bar.visibleButtonsForTest.dropFirst().first, let id = (second as? BookmarkBarButton)?.bookmarkID,
+              let target = mgr.bookmarks.bookmark(id: id) else { check(false, "a second button"); return finish() }
+        whenLoaded { [self] in
+            check(controller.current?.url?.absoluteString == target.url, "clicking a button opens it here (\(controller.current?.url?.absoluteString ?? "-"))")
+            let tabsBefore = controller.tabs.count
+            if let item = bar.contextMenu(for: id).items.first(where: { $0.title == "Open in New Tab" }) {
+                bar.openInNewTab(item)
+            }
+            after(0.5) { [self] in
+                check(controller.tabs.count == tabsBefore + 1, "Open in New Tab opens a tab")
+                check(controller.current?.url?.absoluteString == target.url, "and leaves this one in front")
+                let count = mgr.bookmarks.count
+                if let del = bar.contextMenu(for: id).items.first(where: { $0.title == "Delete" }) { bar.delete(del) }
+                after(0.5) { [self] in
+                    check(mgr.bookmarks.count == count - 1 && mgr.bookmarks.bookmark(id: id) == nil, "Delete removes the bookmark")
+                    check(!bar.visibleButtonsForTest.contains { ($0 as? BookmarkBarButton)?.bookmarkID == id }, "and its button")
+                    barHide()
+                }
+            }
+        }
+        second.performClick(nil)
+    }
+
+    private func barHide() {
+        controller.toggleBookmarksBar(nil)
+        after(0.3) { [self] in
+            check(bar.isHidden, "Hide Bookmarks Bar hides it")
+            check(UserDefaults.standard.object(forKey: BookmarksBarSetting.key) as? Bool == realSetting,
+                  "a test never writes the setting to the real defaults")
+            for b in mgr.bookmarks.items { mgr.remove(b.id) }
+            controller.toggleBookmarksBar(nil)
+            after(0.3) { [self] in
+                check(bar.isEmptyNoteShown && bar.visibleButtonsForTest.isEmpty, "no bookmarks: the bar says how to add one")
+                shoot(suffix: "-bar-empty") { [self] in finish() }
             }
         }
     }
