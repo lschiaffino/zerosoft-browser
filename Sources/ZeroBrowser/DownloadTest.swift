@@ -36,18 +36,7 @@ final class DownloadTest {
             self?.controller.onFinishLoad = nil
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self?.firstDownload() }
         }
-        controller.current?.load(Self.fresh(page))
-    }
-
-    /// The page with a query unique to this run. Every suite serves its own
-    /// index.html on 127.0.0.1:PORT, WebKit's disk cache keys on the URL, and
-    /// python's http.server answers the revalidation with 304 from the file
-    /// date alone: without this, another suite's cached page (dialogs,
-    /// pop-ups) loaded here and every check failed.
-    static func fresh(_ page: URL) -> URL {
-        guard var c = URLComponents(url: page, resolvingAgainstBaseURL: false) else { return page }
-        c.queryItems = (c.queryItems ?? []) + [URLQueryItem(name: "run", value: UUID().uuidString)]
-        return c.url ?? page
+        controller.current?.load(TestPages.fresh(page))
     }
 
     private func click(_ id: String) {
