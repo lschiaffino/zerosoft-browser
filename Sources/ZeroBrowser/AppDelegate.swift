@@ -53,10 +53,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SessionManager.shared.windows = { [weak self] in self?.windows ?? [] }
         SessionManager.shared.configure(testMode: testMode, customFile: sessionFile)
         let historyFile = args.firstIndex(of: "--history-file").flatMap { $0 + 1 < args.count ? URL(fileURLWithPath: args[$0 + 1]) : nil }
-        // The zoom test starts from an empty throwaway history file, never the real one.
-        if args.contains("--zoom-test"), let historyFile {
+        // The zoom and history tests start from an empty throwaway history
+        // file, never the real one (both clear history).
+        if args.contains("--zoom-test") || args.contains("--history-test"), let historyFile {
             guard historyFile.standardizedFileURL.resolvingSymlinksInPath() != HistoryManager.defaultURL.standardizedFileURL.resolvingSymlinksInPath() else {
-                print("zoom-test: refusing to use the real history file"); exit(2)
+                print("test: refusing to use the real history file"); exit(2)
             }
             try? FileManager.default.removeItem(at: historyFile)
         }
@@ -145,7 +146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let wc = BrowserWindowController(initialURL: nil)
             show(wc)
             privateTest = PrivateTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page, sessionFile: sf, zoomFile: zf)
-            // After the (empty) history file has loaded.
+            // Start page up; the test itself waits for history to load.
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.privateTest?.run() }
         } else if let i = args.firstIndex(of: "--hang-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
             let wc = BrowserWindowController(initialURL: nil)
@@ -164,7 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             windows.append(wc)
             wc.showWindow(nil)
             historyTest = HistoryTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]))
-            // After the history file has loaded and the start page is up.
+            // Start page up; the test itself waits for history to load.
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.historyTest?.run() }
         } else if let i = args.firstIndex(of: "--keytest"), i + 1 < args.count {
             let wc = BrowserWindowController(initialURL: nil, initialHTML: BenchPage.html(index: 0))

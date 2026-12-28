@@ -33,7 +33,13 @@ final class HistoryTest {
         controller.suggestions.rows.compactMap { if case .page(let e) = $0 { return e.url } else { return nil } }
     }
 
+    /// Visits made before the history file loads wait outside `history`:
+    /// start once it has, so the checks read what they recorded.
     func run() {
+        HistoryManager.shared.whenLoaded { [weak self] in self?.runLoaded() }
+    }
+
+    private func runLoaded() {
         let mgr = HistoryManager.shared
         mgr.clear(since: nil)
         for _ in 0..<3 { mgr.recordVisit(URL(string: "https://github.com/"), title: "GitHub", typed: true) }

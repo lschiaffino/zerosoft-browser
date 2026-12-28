@@ -56,7 +56,12 @@ final class PrivateTest {
         normal.window?.setFrameOrigin(NSPoint(x: 40, y: 40))
         load(url("normal"), in: normal) { [self] in
             check(HistoryManager.shared.enabled, "history is on (throwaway file)")
-            openPrivate { [self] p1 in firstPrivate(p1) }
+            // The history checks below read `history`, which is empty until
+            // the file has loaded (slow on a busy machine): wait for it, or a
+            // missing normal visit is a false failure.
+            HistoryManager.shared.whenLoaded { [self] in
+                openPrivate { [self] p1 in firstPrivate(p1) }
+            }
         }
     }
 
