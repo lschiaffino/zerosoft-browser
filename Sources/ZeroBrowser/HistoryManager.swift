@@ -16,6 +16,8 @@ final class HistoryManager {
     private(set) var enabled = false
     private var file = HistoryManager.defaultURL
     private var loaded = false
+    /// Run once the file has loaded and early visits are replayed.
+    private var onLoaded: [() -> Void] = []
     /// Visits made before the file finished loading (replayed after).
     private var early: [(url: URL, title: String?, typed: Bool, at: Date)] = []
     /// A Clear History issued before the file finished loading: applied to
@@ -79,6 +81,17 @@ final class HistoryManager {
         for v in early { history.record(v.url, title: v.title, typed: v.typed, at: v.at) }
         if dirty || !early.isEmpty { early = []; changed() }
         NotificationCenter.default.post(name: Self.didChange, object: nil)
+        let waiting = onLoaded
+        onLoaded = []
+        waiting.forEach { $0() }
+    }
+
+    /// Calls `f` once `history` holds the file plus every visit made so far:
+    /// right away if it already does (or history is off). Until then visits
+    /// wait in `early` and `history` is empty — under load the file read
+    /// can take seconds, which is what made `--private-test` flaky.
+    func whenLoaded(_ f: @escaping () -> Void) {
+        if loaded || !enabled { f() } else { onLoaded.append(f) }
     }
 
     // MARK: Recording
