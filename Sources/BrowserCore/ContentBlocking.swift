@@ -77,3 +77,36 @@ public enum BlockingStatus {
     /// Counts a blocked load without overflowing (a page can provoke any number).
     public static func adding(_ count: Int) -> Int { count < Int.max ? count + 1 : count }
 }
+
+/// Subresources and frames whose address carries a user name or password
+/// (`https://x@tracker.com/t.js`). WebKit loads them, and the filter lists'
+/// host rules (`||tracker.com^`) expect the host right after `://`, so a
+/// user name in front of it slipped past all of them; and an exception
+/// (`@@||cdn.com^`) matched `https://cdn.com:x@tracker.com/`, the
+/// exception's host as the user name. Chrome blocks these loads outright
+/// (since Chrome 59); so do we, while blocking is on for the page.
+///
+/// The rules go last in the starter list, a compiled list of its own, so no
+/// filter list's exception (`ignore-previous-rules` only reaches its own
+/// list) lets one through. Page navigations (the address bar, links in the
+/// top frame) are not touched, and neither is a page whose own address
+/// carries them (`http://user:pw@intranet/`, typed by the user): its
+/// relative addresses inherit the user name, and blocking them would break
+/// the page.
+public enum EmbeddedCredentials {
+    /// In a parsed web address, an `@` before the first `/` after `://` is
+    /// only ever the end of a user name or password: the path starts with
+    /// `/`, and an `@` inside the user name or password is escaped as %40.
+    public static let urlFilter = "^[^:]+://+[^/]*@"
+
+    /// Subresources (scripts, images, styles, fonts, media, XHR,
+    /// websockets, pings) and frames, on pages whose own address has none.
+    public static var rules: [[String: Any]] {
+        let action = ["type": "block"]
+        let page = [urlFilter]
+        return [
+            ["trigger": ["url-filter": urlFilter, "resource-type": FilterList.subresourceTypes, "unless-top-url": page] as [String: Any], "action": action],
+            ["trigger": ["url-filter": urlFilter, "resource-type": ["document"], "load-context": ["child-frame"], "unless-top-url": page] as [String: Any], "action": action],
+        ]
+    }
+}

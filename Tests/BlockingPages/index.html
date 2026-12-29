@@ -21,6 +21,14 @@
   const other = location.hostname === "localhost" ? "127.0.0.1" : "localhost";
   document.write('<script src="http://localhost:' + port + '/tracker.js?' + Math.random() + '"><\/script>');
   document.write('<img alt="" width="1" height="1" src="http://localhost:' + port + '/tracker.js?pixel' + Math.random() + '">');
+  // A user name and password in front of the page's own host (WebKit loads it unless blocked).
+  window.credLoaded = false;
+  window.credImage = "pending";
+  document.write('<script src="http://user:pw@' + location.host + '/cred.js?' + Math.random() + '"><\/script>');
+  const credImg = new Image();
+  credImg.onload = () => { window.credImage = true; };
+  credImg.onerror = () => { window.credImage = false; };
+  credImg.src = "http://user@" + location.host + "/cred.svg?" + Math.random();
   document.write('<iframe width="320" height="60" src="http://' + other + ':' + port + '/frame.html?' + Math.random() + '"></iframe>');
 </script>
 <script>
