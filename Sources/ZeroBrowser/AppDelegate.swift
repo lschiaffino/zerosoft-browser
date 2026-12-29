@@ -49,7 +49,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         NSApp.mainMenu = MainMenu.build()
         installTabKeyMonitor()
-        if args.contains("--blocking-test") { ContentBlocker.shared.testRules = [BlockingTest.rule] }
+        if args.contains("--blocking-test") {
+            ContentBlocker.shared.testRules = [BlockingTest.rule]
+            // The test checks generic hiding too (off by default).
+            ContentBlocker.shared.genericHiding = true
+        }
         if let i = args.firstIndex(of: "--tracker-bench") {
             // Bad arguments stop here, before any window: a mistyped run never
             // falls through to a normal window with rules left out.

@@ -100,8 +100,9 @@ up as it executes, one big Stop button, a log of every action per task.
   the agent never runs JS in the page's world — we use an isolated
   `WKContentWorld`.
 - Built-in content blocking with `WKContentRuleList` (compiled, runs in the
-  engine, no extension overhead). v0 ships a starter list; v1 converts
-  EasyList/EasyPrivacy at build time and updates signed lists.
+  engine, no extension overhead). v0 ships a starter list; v1 bundles
+  EasyList/EasyPrivacy (network filters and element hiding), converted in
+  the app once per list file, and updates signed lists.
 - HTTPS-only by default with a one-click exception; third-party cookies off
   (WebKit ITP); fingerprinting surface reduced where WebKit allows.
 - Zero telemetry. No account required. Crash reports opt-in, reviewed.
