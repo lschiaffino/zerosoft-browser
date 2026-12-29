@@ -168,6 +168,18 @@ final class Tab: NSObject {
     private(set) var liveWebView: WKWebView?
     private(set) var lastActive = Date()
     private var observations: [NSKeyValueObservation] = []
+    /// Watches WebKit's `_isPlayingAudio` (TabAudio.swift).
+    var audioObserver: PageAudioObserver?
+    /// The user muted this tab. Kept across navigations, while the tab
+    /// sleeps (applied again to the next web view), in Duplicate / Reopen
+    /// Closed Tab, and in tabs its pages open; only the user changes it.
+    /// Not saved in the session file.
+    var isMuted = false
+    /// Devices the user paused in this tab (capture indicator). Read when
+    /// muting, before WebKit's own report of the pause may have arrived.
+    /// Cleared by a new page or web view; ignored for a device WebKit
+    /// reports not in use.
+    var capturePausedByUser: Set<MediaDevice> = []
 
     // Kept while suspended.
     private var savedState: Any?
@@ -188,6 +200,7 @@ final class Tab: NSObject {
             savedURL = restoring.url
             savedTitle = restoring.title
             savedState = restoring.state
+            isMuted = restoring.muted
         } else {
             liveWebView = makeWebView()
         }
@@ -228,6 +241,9 @@ final class Tab: NSObject {
             wv.observe(\.cameraCaptureState) { [weak self] _, _ in DispatchQueue.main.async { self?.onChange?() } },
             wv.observe(\.microphoneCaptureState) { [weak self] _, _ in DispatchQueue.main.async { self?.onChange?() } },
         ]
+        audioObserver = PageAudioObserver(wv) { [weak self] in self?.onChange?() }
+        capturePausedByUser = [] // a new web view captures nothing yet
+        if isMuted { PageAudio.setMuted(true, in: wv, pausedByUser: capturePausedByUser) }
         configure(wv)
         return wv
     }
@@ -262,6 +278,7 @@ final class Tab: NSObject {
     /// A new page committed: the fallbacks from a crash or a resume no longer
     /// describe it (an untitled page must not show the old page's title).
     func pageCommitted() {
+        capturePausedByUser = [] // a new page starts with nothing paused
         savedURL = nil
         savedTitle = nil
         lastTitle = nil
@@ -402,6 +419,8 @@ final class Tab: NSObject {
             switch s { case .active: return .active; case .paused: return .muted; case .none: return .none }
         }
         MediaTestHooks.onSetCapture?(self, camera, microphone)
+        if let camera { if camera == .paused { capturePausedByUser.insert(.camera) } else { capturePausedByUser.remove(.camera) } }
+        if let microphone { if microphone == .paused { capturePausedByUser.insert(.microphone) } else { capturePausedByUser.remove(.microphone) } }
         if MediaTestHooks.neverGrant, var o = captureOverrideForTest {
             if let camera { o.camera = camera }
             if let microphone { o.microphone = microphone }
@@ -467,6 +486,7 @@ final class Tab: NSObject {
         savedTitle = title
         savedState = wv.interactionState
         observations = []
+        audioObserver = nil
         wv.stopLoading()
         wv.navigationDelegate = nil
         wv.uiDelegate = nil
@@ -484,6 +504,8 @@ final class Tab: NSObject {
         let url: URL?
         let title: String?
         let state: Any?
+        /// Muted tabs come back muted (Reopen Closed Tab, Duplicate Tab).
+        var muted = false
     }
 
     /// Captures this tab for "Reopen Closed Tab" (kept in memory only).
@@ -492,10 +514,10 @@ final class Tab: NSObject {
         // only the URL. `committedWasPost` covers the page still on screen
         // while a newer load hasn't committed (`lastNavigationWasPost` has
         // already flipped then).
-        if lastNavigationWasPost || committedWasPost { return Closed(index: index, url: url, title: displayTitle, state: nil) }
+        if lastNavigationWasPost || committedWasPost { return Closed(index: index, url: url, title: displayTitle, state: nil, muted: isMuted) }
         // url/title fall back to the crashed page's when WebKit forgot them.
-        if let wv = liveWebView { return Closed(index: index, url: url, title: title, state: wv.interactionState) }
-        return Closed(index: index, url: savedURL, title: savedTitle, state: savedState)
+        if let wv = liveWebView { return Closed(index: index, url: url, title: title, state: wv.interactionState, muted: isMuted) }
+        return Closed(index: index, url: savedURL, title: savedTitle, state: savedState, muted: isMuted)
     }
 
     @discardableResult

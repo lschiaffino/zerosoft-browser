@@ -17,8 +17,14 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   (⌥⇧⌘V), Hide Others (⌥⌘H), Show All, Enter Full Screen (⌃⌘F or fn-F),
   Window ▸ Zoom and Bring All to Front. No key is bound to two items
   (`--keytest` checks the whole menu bar)
+- Sound: a tab playing audio shows a speaker, in the tab strip and in the
+  address bar. Click the speaker, or right-click the tab ▸ Mute Tab, to
+  silence that one tab (Chrome only mutes a whole site). The mute stays when
+  the tab goes to another page or site, sleeps, is duplicated or reopened
+  (⌘⇧T), and windows its page opens start muted; the page can't undo it.
+  Muting never touches a camera or microphone you paused
 - Right-click a tab: Reload Tab, Duplicate Tab (same page and back list, same
-  window; a form result keeps only its address), Close Tab, Close Other Tabs
+  window; a form result keeps only its address), Mute / Unmute Tab, Close Tab, Close Other Tabs
   (also ⌥⌘W), Close Tabs to the Right. ⌘⇧T brings each back in its place;
   closing more than the 20 it keeps asks first
 - Sending a form again asks first, as in Safari and Chrome: ⌘R, Reload Tab or
@@ -388,6 +394,8 @@ python3 -I scripts/serve-test-pages.py Tests/PrivatePages 8791   # in another te
 .build/debug/ZeroBrowser --history-file /tmp/h.json --session-file /tmp/s.json --zoom-file /tmp/z.json --settings-test out.png http://127.0.0.1:8791/index.html   # same pages: ⌘, window, every switch applied live, history off deletes history and zoom, Remove history items (asks, expires pages, zoom and set-aside copies, hourly), Escape/Return, ⌘W
 python3 -I scripts/serve-test-pages.py Tests/FormPages 8803   # in another terminal (answers a POST with the count of POSTs to that path)
 .build/debug/ZeroBrowser --form-test out.png http://127.0.0.1:8803/index.html   # sending a form again: ⌘R/Back ask (Return/Escape cancel), Send Again sends once, a page can't re-send or loop the question, navigating, crashing, switching or closing the tab takes it away
+python3 -I scripts/serve-test-pages.py Tests/AudioPages 8805   # in another terminal (::1 too: the cross-site step uses localhost)
+.build/debug/ZeroBrowser --audio-test out.png http://127.0.0.1:8805/index.html   # tab sound: speaker on tab and address bar, mute by click and tab menu, page can't unmute, kept across sites, sleep, ⌘⇧T and its pop-ups (plays a very quiet tone)
 python3 -I scripts/serve-test-pages.py Tests/PrintPages 8799   # in another terminal
 .build/debug/ZeroBrowser --print-dir /tmp/pdf --print-test out.png http://127.0.0.1:8799/index.html   # ⌘P / Export as PDF…: safe name, clean tab/window title, paginated PDF, print CSS, Print backgrounds off/on, no address printed, greyed out when crashed or under a sheet, window.print(): sheet, prints the page, cooldown, cap of 3
 ```

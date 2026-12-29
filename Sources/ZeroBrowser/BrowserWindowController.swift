@@ -76,6 +76,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     }
     /// Camera / microphone in use by the current tab (CaptureIndicator.swift).
     let captureButton = NSButton(title: "", target: nil, action: nil)
+    /// Speaker for the current tab: playing or muted (TabAudioUI.swift).
+    let audioButton = NSButton(title: "", target: nil, action: nil)
     private let shieldLabel = NSTextField(labelWithString: "")
     /// Bookmarks bar under the toolbar (⇧⌘B, BookmarksBarView.swift).
     let bookmarksBar = BookmarksBarView()
@@ -229,6 +231,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         captureButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         captureButton.isHidden = true
 
+        audioButton.bezelStyle = .texturedRounded
+        audioButton.isBordered = false
+        audioButton.target = self; audioButton.action = #selector(toggleMuteCurrentTab(_:))
+        audioButton.setContentHuggingPriority(.required, for: .horizontal)
+        audioButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        audioButton.isHidden = true
+
         addressField.placeholderString = "Search or enter address"
         addressField.delegate = self
         addressField.bezelStyle = .roundedBezel
@@ -269,7 +278,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         tabRow.spacing = 6
         tabRow.edgeInsets = NSEdgeInsets(top: 0, left: 78, bottom: 0, right: 10)
 
-        let toolbar = NSStackView(views: [backButton, forwardButton, reloadButton, securityButton, addressField, captureButton, zoomButton, bookmarkButton, popupButton, shieldLabel, downloadsButton, agentButton])
+        let toolbar = NSStackView(views: [backButton, forwardButton, reloadButton, securityButton, addressField, captureButton, audioButton, zoomButton, bookmarkButton, popupButton, shieldLabel, downloadsButton, agentButton])
         toolbar.orientation = .horizontal
         toolbar.spacing = 8
         toolbar.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
@@ -470,6 +479,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                 b.toolTip = (b.toolTip.map { $0 + "\n" } ?? "") + "Sleeping to save memory. Click to reload."
             }
             Self.markCapture(b, status: tab.captureStatus)
+            Self.markAudio(b, audio: tab.audio)
             b.widthAnchor.constraint(lessThanOrEqualToConstant: 220).isActive = true
             tabStrip.addArrangedSubview(b)
         }
@@ -494,6 +504,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         syncBookmarkButton()
         syncZoomButton()
         syncCaptureButton()
+        syncAudioButton()
         let blocker = ContentBlocker.shared
         shieldLabel.stringValue = blocker.ruleList != nil ? "shield \(blocker.ruleCount)" : "shield off"
     }
