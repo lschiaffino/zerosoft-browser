@@ -119,7 +119,7 @@ extension BrowserWindowController {
 }
 
 extension BrowserWindowController {
-    /// Reload Tab, Duplicate Tab, Mute / Unmute Tab, Pin / Unpin Tab, Close Tab, Close Other Tabs, Close Tabs to
+    /// Reload Tab, Duplicate Tab, Mute / Unmute Tab, Pin / Unpin Tab, Move Tab to New Window, Close Tab, Close Other Tabs, Close Tabs to
     /// the Right. Built when shown, so it always matches the strip.
     func tabMenu(for tab: Tab) -> NSMenu {
         let menu = NSMenu(title: "Tab")
@@ -135,6 +135,7 @@ extension BrowserWindowController {
         add("Duplicate Tab", #selector(tabMenuDuplicate(_:)))
         add(tab.audio.menuTitle, #selector(tabMenuToggleMute(_:)))
         add(tab.isPinned ? "Unpin Tab" : "Pin Tab", #selector(tabMenuTogglePin(_:)))
+        add("Move Tab to New Window", #selector(tabMenuMoveToNewWindow(_:)), enabled: canMoveToNewWindow(tab))
         menu.addItem(.separator())
         add("Close Tab", #selector(tabMenuClose(_:)))
         let pinned = tabs.map(\.isPinned)
@@ -167,6 +168,11 @@ extension BrowserWindowController {
     @objc func tabMenuTogglePin(_ sender: Any?) {
         guard let tab = menuTab(sender) else { return }
         setPinned(tab, !tab.isPinned)
+    }
+
+    @objc func tabMenuMoveToNewWindow(_ sender: Any?) {
+        guard let tab = menuTab(sender) else { return }
+        moveToNewWindow(tab)
     }
 
     @objc func tabMenuDuplicate(_ sender: Any?) {
