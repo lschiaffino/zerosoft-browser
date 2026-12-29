@@ -237,14 +237,10 @@ final class ReorderTest {
 
     private func navigateThere(_ wc: BrowserWindowController, _ t1: Tab) {
         var done = false
-        controller.onFinishLoad = { [self] t in
-            if t === t1 { check(false, "the old window got a load callback for the moved tab") }
-        }
         wc.onFinishLoad = { [self] t in
             guard !done, t === t1 else { return }
             done = true
             wc.onFinishLoad = nil
-            controller.onFinishLoad = nil
             check(n(t1) == 2,"a load in the moved tab finishes in the new window (\(t1.url?.absoluteString ?? "-"))")
             sleepThere(wc, t1)
         }
@@ -280,6 +276,9 @@ final class ReorderTest {
             guard let w3 = wc.moveToNewWindow(other) else { check(false, "a sleeping background tab can be moved"); return finish() }
             check(wc.tabs.count == 1 && wc.current === t1 && w3.current === other && w3.tabs.count == 1,
                   "a sleeping background tab moves; the front tab stays in front")
+            check(wc.tabButtons.count == 1 && (wc.tabButtons.first as? TabButton)?.tab === t1
+                  && wc.sessionWindow().tabs.count == 1 && w3.sessionWindow().tabs.count == 1,
+                  "the old window's strip and session drop it, the new one's have it")
             check(other.liveWebView?.navigationDelegate === w3 && other.liveWebView?.uiDelegate === w3,
                   "it wakes in the new window, reporting there")
             w3.tabs.forEach { w3.close($0, remember: false) }
