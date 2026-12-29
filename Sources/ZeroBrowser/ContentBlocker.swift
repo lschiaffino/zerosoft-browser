@@ -28,7 +28,10 @@ final class ContentBlocker {
     /// Lists converted from Adblock Plus syntax (`FilterList`), bundled as
     /// text with their license header. Compiled once per file content and
     /// converter version, then looked up from WebKit's store on later launches.
-    static let filterLists = ["easyprivacy"]
+    /// Each one is its own compiled list (WebKit's limit is per list), with
+    /// the other lists' exceptions appended: as in Adblock Plus, a `@@` in
+    /// one list lets through what another blocks.
+    static let filterLists = ["easyprivacy", "easylist"]
     /// Prefix of the compiled filter lists' identifiers in the store.
     static let filterPrefix = "zerosoft-filter-"
     /// A list that didn't compile is not tried again on every launch (each
@@ -76,16 +79,23 @@ final class ContentBlocker {
         }
     }
 
-    /// Looks the compiled list up by the file's digest; converts and
+    /// Looks the compiled list up by the digest of its file and the files
+    /// whose exceptions it takes; converts and
     /// compiles it (off the main thread) only when it isn't in the store
     /// yet, then drops older versions of it.
     private func prepareFilterList(_ name: String) {
         guard let url = AppResources.url(forResource: name, withExtension: "txt") else {
             NSLog("content blocker: \(name).txt missing"); return listDone()
         }
+        let peerURLs = Self.filterLists.filter { $0 != name }.compactMap { AppResources.url(forResource: $0, withExtension: "txt") }
         DispatchQueue.global(qos: .userInitiated).async {
-            let data = (try? Data(contentsOf: url)) ?? Data()
-            let identifier = FilterList.storeBase(prefix: Self.filterPrefix, name: name, version: FilterList.digest(data))
+            // Mapped, not read: on a launch that finds the compiled list,
+            // the files are only hashed, and mapped pages aren't kept as
+            // the app's memory.
+            let data = (try? Data(contentsOf: url, options: .alwaysMapped)) ?? Data()
+            let peers = peerURLs.map { (try? Data(contentsOf: $0, options: .alwaysMapped)) ?? Data() }
+            // A new version of any of them is a new list.
+            let identifier = FilterList.storeBase(prefix: Self.filterPrefix, name: name, version: FilterList.digest([data] + peers))
             DispatchQueue.main.async {
                 let failed = UserDefaults.standard.stringArray(forKey: Self.failedKey) ?? []
                 if data.isEmpty || failed.contains(Self.failureKey(identifier)) {
@@ -94,10 +104,10 @@ final class ContentBlocker {
                 }
                 self.store.getAvailableContentRuleListIdentifiers { ids in
                     guard let found = ids?.first(where: { FilterList.ruleCount($0, base: identifier) != nil }) else {
-                        return self.convertAndCompile(name, data: data, identifier: identifier)
+                        return self.convertAndCompile(name, data: data, peers: peers, identifier: identifier)
                     }
                     self.store.lookUpContentRuleList(forIdentifier: found) { cached, _ in
-                        guard let cached else { return self.convertAndCompile(name, data: data, identifier: identifier) }
+                        guard let cached else { return self.convertAndCompile(name, data: data, peers: peers, identifier: identifier) }
                         self.filterRuleLists.append(cached)
                         self.filterInfo[name] = (FilterList.ruleCount(found, base: identifier) ?? 0, nil)
                         self.listDone()
@@ -107,9 +117,10 @@ final class ContentBlocker {
         }
     }
 
-    private func convertAndCompile(_ name: String, data: Data, identifier: String) {
+    private func convertAndCompile(_ name: String, data: Data, peers: [Data], identifier: String) {
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = FilterList.convert(String(decoding: data, as: UTF8.self))
+            let result = FilterList.convert(String(decoding: data, as: UTF8.self),
+                                            sharingExceptionsOf: peers.map { String(decoding: $0, as: UTF8.self) })
             let json = result.json()
             let count = result.rules.count
             DispatchQueue.main.async {

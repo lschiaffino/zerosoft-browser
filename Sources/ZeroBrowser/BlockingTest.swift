@@ -59,7 +59,7 @@ final class BlockingTest {
         DispatchQueue.main.asyncAfter(deadline: .now() + 90) { [weak self] in
             print("blocking-test: FAIL timed out"); self?.failures += 1; self?.finish()
         }
-        // The test store is fresh: EasyPrivacy is converted and compiled
+        // The test store is fresh: EasyPrivacy and EasyList are converted and compiled
         // first (pages wait for it, as on a first launch).
         waitForRules(started: Date())
     }
@@ -73,8 +73,11 @@ final class BlockingTest {
     private func start() {
         check(ContentBlocker.shared.ruleList != nil, "the rules compiled (\(ContentBlocker.shared.ruleCount) with the test rule)")
         let ep = ContentBlocker.shared.filterInfo["easyprivacy"]
-        check(ContentBlocker.shared.filterRuleLists.count == 1 && (ep?.rules ?? 0) > 40_000,
+        let el = ContentBlocker.shared.filterInfo["easylist"]
+        check(ContentBlocker.shared.filterRuleLists.count == 2 && (ep?.rules ?? 0) > 40_000,
               "EasyPrivacy compiled: \(ep?.rules ?? 0) rules, \(ep?.skipped.map(String.init) ?? "cached") skipped")
+        check((el?.rules ?? 0) > 40_000,
+              "EasyList compiled: \(el?.rules ?? 0) rules, \(el?.skipped.map(String.init) ?? "cached") skipped")
         check(controller.blockingInfo(for: controller.current!) == nil, "the start page offers no blocking row")
         check(controller.shieldLabel.stringValue.isEmpty, "no toolbar shield on the start page: \(controller.shieldLabel.stringValue)")
         load(controller, url("127.0.0.1")) { [self] in blocked() }
@@ -87,8 +90,9 @@ final class BlockingTest {
             check(frame == false, "the frame's tracker is blocked too")
             check(tab.blockedOnPage >= 3, "WebKit reported the blocked loads: \(tab.blockedOnPage) (script, image, frame's script)")
             check(!tab.blockingOff, "the rules are in the tab's web view")
-            easyPrivacy { [self] ep in
+            filterLists { [self] ep, el in
             check(ep == false, "EasyPrivacy blocks the page's own /adobe-analytics.js")
+            check(el == false, "EasyList blocks the page's own /jquery.popunder.js")
             popover { [self] summary, button in
                 check(summary?.hasSuffix("trackers and ads blocked on this page.") == true, "Site Info counts them: \(summary ?? "nil")")
                 check(button?.title == "Turn Off Blocking for This Site", "Site Info offers Turn Off: \(button?.title ?? "nil")")
@@ -101,10 +105,14 @@ final class BlockingTest {
         }
     }
 
-    /// Whether the page's `/adobe-analytics.js` (an EasyPrivacy filter) ran.
-    private func easyPrivacy(_ then: @escaping (Bool?) -> Void) {
-        guard let wv = controller.current?.liveWebView else { return then(nil) }
-        wv.evaluateJavaScript("window.easyPrivacyLoaded === true") { v, _ in then(v as? Bool) }
+    /// Whether the page's `/adobe-analytics.js` (an EasyPrivacy filter) and
+    /// `/jquery.popunder.js` (an EasyList filter) ran.
+    private func filterLists(_ then: @escaping (Bool?, Bool?) -> Void) {
+        guard let wv = controller.current?.liveWebView else { return then(nil, nil) }
+        wv.evaluateJavaScript("[window.easyPrivacyLoaded === true, window.easyListLoaded === true]") { v, _ in
+            let both = v as? [Bool]
+            then(both?.first, both?.last)
+        }
     }
 
     private func turnedOff(_ tab: Tab) {
@@ -115,8 +123,9 @@ final class BlockingTest {
             check(loaded == true, "reloaded: the page's tracker loads")
             check(frame == true, "the frame on the page loads it too (the page's site decides)")
             check(tab.blockedOnPage == 0, "nothing blocked on the reloaded page: \(tab.blockedOnPage)")
-            easyPrivacy { [self] ep in
+            filterLists { [self] ep, el in
             check(ep == true, "and EasyPrivacy's rules are off too: /adobe-analytics.js runs")
+            check(el == true, "and EasyList's: /jquery.popunder.js runs")
             popover { [self] summary, button in
                 check(summary == "Blocking is off for this site until you quit.", "Site Info says it is off: \(summary ?? "nil")")
                 check(button?.title == "Turn On Blocking for This Site", "and offers Turn On: \(button?.title ?? "nil")")

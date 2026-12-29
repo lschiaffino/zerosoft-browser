@@ -111,7 +111,7 @@ import Testing
     @Test func exceptionsForPingAndWebSocketStillAllow() {
         // Skipping them would leave the list's block in force.
         let ws = rules("@@||liveapi.cleverpush.com/websocket$websocket,domain=heise.de")
-        #expect(ws.count == 1 && action(ws[0]) == "ignore-previous-rules")
+        #expect(ws.count == 2 && ws.allSatisfy { action($0) == "ignore-previous-rules" }, "the page form and the frame form")
         #expect(trigger(ws[0])["resource-type"] as? [String] == ["raw"])
         #expect(trigger(ws[0])["if-domain"] as? [String] == ["*heise.de"])
         let notPing = rules("@@/collect.js$~ping")
@@ -145,6 +145,49 @@ import Testing
         #expect((try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [Any] != nil)
     }
 
+    /// Adblock Plus judges an exception's `domain=` by the document making
+    /// the request: a frame that's never the top page (a video player) too.
+    @Test func exceptionsForSitesAlsoCoverFramesOnThem() {
+        let r = rules("@@||g.doubleclick.net/gampad/ads?*.crunchyroll.com$xmlhttprequest,domain=imasdk.googleapis.com|tver.jp")
+        let page = r.filter { trigger($0)["if-domain"] != nil }
+        let frame = r.filter { trigger($0)["if-frame-url"] != nil }
+        #expect(page.count == 1 && frame.count == 1 && r.count == 2)
+        let t = trigger(frame[0])
+        #expect(t["if-domain"] == nil && t["resource-type"] as? [String] == ["raw"] && t["url-filter"] as? String == trigger(page[0])["url-filter"] as? String)
+        let urls = t["if-frame-url"] as? [String] ?? []
+        #expect(urls.count == 2)
+        #expect(matches(urls[0], "https://imasdk.googleapis.com/js/core/bridge3.html") && matches(urls[0], "https://x.imasdk.googleapis.com:443/"))
+        #expect(!matches(urls[0], "https://evil.com/imasdk.googleapis.com/") && !matches(urls[0], "https://notimasdk.googleapis.com.evil.com/"))
+        // The site as a user name is a frame on another site.
+        #expect(!matches(urls[0], "https://imasdk.googleapis.com:x@evil.com/") && !matches(urls[0], "https://a.imasdk.googleapis.com:1@evil.com/ad.html"))
+        #expect(!matches(urls[0], "https://u@evil.com.imasdk.googleapis.com.x/") && matches(urls[0], "https://imasdk.googleapis.com:8443/x"))
+        // Block rules and exceptions excluding sites keep the top page only.
+        #expect(rules("||ads.example^$domain=a.com").allSatisfy { trigger($0)["if-frame-url"] == nil })
+        #expect(rules("@@||ads.example^$domain=~a.com").allSatisfy { trigger($0)["if-frame-url"] == nil })
+    }
+
+    /// One list's exceptions reach the other's blocks, as in Adblock Plus.
+    @Test func exceptionsAreSharedAcrossLists() {
+        let easyList = """
+        ||certona.net^
+        @@||googleoptimize.com/optimize.js$script,domain=wallapop.com
+        example.com##.ad
+        """
+        let easyPrivacy = """
+        ||googleoptimize.com^
+        @@||certona.net^*/scripts/resonance.js$script,domain=finishline.com
+        """
+        let el = FilterList.convert(easyList, sharingExceptionsOf: [easyPrivacy])
+        let ep = FilterList.convert(easyPrivacy, sharingExceptionsOf: [easyList])
+        let actions = el.rules.map { action($0) ?? "" }
+        #expect(actions.first == "block" && actions.dropFirst().allSatisfy { $0 == "ignore-previous-rules" }, "blocks first, then every exception")
+        #expect(el.rules.contains { (trigger($0)["url-filter"] as? String ?? "").contains("certona") && action($0) == "ignore-previous-rules" },
+                "EasyPrivacy's certona exception is in EasyList's compiled list")
+        #expect(ep.rules.contains { (trigger($0)["url-filter"] as? String ?? "").contains("googleoptimize") && action($0) == "ignore-previous-rules" })
+        #expect(el.rules.count == FilterList.convert(easyList).rules.count + FilterList.exceptions(easyPrivacy).count)
+        #expect(el.skipped == FilterList.convert(easyList).skipped, "the other list's filters aren't counted")
+    }
+
     @Test func storeIdentifiers() {
         let base = FilterList.storeBase(prefix: "zerosoft-filter-", name: "easyprivacy", version: "2026 12/29")
         #expect(base == "zerosoft-filter-easyprivacy-v\(FilterList.converterVersion)-20261229")
@@ -154,20 +197,31 @@ import Testing
         #expect(FilterList.ruleCount("zerosoft-starter-v1", base: base) == nil)
         #expect(FilterList.storeBase(prefix: "p-", name: "n", version: "") == "p-n-v\(FilterList.converterVersion)-unknown")
         #expect(FilterList.digest("abc") == "ba7816bf8f01", "SHA-256, first 12 hex digits")
+        #expect(FilterList.digest([Data("abc".utf8)]) == "ba7816bf8f01", "one file: its own digest")
+        let ab = FilterList.digest([Data("a".utf8), Data("bc".utf8)])
+        #expect(ab != FilterList.digest([Data("ab".utf8), Data("c".utf8)]) && ab != FilterList.digest("abc"), "the files' boundaries count")
+        #expect(ab != FilterList.digest([Data("bc".utf8), Data("a".utf8)]), "and their order")
     }
 
-    /// The bundled list converts within WebKit's limit, mostly intact, in
+    /// Each bundled list converts within WebKit's limit, mostly intact, in
     /// reasonable time (it runs once per list version, off the main thread).
-    @Test func bundledEasyPrivacy() throws {
-        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../Sources/ZeroBrowser/Resources/easyprivacy.txt").standardizedFileURL
-        let text = try String(contentsOf: url, encoding: .utf8)
+    /// Measured as the app compiles it: with the other list's exceptions.
+    @Test(arguments: [("easyprivacy", "EasyPrivacy", "easylist", 1_000), ("easylist", "EasyList", "easyprivacy", 5_000)])
+    func bundledList(name: String, title: String, peer: String, maxSkipped: Int) throws {
+        func bundled(_ name: String) throws -> String {
+            let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+                .appendingPathComponent("../../Sources/ZeroBrowser/Resources/\(name).txt").standardizedFileURL
+            return try String(contentsOf: url, encoding: .utf8)
+        }
+        let text = try bundled(name)
         #expect(text.contains("! Licence: https://easylist.to/pages/licence.html"), "the license header is kept")
+        #expect(text.contains("! Title: \(title)\n"))
+        let peerText = try bundled(peer)
         let started = Date()
-        let result = FilterList.convert(text)
+        let result = FilterList.convert(text, sharingExceptionsOf: [peerText])
         let elapsed = Date().timeIntervalSince(started)
-        #expect(result.rules.count > 40_000 && result.rules.count < FilterList.maxRules)
-        #expect(result.skipped < 1_000, "skipped \(result.skipped)")
+        #expect(result.rules.count > 40_000 && result.rules.count < FilterList.maxRules, "\(result.rules.count) rules")
+        #expect(result.skipped < maxSkipped, "skipped \(result.skipped)")
         #expect(result.version != nil)
         #expect(elapsed < 10, "converted in \(elapsed) s")
         // Every url-filter is ASCII and has no WebKit-unsupported syntax unescaped.

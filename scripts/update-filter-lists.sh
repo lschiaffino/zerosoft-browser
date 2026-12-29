@@ -3,8 +3,9 @@
 #
 #   scripts/update-filter-lists.sh
 #
-# Downloads EasyPrivacy (https://easylist.to, dual-licensed GPLv3 / CC BY-SA
-# 3.0; the file keeps its license header) over HTTPS into
+# Downloads EasyPrivacy (trackers) and EasyList (ads) from https://easylist.to
+# (dual-licensed GPLv3 / CC BY-SA 3.0; each file keeps its license header)
+# over HTTPS into
 # Sources/ZeroBrowser/Resources/, after checking it is a filter list. The app
 # converts it to WebKit rules (BrowserCore/FilterList.swift) the first time it
 # runs with a new list version and keeps the compiled list in WebKit's store.
@@ -21,8 +22,12 @@ fetch() { # name url title
   grep -q "^! Title: $3\$" "$TMP/$1.txt" || { echo "$1: unexpected title" >&2; exit 1; }
   grep -q '^! Licence: https://easylist.to/pages/licence.html' "$TMP/$1.txt" || { echo "$1: license header missing" >&2; exit 1; }
   version="$(grep -m1 '^! Version:' "$TMP/$1.txt")" || { echo "$1: version line missing" >&2; exit 1; }
-  mv "$TMP/$1.txt" "$DEST/$1.txt"
-  echo "$1: $version ($(wc -l < "$DEST/$1.txt" | tr -d ' ') lines)"
+  echo "$1: $version ($(wc -l < "$TMP/$1.txt" | tr -d ' ') lines)"
 }
 
+# Both are fetched and checked before either replaces the bundled one: each
+# compiled list carries the other's exceptions, so they go in together.
 fetch easyprivacy https://easylist.to/easylist/easyprivacy.txt EasyPrivacy
+fetch easylist https://easylist.to/easylist/easylist.txt EasyList
+mv "$TMP/easyprivacy.txt" "$DEST/easyprivacy.txt"
+mv "$TMP/easylist.txt" "$DEST/easylist.txt"

@@ -18,7 +18,8 @@ RUNS="${1:-3}"; shift || true
 # Numbers are tab counts; flags (e.g. --suspend: sleep background tabs before
 # measuring) are passed to the app.
 COUNTS=(); FLAGS=()
-for a in "$@"; do case "$a" in --*) FLAGS+=("$a") ;; *) COUNTS+=("$a") ;; esac; done
+DETAIL=""
+for a in "$@"; do case "$a" in --detail) DETAIL=1 ;; --*) FLAGS+=("$a") ;; *) COUNTS+=("$a") ;; esac; done
 [ ${#COUNTS[@]} -eq 0 ] && COUNTS=(1 5)
 TMP="$(mktemp -d)"; trap 'pkill -f "$BIN --bench" 2>/dev/null || true; rm -rf "$TMP"' EXIT
 
@@ -54,6 +55,8 @@ for n in "${COUNTS[@]}"; do
     startup=$(echo "$line" | sed -E 's/.*"startupMs":(-?[0-9]+).*/\1/')
     firstload=$(echo "$line" | sed -E 's/.*"firstLoadMs":(-?[0-9]+).*/\1/')
     echo "run $r: tabs=$n footprint=${total}MB procs=$nprocs startupMs=$startup firstLoadMs=$firstload"
+    # --detail: each process's footprint, to see which one moved.
+    [ -n "$DETAIL" ] && awk '/^[^ ].*\[[0-9]+\]: .*Footprint:/ {name=$1} /^ *phys_footprint:/ {printf "  %6.1f MB  %s\n", $2/1048576, name}' "$TMP/fp"
     echo "$total" >> "$TMP/mem-$n"; echo "$startup" >> "$TMP/start-$n"; echo "$firstload" >> "$TMP/load-$n"
     kill "$app" 2>/dev/null || true; wait "$app" 2>/dev/null || true
   done
