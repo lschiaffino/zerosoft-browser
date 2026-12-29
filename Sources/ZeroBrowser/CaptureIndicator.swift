@@ -22,7 +22,7 @@ extension BrowserWindowController {
         b.image = image
         b.imagePosition = .imageLeading
         b.toolTip = (b.toolTip.map { $0 + "\n" } ?? "") + status.label
-        b.setAccessibilityLabel("\(b.title), \(status.label)")
+        b.setAccessibilityLabel("\(b.accessibilityLabel() ?? b.title), \(status.label)")
     }
 
     func syncCaptureButton() {

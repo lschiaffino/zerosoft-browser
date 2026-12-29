@@ -26,7 +26,22 @@ public struct SessionSnapshot: Codable, Equatable, Sendable {
     public struct TabEntry: Codable, Equatable, Sendable {
         public var url: String
         public var title: String?
-        public init(url: String, title: String?) { self.url = url; self.title = title }
+        /// Pinned tab; left out of the file when not pinned.
+        public var pinned: Bool?
+        public init(url: String, title: String?, pinned: Bool? = nil) {
+            self.url = url; self.title = title; self.pinned = pinned == true ? true : nil
+        }
+
+        private enum CodingKeys: String, CodingKey { case url, title, pinned }
+
+        /// A `pinned` that isn't a Bool (an edited file) counts as not
+        /// pinned instead of failing the whole session.
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            url = try c.decode(String.self, forKey: .url)
+            title = try c.decodeIfPresent(String.self, forKey: .title)
+            pinned = (try? c.decodeIfPresent(Bool.self, forKey: .pinned)) == true ? true : nil
+        }
     }
 
     public struct Window: Codable, Equatable, Sendable {
@@ -81,11 +96,15 @@ public struct SessionSnapshot: Codable, Equatable, Sendable {
     /// nearest kept one before it). Callers pass a nil URL for tabs that
     /// must not be kept (start page, the result of a form POST).
     public static func window(tabs: [(url: URL?, title: String?)], selected: Int) -> Window {
+        window(tabs: tabs.map { ($0.url, $0.title, false) }, selected: selected)
+    }
+
+    public static func window(tabs: [(url: URL?, title: String?, pinned: Bool)], selected: Int) -> Window {
         var entries: [TabEntry] = []
         var newSelected = 0
         for (i, t) in tabs.enumerated() {
             guard entries.count < maxTabsPerWindow, let u = persistableURL(t.url) else { continue }
-            entries.append(TabEntry(url: u, title: cleanTitle(t.title)))
+            entries.append(TabEntry(url: u, title: cleanTitle(t.title), pinned: t.pinned))
             if i <= selected { newSelected = entries.count - 1 }
         }
         return Window(tabs: entries, selected: newSelected)
@@ -112,12 +131,19 @@ public struct SessionSnapshot: Codable, Equatable, Sendable {
     public static func decode(_ data: Data) -> SessionSnapshot? {
         guard let s = try? JSONDecoder().decode(SessionSnapshot.self, from: data), s.version == currentVersion else { return nil }
         let windows: [Window] = s.windows.prefix(maxWindows).compactMap { w in
-            let tabs = w.tabs.prefix(maxTabsPerWindow).compactMap { t -> TabEntry? in
+            // Index in the file, so `selected` follows its tab when pinned
+            // tabs are moved to the front (an edited file may mix them).
+            let kept = w.tabs.prefix(maxTabsPerWindow).enumerated().compactMap { (i, t) -> (Int, TabEntry)? in
                 guard let u = persistableURL(URL(string: t.url)) else { return nil }
-                return TabEntry(url: u, title: cleanTitle(t.title))
+                return (i, TabEntry(url: u, title: cleanTitle(t.title), pinned: t.pinned))
             }
-            guard !tabs.isEmpty else { return nil }
-            return Window(tabs: Array(tabs), selected: min(max(0, w.selected), tabs.count - 1))
+            guard !kept.isEmpty else { return nil }
+            let ordered = kept.filter { $0.1.pinned == true } + kept.filter { $0.1.pinned != true }
+            let wanted = min(max(0, w.selected), w.tabs.count - 1)
+            // The selected tab, or the nearest kept one before it (as `window(tabs:)`).
+            let sel = kept.last { $0.0 <= wanted }?.0 ?? kept[0].0
+            let selected = ordered.firstIndex { $0.0 == sel } ?? 0
+            return Window(tabs: ordered.map(\.1), selected: selected)
         }
         return SessionSnapshot(windows: windows)
     }
