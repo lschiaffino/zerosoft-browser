@@ -3,6 +3,32 @@ import Testing
 @testable import BrowserCore
 
 @Suite struct TabAudioTests {
+    @Test func otherTabsToMuteAndUnmute() {
+        let quiet = TabAudio(), playing = TabAudio(isPlaying: true), muted = TabAudio(isPlaying: true, isMuted: true)
+        let mutedQuiet = TabAudio(isMuted: true)
+        let tabs = [playing, quiet, muted, playing, mutedQuiet]
+        #expect(TabAudio.othersToMute(tabs, keeping: 0) == [3], "only what can be heard; the kept tab stays")
+        #expect(TabAudio.othersToMute(tabs, keeping: nil) == [0, 3])
+        #expect(TabAudio.othersToMute(tabs, keeping: 1) == [0, 3])
+        #expect(TabAudio.othersToUnmute(tabs, keeping: 2) == [4], "muted tabs except the kept one")
+        #expect(TabAudio.othersToUnmute(tabs, keeping: nil) == [2, 4])
+        #expect(TabAudio.othersToMute([], keeping: 0).isEmpty && TabAudio.othersToUnmute([quiet], keeping: 0).isEmpty)
+        #expect(!muted.isAudible && playing.isAudible && !quiet.isAudible, "WebKit reports a muted page playing: not audible")
+    }
+
+    @Test func addressBarSpeakerForTheTabOrTheOthers() {
+        let playing = TabAudio(isPlaying: true), muted = TabAudio(isMuted: true)
+        #expect(AddressBarAudio.state(front: TabAudio(), othersAudible: false) == .hidden)
+        #expect(!AddressBarAudio.hidden.isShown && AddressBarAudio.hidden.symbol == nil && AddressBarAudio.hidden.toolTip == nil)
+        #expect(AddressBarAudio.state(front: playing, othersAudible: true) == .tab(playing), "the front tab's own sound first")
+        #expect(AddressBarAudio.state(front: muted, othersAudible: true) == .tab(muted))
+        let others = AddressBarAudio.state(front: TabAudio(), othersAudible: true)
+        #expect(others == .others && others.isShown && others.symbol == "speaker.wave.2")
+        #expect(others.toolTip == "Other tabs are playing audio. Click to mute them." && others.accessibilityLabel == "Mute other tabs")
+        #expect(AddressBarAudio.tab(playing).toolTip == "Playing audio. Click to mute; ⌥-click to mute other tabs.")
+        #expect(AddressBarAudio.tab(muted).toolTip == "Tab muted. Click to unmute." && AddressBarAudio.tab(muted).accessibilityLabel == "Unmute tab")
+    }
+
     @Test func markLabelAndMenu() {
         let quiet = TabAudio()
         #expect(!quiet.showsMark)

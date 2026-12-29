@@ -299,7 +299,10 @@ final class ReorderTest {
         check(p.tabs.count == 2 && menu(a, "Move Tab to New Window", in: p)?.isEnabled == false && p.moveToNewWindow(a) == nil && p.tabs.count == 2,
               "in a private window it is greyed out and does nothing")
         p.tabs.forEach { p.close($0, remember: false) }
-        tearing()
+        // The front window first, then a moment for the window server to catch up
+        // (synthetic drags right after a reorder can come back at stale places).
+        controller.window?.orderFront(nil)
+        after(0.3) { [self] in tearing() }
     }
 
     // MARK: Tearing a tab off the strip

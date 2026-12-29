@@ -38,8 +38,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     var popupBurst = PopupBurst()
     private var downloadsPopover: NSPopover?
     private var downloadsObserver: NSObjectProtocol?
+    private var audioObserverToken: NSObjectProtocol?
     deinit {
         if let downloadsObserver { NotificationCenter.default.removeObserver(downloadsObserver) }
+        if let audioObserverToken { NotificationCenter.default.removeObserver(audioObserverToken) }
         if let bookmarksObserver { NotificationCenter.default.removeObserver(bookmarksObserver) }
         if let zoomObserver { NotificationCenter.default.removeObserver(zoomObserver) }
     }
@@ -77,7 +79,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// Camera / microphone in use by the current tab (CaptureIndicator.swift).
     let captureButton = NSButton(title: "", target: nil, action: nil)
     /// Speaker for the current tab: playing or muted (TabAudioUI.swift).
-    let audioButton = NSButton(title: "", target: nil, action: nil)
+    let audioButton = AudioButton(title: "", target: nil, action: nil)
     private let shieldLabel = NSTextField(labelWithString: "")
     /// Bookmarks bar under the toolbar (⇧⌘B, BookmarksBarView.swift).
     let bookmarksBar = BookmarksBarView()
@@ -148,6 +150,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             self?.syncChrome()
         }
         sidebar.provider = { [weak self] in self?.current }
+        audioObserverToken = NotificationCenter.default.addObserver(forName: .tabAudioChanged, object: nil, queue: .main) { [weak self] _ in
+            self?.syncAudioButton()
+        }
         suggestions.onPick = { [weak self] row in self?.pick(row) }
         if let adopting {
             adopt(adopting)
@@ -239,6 +244,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         audioButton.bezelStyle = .texturedRounded
         audioButton.isBordered = false
         audioButton.target = self; audioButton.action = #selector(toggleMuteCurrentTab(_:))
+        audioButton.controller = self
         audioButton.setContentHuggingPriority(.required, for: .horizontal)
         audioButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         audioButton.isHidden = true
@@ -421,6 +427,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         tab.retarget(webViewDelegates)
         wire(tab)
         tabs.insert(tab, at: min(max(index ?? tabs.count, 0), tabs.count))
+        // While it moved it was in no window: every speaker recounts it.
+        Tab.postAudioChanged()
     }
 
     /// Takes the tab out of this window with its page still running, for
@@ -704,6 +712,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// (an opener a popup may have sent elsewhere).
     func close(_ tab: Tab, remember: Bool = true, returnTo: Tab? = nil, avoid: Tab? = nil) {
         guard let i = tabs.firstIndex(where: { $0 === tab }) else { return }
+        // A tab you could hear goes: other windows' speakers recount, once it's gone.
+        if tab.audio.isAudible { DispatchQueue.main.async { NotificationCenter.default.post(name: .tabAudioChanged, object: nil) } }
         // Closing the last tab closes the window: record it first so it can
         // come back like any other last-closed window.
         if tabs.count == 1, mode.savedInSession { SessionManager.shared.saveNow() }
@@ -1512,6 +1522,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// the crash panel (crashed again, or a form result).
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard let tab = tabs.first(where: { $0.liveWebView === webView }) else { return }
+        Tab.postAudioChanged() // its sound stopped with its process
         dismissResubmitQuestion(for: tab) // the page it asked about is gone
         tab.unresponsive.becameResponsive()
         // The user stopped it (hung page): a panel, never an automatic reload,
@@ -1721,6 +1732,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         tabs.removeAll()
         current = nil
         if !isLastWindow { session.saveNow() }
+        // Its tabs' sound stops: the other windows' speakers recount.
+        DispatchQueue.main.async { NotificationCenter.default.post(name: .tabAudioChanged, object: nil) }
         // A private window's downloads leave the list with it.
         if isPrivate { DownloadManager.shared.privateWindowClosed(exceptions) }
         DispatchQueue.main.async { [weak self] in if let self { self.onClose?(self) } }
