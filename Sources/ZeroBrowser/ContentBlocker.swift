@@ -70,6 +70,13 @@ final class ContentBlocker {
     /// identifier (known once its file is hashed).
     private var expected: [String] = []
     private var identifiers: [String: String] = [:]
+    /// Lists handed to WebKit (lookup or compile) that may hang there; only
+    /// those count toward being skipped after hanging.
+    private var inWebKit: Set<String> = []
+    /// The deadline passed with the starter list still out: pages keep
+    /// waiting, and start pages say so (`onStarterStuck`).
+    private(set) var starterStuck = false
+    var onStarterStuck: (() -> Void)?
     /// Lists that answered in time but aren't in (failed, unreadable, or
     /// skipped after failing before).
     var failedLists: [String] {
@@ -80,7 +87,7 @@ final class ContentBlocker {
     static let timeoutsKey = "contentBlocker.timeouts"
     /// Failures and timeouts are remembered only for the real store: a test
     /// run (fresh store, hung lists) must never make the app skip a list.
-    private var remembersFailures: Bool { testRules.isEmpty && hangForTest.isEmpty }
+    private var remembersFailures: Bool { testRules.isEmpty && hangForTest.isEmpty && AppSettings.testSuite == nil }
 
     private func recordFailure(_ identifier: String) {
         guard remembersFailures else { return }
@@ -165,6 +172,7 @@ final class ContentBlocker {
             let identifier = FilterList.storeBase(prefix: Self.filterPrefix, name: name, version: version)
             DispatchQueue.main.async {
                 self.identifiers[name] = identifier
+                self.inWebKit.insert(name)
                 let failed = UserDefaults.standard.stringArray(forKey: Self.failedKey) ?? []
                 if data.isEmpty || failed.contains(Self.failureKey(identifier)) {
                     NSLog("content blocker: \(name) skipped (\(data.isEmpty ? "unreadable" : "failed to compile before"))")
@@ -252,24 +260,25 @@ final class ContentBlocker {
     private func timeOut() {
         let finishedNow = progress.timeOut()
         let missing = progress.timedOut
-        guard !missing.isEmpty else {
-            if progress.awaits("starter") { NSLog("content blocker: the starter list hasn't answered in \(Int(compileTimeout)) s; pages keep waiting for it") }
-            return
+        if progress.awaits("starter") {
+            starterStuck = true
+            NSLog("content blocker: the starter list hasn't answered in \(Int(compileTimeout)) s; pages keep waiting for it")
+            onStarterStuck?()
         }
+        guard !missing.isEmpty else { return }
         let note = "\(missing.map(CompileProgress.displayName).joined(separator: ", ")) didn't finish compiling"
         lastError = lastError.map { $0 + "; " + note } ?? note
         NSLog("content blocker: \(missing.joined(separator: ", ")) didn't finish compiling in \(Int(compileTimeout)) s; pages load without them")
         if remembersFailures {
-            let ids = missing.compactMap { identifiers[$0] }.map(Self.failureKey)
+            let ids = missing.filter { inWebKit.contains($0) }.compactMap { identifiers[$0] }.map(Self.failureKey)
             let counts = CompileProgress.countingTimeouts(UserDefaults.standard.dictionary(forKey: Self.timeoutsKey) as? [String: Int] ?? [:], timedOut: ids)
             UserDefaults.standard.set(counts, forKey: Self.timeoutsKey)
-            for name in missing {
+            for name in missing where inWebKit.contains(name) {
                 guard let id = identifiers[name], (counts[Self.failureKey(id)] ?? 0) >= CompileProgress.maxTimeouts else { continue }
                 NSLog("content blocker: \(name) hung \(CompileProgress.maxTimeouts) launches in a row; skipped until the list changes or macOS updates")
                 recordFailure(id)
             }
         }
-        if progress.awaits("starter") { NSLog("content blocker: pages still wait for the starter list") }
         if finishedNow { finish() }
     }
 

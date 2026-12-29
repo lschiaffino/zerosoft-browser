@@ -56,7 +56,10 @@ enum StartPage {
     static let rulesID = "zs-rules"
 
     static func rulesText(_ rules: Int?, unfinished: [String] = ContentBlocker.shared.timedOutLists) -> String {
-        guard let rules else { return "Tracker and ad blocking: preparing its rules (web pages wait for them)" }
+        guard let rules else {
+            return ContentBlocker.shared.starterStuck ? CompileProgress.starterStuckText
+                : "Tracker and ad blocking: preparing its rules (web pages wait for them)"
+        }
         return CompileProgress.summary(rules: rules, unfinished: unfinished, failed: ContentBlocker.shared.failedLists)
     }
 }

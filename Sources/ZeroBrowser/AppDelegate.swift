@@ -59,7 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if args.contains("--watchdog-test") {
             // A fresh store (test rules), and EasyList's compile never answers.
             ContentBlocker.shared.testRules = [BlockingTest.rule]
-            ContentBlocker.shared.hangForTest = WatchdogTest.hung
+            ContentBlocker.shared.hangForTest = WatchdogTest.hungInRun
             ContentBlocker.shared.compileTimeout = WatchdogTest.timeout
         }
         if let i = args.firstIndex(of: "--tracker-bench") {
@@ -70,6 +70,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             ContentBlocker.shared.skipStarter = level == .none
             ContentBlocker.shared.skipFilterLists = level != .all
+        }
+        ContentBlocker.shared.onStarterStuck = { [weak self] in
+            for tab in self?.windows.flatMap(\.tabs) ?? [] { tab.setStartPageRulesText(StartPage.rulesText(nil)) }
         }
         ContentBlocker.shared.prepare()
         TabSuspender.shared.windows = { [weak self] in self?.windows.filter { !$0.tabs.isEmpty } ?? [] } // includes minimized windows

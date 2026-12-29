@@ -616,12 +616,18 @@ final class Tab: NSObject {
         navigationTicket += 1 // a load or a link still waiting for the rules is dropped
         wv.loadHTMLString(StartPage.html(rules: ready ? ContentBlocker.shared.totalRuleCount : nil, isPrivate: isPrivate), baseURL: nil)
         ContentBlocker.shared.attach(to: wv.configuration.userContentController) { [weak self, weak wv] in
-            guard !ready, let self, let wv, self.liveWebView === wv, self.showsStartPage else { return }
-            let args = [StartPage.rulesID, StartPage.rulesText(ContentBlocker.shared.totalRuleCount)]
-            guard let data = try? JSONSerialization.data(withJSONObject: args) else { return }
-            let js = "var a = \(String(decoding: data, as: UTF8.self)); var e = document.getElementById(a[0]); if (e && document.URL === \"about:blank\") e.textContent = a[1];"
-            wv.evaluateJavaScript(js, in: nil, in: .defaultClient) { _ in }
+            guard !ready, let self, let wv, self.liveWebView === wv else { return }
+            self.setStartPageRulesText(StartPage.rulesText(ContentBlocker.shared.totalRuleCount))
         }
+    }
+
+    /// Rewrites the rules line of the start page this tab shows (nothing
+    /// if it shows another page).
+    func setStartPageRulesText(_ text: String) {
+        guard showsStartPage, let wv = liveWebView,
+              let data = try? JSONSerialization.data(withJSONObject: [StartPage.rulesID, text]) else { return }
+        let js = "var a = \(String(decoding: data, as: UTF8.self)); var e = document.getElementById(a[0]); if (e && document.URL === \"about:blank\") e.textContent = a[1];"
+        wv.evaluateJavaScript(js, in: nil, in: .defaultClient) { _ in }
     }
 
     /// A main-frame navigation committed: the page now on screen is the one

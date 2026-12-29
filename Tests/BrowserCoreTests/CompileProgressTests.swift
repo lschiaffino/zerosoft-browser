@@ -64,7 +64,7 @@ import Testing
         #expect(CompileProgress.summary(rules: 0, unfinished: ["easylist", "easylist-hiding", "starter"]).hasSuffix(
             "EasyList, EasyList element hiding and the starter list didn't finish compiling and are off until the next launch."))
         #expect(CompileProgress.summary(rules: 62, unfinished: [], failed: ["easyprivacy"])
-                == "Tracker and ad blocking: 62 rules compiled into WebKit. EasyPrivacy couldn't be compiled and is off.")
+                == "Tracker and ad blocking: 62 rules compiled into WebKit. EasyPrivacy couldn't be compiled (or hung on earlier launches) and is off.")
         #expect(CompileProgress.shieldNote(unfinished: []) == "")
         #expect(CompileProgress.shieldNote(unfinished: ["starter"]) == " The starter list didn't finish compiling: off until the next launch.")
     }

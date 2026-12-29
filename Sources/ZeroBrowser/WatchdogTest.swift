@@ -11,10 +11,15 @@ import WebKit
 /// them; at the deadline it loads with the lists that are in (the test
 /// rule still blocks the page's localhost tracker); the shield's tooltip and
 /// a new start page name the lists that are off until the next launch.
+/// With `--hang-starter` the starter list (the `user:pw@` rules) hangs too:
+/// past the deadline the typed page still waits (never loads unprotected),
+/// and the open start page says the starter list is stuck.
 /// PASS/FAIL per check, exit 0 only if all pass.
 final class WatchdogTest {
     static let timeout: TimeInterval = 20
+    static let hangStarter = CommandLine.arguments.contains("--hang-starter")
     static let hung: Set<String> = ["easylist", "easylist-hiding"]
+    static var hungInRun: Set<String> { hangStarter ? hung.union(["starter"]) : hung }
 
     let controller: BrowserWindowController
     let output: URL
@@ -41,6 +46,7 @@ final class WatchdogTest {
         startPageText(controller.current) { [self] text in
             check(!ContentBlocker.shared.isReady && text.hasPrefix("Tracker and ad blocking: preparing"),
                   "the start page says the rules are being prepared: \(text)")
+            if Self.hangStarter { return starterStays(controller.current) }
             var loaded = false
             controller.onFinishLoad = { [self] tab in
                 guard !loaded, tab.committedURL?.host == "127.0.0.1" else { return }
@@ -50,6 +56,29 @@ final class WatchdogTest {
             controller.open(page, typed: true)
             after(3) { [self] in
                 check(!loaded && !ContentBlocker.shared.isReady, "a typed address waits for the rules (3 s in, nothing loaded)")
+            }
+        }
+    }
+
+    /// The starter list never answers: a typed page in a second tab never
+    /// loads, and the first tab's start page says why.
+    private func starterStays(_ first: Tab?) {
+        var loaded = false
+        controller.onFinishLoad = { tab in if tab.committedURL?.host == "127.0.0.1" { loaded = true } }
+        let second = controller.addTab(url: nil)
+        after(0.5) { [self] in
+            controller.open(page, typed: true)
+            after(Self.timeout + 4) { [self] in
+                check(!loaded && !ContentBlocker.shared.isReady && ContentBlocker.shared.starterStuck,
+                      "past the deadline, a page still waits for the starter list (loaded: \(loaded))")
+                check(ContentBlocker.shared.timedOutLists == Self.hung.sorted(), "the other hung lists are timed out: \(ContentBlocker.shared.timedOutLists)")
+                check(second.committedURL?.host != "127.0.0.1", "nothing committed in the waiting tab: \(second.committedURL?.absoluteString ?? "nil")")
+                if let first { controller.select(first) }
+                startPageText(first) { [self] text in
+                    check(text == CompileProgress.starterStuckText, "the open start page says the starter list is stuck: \(text)")
+                    let shot = URL(fileURLWithPath: output.deletingPathExtension().path + "-stuck.png")
+                    SelfTest.writeWindowPNG(of: controller, to: shot) { [self] _ in finish() }
+                }
             }
         }
     }

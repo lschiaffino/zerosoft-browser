@@ -81,7 +81,7 @@ public struct CompileProgress: Equatable {
             text += " \(list(unfinished.map(displayName))) didn't finish compiling and \(unfinished.count == 1 ? "is" : "are") off until the next launch."
         }
         if !failed.isEmpty {
-            text += " \(list(failed.map(displayName))) couldn't be compiled and \(failed.count == 1 ? "is" : "are") off."
+            text += " \(list(failed.map(displayName))) couldn't be compiled (or hung on earlier launches) and \(failed.count == 1 ? "is" : "are") off."
         }
         return text
     }
@@ -90,7 +90,7 @@ public struct CompileProgress: Equatable {
     /// launches: a list that hangs `maxTimeouts` launches in a row is
     /// skipped like one that failed to compile, so every launch doesn't
     /// wait the full deadline. Returns the new counts.
-    public static let maxTimeouts = 2
+    public static let maxTimeouts = 3
     public static func countingTimeouts(_ counts: [String: Int], timedOut ids: [String]) -> [String: Int] {
         var out = counts
         for id in ids { out[id, default: 0] += 1 }
@@ -98,6 +98,11 @@ public struct CompileProgress: Equatable {
         if out.count > 16 { out = Dictionary(uniqueKeysWithValues: out.sorted { $0.key < $1.key }.suffix(16).map { ($0.key, $0.value) }) }
         return out
     }
+
+    /// The start page's line while pages wait past the deadline for the
+    /// starter list (it is never left out).
+    public static let starterStuckText = "Tracker and ad blocking: its starter list hasn't compiled. "
+        + "Web pages keep waiting for it, because it blocks addresses with a hidden user name. Quit and reopen the browser to try again"
 
     /// The shield's tooltip addition when lists are missing ("" when none).
     public static func shieldNote(unfinished: [String]) -> String {
