@@ -85,6 +85,41 @@ public enum TabReorder {
         mode.keepsWebsiteData && tabCount > 1 && !sheetShown && !closing
     }
 
+    /// Moving a tab into another window that is already open (dragged onto
+    /// its strip, or from the tab menu): both normal windows (a private
+    /// window's tabs live in its own in-memory store), not the same window,
+    /// no sheet up in either (it belongs to a tab there), not a pop-up its
+    /// page is closing. A window's only tab may go: that window then closes.
+    public static func canMoveToWindow(from: BrowsingMode, to: BrowsingMode, sameWindow: Bool, sheetShown: Bool,
+                                       targetSheetShown: Bool, closing: Bool) -> Bool {
+        from.keepsWebsiteData && to.keepsWebsiteData && !sameWindow && !sheetShown && !targetSheetShown && !closing
+    }
+
+    /// How far (points) above or below another window's tab strip the
+    /// pointer still drops a tab into that strip.
+    public static let dropSlop = 12.0
+
+    public static func isOverStrip(pointerY y: Double, stripMinY: Double, stripMaxY: Double) -> Bool {
+        y >= stripMinY - dropSlop && y <= stripMaxY + dropSlop
+    }
+
+    /// A tab arriving in a window's strip at `proposed` (an index among the
+    /// tabs already there, `pinned` their flags): kept to its range, so a
+    /// pinned tab joins the pinned block and any other tab comes after it.
+    public static func insertionIndex(proposed: Int, pinned: [Bool], isPinned: Bool) -> Int {
+        let block = TabPinning.pinnedCount(pinned)
+        return isPinned ? min(max(proposed, 0), block) : min(max(proposed, block), pinned.count)
+    }
+
+    /// Dropped onto another window's strip at `x`: past every tab there
+    /// whose middle is left of the pointer, then kept to its range. Frames
+    /// that don't match the tabs (a strip not drawn yet) mean the end.
+    public static func insertionIndex(pointerX x: Double, frames: [(minX: Double, maxX: Double)], pinned: [Bool],
+                                      isPinned: Bool) -> Int {
+        let before = frames.count == pinned.count ? frames.filter { ($0.minX + $0.maxX) / 2 < x }.count : pinned.count
+        return insertionIndex(proposed: before, pinned: pinned, isPinned: isPinned)
+    }
+
     /// `order` with the element at `from` moved to `to` (indices in the final order).
     public static func moved<T>(_ order: [T], from: Int, to: Int) -> [T] {
         guard order.indices.contains(from), order.indices.contains(to) else { return order }

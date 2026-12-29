@@ -30,7 +30,10 @@ extension BrowserWindowController {
     /// drag. Dragged well above or below the strip (`TabReorder.isTearOff`),
     /// the tab looks lifted (dimmed) and stops reordering; let go there and
     /// it moves to a new window at the pointer, page still running (only
-    /// where Move Tab to New Window is allowed). The loop also ends if the button is no longer down (the
+    /// where Move Tab to New Window is allowed). Over another normal
+    /// window's tab strip, that strip shows where the tab would land (an
+    /// insertion bar); let go there and the tab moves into that window (a
+    /// window's only tab too: its window then closes). The loop also ends if the button is no longer down (the
     /// release went elsewhere), a sheet appears or the window goes away.
     func trackTabDrag(_ tab: Tab, from down: NSEvent, in window: NSWindow) {
         guard let start = tabs.firstIndex(where: { $0 === tab }) else { return }
@@ -39,6 +42,13 @@ extension BrowserWindowController {
         let origin = down.locationInWindow
         var dragging = false, cancelled = false, moved = false, outside = false, released = false
         var lastPointer = origin
+        var target: BrowserWindowController?
+        func setTarget(_ t: BrowserWindowController?, at screen: NSPoint) {
+            if t !== target { target?.showDropMarker(nil) }
+            target = t
+            t?.showDropMarker(t?.insertionIndex(for: tab, atScreen: screen))
+        }
+        defer { target?.showDropMarker(nil) }
         while window.isVisible, window.attachedSheet == nil {
             guard let e = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp, .keyDown],
                                            until: Date(timeIntervalSinceNow: 0.1), inMode: .eventTracking, dequeue: true) else {
@@ -50,6 +60,7 @@ extension BrowserWindowController {
                 if e.keyCode == 53, !cancelled { // Escape
                     cancelled = true
                     outside = false
+                    setTarget(nil, at: .zero)
                     liftTabButton(tab, false)
                     putBack(tab, after: leftNeighbour)
                 }
@@ -62,21 +73,91 @@ extension BrowserWindowController {
                 guard TabReorder.isDrag(dx: p.x - origin.x, dy: p.y - origin.y) else { continue }
                 dragging = true
             }
+            // Over another window's strip: lifted from this one, shown landing there.
+            let screen = window.convertPoint(toScreen: p)
+            let over = dropTarget(atScreen: screen, for: tab)
+            setTarget(over, at: screen)
             let strip = tabStripView.convert(tabStripView.bounds, to: nil)
-            let away = canMoveToNewWindow(tab)
-                && TabReorder.isTearOff(pointerY: Double(p.y), stripMinY: Double(strip.minY), stripMaxY: Double(strip.maxY))
+            let away = over != nil || (canMoveToNewWindow(tab)
+                && TabReorder.isTearOff(pointerY: Double(p.y), stripMinY: Double(strip.minY), stripMaxY: Double(strip.maxY)))
             if away != outside { outside = away; liftTabButton(tab, away) }
             if outside { continue }
             if dragTab(tab, toWindowX: p.x) { moved = true }
         }
         liftTabButton(tab, false)
-        // Only a real release out there tears off (not a lost mouse-up or a sheet).
-        // (Still allowed: the page may have closed a tab meanwhile.)
+        let wasOverWindow = target != nil
+        setTarget(nil, at: .zero)
+        // Only a real release out there moves the tab (not a lost mouse-up or a sheet).
+        // Where it is let go decides (and whether it's still allowed: the
+        // page may have closed a tab meanwhile, the other window gone).
+        if outside, released, !cancelled {
+            let screen = window.convertPoint(toScreen: lastPointer)
+            if let to = dropTarget(atScreen: screen, for: tab) {
+                move(tab, to: to, at: to.insertionIndex(for: tab, atScreen: screen))
+                return
+            }
+            // It was shown landing in a window that can't take it any more
+            // (a sheet came up there): it stays, never a surprise new window.
+            if wasOverWindow { NSSound.beep(); return }
+        }
         if outside, released, !cancelled, canMoveToNewWindow(tab) {
             moveToNewWindow(tab, tornOffAt: window.convertPoint(toScreen: lastPointer))
             return
         }
         if moved, !cancelled { announcePlace(of: tab) }
+    }
+
+    /// The topmost window at a screen point, any app's (the window server's
+    /// answer). Replaced by --reorder-test: a headless session's windows
+    /// sit under other apps' windows, as the app is never active there.
+    static var windowNumberAt: (NSPoint) -> Int = { NSWindow.windowNumber(at: $0, belowWindowWithWindowNumber: 0) }
+
+    /// The browser window under a screen point, if it is another normal
+    /// window this tab may move into and the point is on (or just below)
+    /// its tab strip (the strip is the window's top edge). The topmost
+    /// window there on the current Space decides, whatever app it belongs
+    /// to: a window covering the other one (this one, Settings, another
+    /// app's) hides its strip; a window on another Space or minimized is
+    /// never a target.
+    func dropTarget(atScreen p: NSPoint, for tab: Tab) -> BrowserWindowController? {
+        guard let app = NSApp.delegate as? AppDelegate else { return nil }
+        let number = Self.windowNumberAt(p)
+        guard let wc = app.windows.first(where: { $0.window?.windowNumber == number }), let w = wc.window,
+              w.isVisible, w.isOnActiveSpace, !w.isMiniaturized, wc !== self, canMove(tab, to: wc) else { return nil }
+        let strip = w.convertToScreen(wc.tabStripView.convert(wc.tabStripView.bounds, to: nil))
+        return TabReorder.isOverStrip(pointerY: Double(p.y), stripMinY: Double(strip.minY), stripMaxY: Double(strip.maxY)) ? wc : nil
+    }
+
+    /// Where a tab from another window lands in this strip when let go at
+    /// a screen point.
+    func insertionIndex(for tab: Tab, atScreen p: NSPoint) -> Int {
+        let x = window.map { $0.convertPoint(fromScreen: p).x } ?? 0
+        if tabButtons.count != tabs.count { renderTabs() }
+        return TabReorder.insertionIndex(pointerX: Double(x), frames: tabFramesInWindow(), pinned: tabs.map(\.isPinned),
+                                         isPinned: tab.isPinned)
+    }
+
+    /// The insertion bar before the tab at `index` (after the last one at
+    /// the end); nil removes it.
+    func showDropMarker(_ index: Int?) {
+        guard let index, let content = window?.contentView else {
+            dropMarker?.removeFromSuperview(); dropMarker = nil
+            return
+        }
+        let frames = tabFramesInWindow()
+        let strip = tabStripView.convert(tabStripView.bounds, to: nil)
+        let x = index < frames.count ? frames[index].minX - 2 : (frames.last.map { $0.maxX + 2 } ?? Double(strip.minX))
+        dropMarkerShownForTest += 1
+        let marker = dropMarker ?? {
+            let v = NSView()
+            v.wantsLayer = true
+            v.setAccessibilityElement(false)
+            content.addSubview(v)
+            dropMarker = v
+            return v
+        }()
+        marker.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
+        marker.frame = content.convert(NSRect(x: CGFloat(x) - 1, y: strip.minY, width: 2, height: strip.height), from: nil)
     }
 
     /// The dragged tab looks lifted while it would tear off.
