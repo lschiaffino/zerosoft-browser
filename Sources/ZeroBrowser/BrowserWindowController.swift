@@ -386,6 +386,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     func select(_ tab: Tab) {
         // A dialog belongs to the tab that opened it: never left over another page.
         if let dialog = pageDialog, dialog.tab !== tab { dismissPageDialog() }
+        // So does "send this form again?": answered "don't send" if its tab
+        // goes to the background (Send Again would re-post a hidden page).
+        if let shown = current, shown !== tab { dismissResubmitQuestion(for: shown) }
         siteInfoPopover?.close()
         suggestions.close()
         if isFindOpen, current !== tab { current?.findCall("return zsFind.stop();") { _ in } }

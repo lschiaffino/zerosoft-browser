@@ -229,24 +229,51 @@ final class FormTest {
             guard let t = tab else { return finish() }
             postInFront(to: second) { [self] n in
                 check(n == 1, "a second tab sends its own form once (got \(n))")
-                controller.reload(nil)
-                after(0.8) { [self] in
-                    check(sheet != nil && t.pendingResubmit != nil, "its ⌘R asks")
-                    controller.close(t)
-                    after(0.8) { [self] in
-                        check(sheet == nil, "closing the tab takes its question away")
-                        check(t.pendingResubmit == nil && !t.resubmitGate.asking, "the waiting decision was answered (cancel)")
-                        // A fresh POST to the same address counts 2: the
-                        // reload under the closed question sent nothing.
-                        controller.newTab(nil)
-                        after(0.5) { [self] in
-                            postInFront(to: second) { [self] n in
-                                check(n == 2, "nothing was sent by the closed tab (next POST is number \(n))")
-                                SelfTest.writeWindowPNG(of: controller, to: output) { [self] error in
-                                    if error == nil { print("form-test: wrote \(output.path)") }
-                                    finish()
-                                }
-                            }
+                switchWhileAsking(t) { [self] in
+                    askThenClose(t, second)
+                }
+            }
+        }
+    }
+
+    /// Another tab shown while the question is up: the question goes (Send
+    /// Again would re-post a page in the background); nothing is sent.
+    private func switchWhileAsking(_ t: Tab, then: @escaping () -> Void) {
+        controller.reload(nil)
+        after(0.8) { [self] in
+            check(sheet != nil && t.pendingResubmit != nil, "the second tab's ⌘R asks")
+            guard let first = controller.tabs.first(where: { $0 !== t }) else { return finish() }
+            controller.select(first) // a tab shortcut or a popup tab can do this
+            after(0.8) { [self] in
+                check(sheet == nil && t.pendingResubmit == nil && !t.resubmitGate.asking, "showing another tab takes the question away")
+                controller.select(t)
+                after(0.5) { [self] in
+                    count { [self] n in
+                        check(n == 1 && t.committedWasPost, "nothing was re-sent (still POST \(n))")
+                        then()
+                    }
+                }
+            }
+        }
+    }
+
+    private func askThenClose(_ t: Tab, _ second: String) {
+        controller.reload(nil)
+        after(0.8) { [self] in
+            check(sheet != nil && t.pendingResubmit != nil, "its ⌘R asks")
+            controller.close(t)
+            after(0.8) { [self] in
+                check(sheet == nil, "closing the tab takes its question away")
+                check(t.pendingResubmit == nil && !t.resubmitGate.asking, "the waiting decision was answered (cancel)")
+                // A fresh POST to the same address counts 2: the
+                // reload under the closed question sent nothing.
+                controller.newTab(nil)
+                after(0.5) { [self] in
+                    postInFront(to: second) { [self] n in
+                        check(n == 2, "nothing was sent by the closed tab (next POST is number \(n))")
+                        SelfTest.writeWindowPNG(of: controller, to: output) { [self] error in
+                            if error == nil { print("form-test: wrote \(output.path)") }
+                            finish()
                         }
                     }
                 }
