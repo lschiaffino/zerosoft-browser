@@ -77,6 +77,11 @@ final class ReorderTest {
 
     func run() {
         setvbuf(stdout, nil, _IOLBF, 0)
+        // Headless, other apps' windows sit over ours (the app is never
+        // active): the topmost of this app's windows at the point stands in.
+        BrowserWindowController.windowNumberAt = { p in
+            NSApp.orderedWindows.first { $0.isVisible && NSMouseInRect(p, $0.frame, false) }?.windowNumber ?? 0
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in
             print("reorder-test: FAIL timed out"); self?.failures += 1; self?.finish()
         }
@@ -322,6 +327,10 @@ final class ReorderTest {
 
     private func tearing() {
         let windows = { (NSApp.delegate as? AppDelegate)?.windows.count ?? 0 }
+        // A real drag starts in the front window (the click brings it there);
+        // the window left from the moves above would otherwise cover it,
+        // its strip just below this one, and take the tab.
+        controller.window?.orderFront(nil)
         guard controller.tabs.count >= 3, let t = controller.tabs.last, let b = controller.tabButtons.last else {
             check(false, "three tabs to tear from (\(controller.tabs.count))"); return shootMoved()
         }
@@ -377,7 +386,164 @@ final class ReorderTest {
             check(wc.tabs.count == 1 && windows() == before + 1 && w.isVisible, "a window's only tab doesn't tear off")
             wc.tabs.forEach { wc.close($0, remember: false) }
         }
+        intoWindow()
+    }
+
+    // MARK: Dragging a tab into another window
+
+    private var app: AppDelegate? { NSApp.delegate as? AppDelegate }
+
+    /// Screen point over `wc`'s tab button `i`, `dx` from its right edge.
+    private func onStrip(_ wc: BrowserWindowController, button i: Int, dx: CGFloat = -5) -> NSPoint? {
+        guard let w = wc.window, wc.tabButtons.indices.contains(i) else { return nil }
+        w.contentView?.layoutSubtreeIfNeeded()
+        let b = wc.tabButtons[i]
+        let r = b.convert(b.bounds, to: nil)
+        return w.convertPoint(toScreen: NSPoint(x: r.maxX + dx, y: r.midY))
+    }
+
+    /// Drags `t`'s button in `from` and lets go at a screen point.
+    private func drop(_ t: Tab, from: BrowserWindowController, atScreen p: NSPoint) {
+        guard let w = from.window, let b = from.tabButtons.compactMap({ $0 as? TabButton }).first(where: { $0.tab === t }) else {
+            check(false, "a button for the tab"); return
+        }
+        let r = b.convert(b.bounds, to: nil)
+        dragPath(t, in: from, [NSPoint(x: r.midX, y: r.midY - 10), w.convertPoint(fromScreen: p)])
+    }
+
+    private func intoWindow() {
+        guard let app, let src = controller.window, controller.tabs.count >= 2, let t = controller.tabs.last else {
+            check(false, "two tabs to move into another window (\(controller.tabs.count))"); return shootMoved()
+        }
+        // Another normal window, in front, lower and to the right: [Golf (pinned), start page].
+        let w2 = BrowserWindowController(initialURL: url(6))
+        let golf = w2.makeTab(selecting: false, restoring: Tab.Closed(index: 1, url: url(7), title: "Golf", state: nil, pinned: true))
+        app.show(w2)
+        w2.window?.setFrame(src.frame.offsetBy(dx: 120, dy: -220), display: true)
+        w2.window?.orderFront(nil)
+        into = w2
+        check(w2.tabs.first === golf && w2.tabs.count == 2, "a second window, its first tab pinned")
+        controller.select(t)
+        after(1.5) { [self] in
+            guard let wv = t.liveWebView else { check(false, "the tab to move is loaded"); return shootMoved() }
+            wv.evaluateJavaScript("window.zsInto = 7; 0") { [self] _, _ in dragInto(w2, t) }
+        }
+    }
+
+    private func dragInto(_ w2: BrowserWindowController, _ t: Tab) {
+        guard let p = onStrip(w2, button: 1) else { check(false, "the second window's strip"); return shootMoved() }
+        check(controller.dropTarget(atScreen: p, for: t) === w2, "the other window's strip under the pointer takes the tab")
+        check(controller.dropTarget(atScreen: NSPoint(x: p.x, y: p.y - 80), for: t) == nil, "its page doesn't (80 pt below the strip)")
+        controller.window?.orderFront(nil)
+        check(controller.dropTarget(atScreen: p, for: t) == nil, "nor its strip while the dragging window, in front, covers it")
+        w2.window?.orderFront(nil)
+        let ours = BrowserWindowController.windowNumberAt
+        BrowserWindowController.windowNumberAt = { _ in Int(Int32.max) } // another app's window on top
+        check(controller.dropTarget(atScreen: p, for: t) == nil, "nor while another app's window covers it")
+        BrowserWindowController.windowNumberAt = ours
+        let at = w2.insertionIndex(for: t, atScreen: p)
+        check(at == 2, "let go on the right half of its last tab: it lands last (\(at))")
+        w2.showDropMarker(at)
+        let bar = w2.dropMarker.map { w2.window?.contentView?.convert($0.frame, to: nil) ?? .zero } ?? .zero
+        let last = w2.tabButtons[1].convert(w2.tabButtons[1].bounds, to: nil)
+        check(w2.dropMarker != nil && abs(bar.midX - (last.maxX + 2)) < 2 && bar.height > 10,
+              "an insertion bar shows the place, after its last tab (\(bar), tab \(last))")
+        shootWindow(w2, suffix: "-into-marker") { [self] in
+            w2.showDropMarker(nil)
+            check(w2.dropMarker == nil, "and goes away")
+            let wv = t.liveWebView, count = controller.tabs.count
+            var lifts: [Bool] = []
+            controller.onTabLiftForTest = { tab, up in if tab === t { lifts.append(up) } }
+            let shown = w2.dropMarkerShownForTest
+            drop(t, from: controller, atScreen: p)
+            controller.onTabLiftForTest = nil
+            check(lifts == [true, false], "over the other strip the tab is lifted from its own, set down after (\(lifts))")
+            check(w2.dropMarkerShownForTest > shown, "and the other strip shows the insertion bar during the drag")
+            check(!controller.tabs.contains { $0 === t } && controller.tabs.count == count - 1 && w2.tabs.count == 3
+                  && w2.tabs.last === t && w2.current === t && wv != nil && t.liveWebView === wv,
+                  "let go there: it moves into that window, last, in front, the same page")
+            check(wv?.navigationDelegate === w2 && wv?.uiDelegate === w2, "and reports to that window")
+            check(w2.dropMarker == nil && controller.liftedTab == nil && controller.tabButtons.allSatisfy { $0.alphaValue == 1 },
+                  "no insertion bar or dimmed tab left behind")
+            check(w2.sessionWindow().tabs.count == 3 && controller.sessionWindow().tabs.count == count - 1,
+                  "the session follows")
+            check(controller.window?.isVisible == true, "the old window, with tabs left, stays open")
+            wv?.evaluateJavaScript("window.zsInto") { [self] r, _ in
+                check((r as? Int) == 7, "the page kept running: its script state is there (no reload)")
+                shootWindow(w2, suffix: "-into") { [self] in pinnedInto(w2) }
+            }
+        }
+    }
+
+    /// A pinned tab dropped among the other window's unpinned tabs joins its pinned block.
+    private func pinnedInto(_ w2: BrowserWindowController) {
+        let pin = controller.makeTab(selecting: false, restoring: Tab.Closed(index: controller.tabs.count, url: url(8), title: "Hotel",
+                                                                              state: nil, pinned: true))
+        controller.renderTabs()
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        w2.window?.orderFront(nil)
+        guard let p = onStrip(w2, button: 2) else { check(false, "the second window's strip"); return loneInto(w2) }
+        drop(pin, from: controller, atScreen: p)
+        check(w2.tabs.count == 4 && w2.tabs[1] === pin && pin.isPinned && w2.tabs[0].isPinned && !w2.tabs[2].isPinned,
+              "a pinned tab let go past the pinned block (on the third tab) joins the end of that block")
+        loneInto(w2)
+    }
+
+    /// A window's only tab moves too, and its emptied window closes (as in Chrome).
+    private func loneInto(_ w2: BrowserWindowController) {
+        guard let app else { return shootMoved() }
+        let w3 = BrowserWindowController(initialURL: nil)
+        app.show(w3)
+        w3.window?.setFrame(w2.window!.frame.offsetBy(dx: -100, dy: 60), display: true)
+        w2.window?.orderFront(nil)
+        // Synthetic events for a window just moved come back at the old
+        // place until the window server has caught up.
+        after(0.5) { [self] in
+            guard let lone = w3.tabs.first, let p = onStrip(w2, button: 0, dx: -2) else { check(false, "a one-tab window"); return shootMoved() }
+            let count = w2.tabs.count
+            drop(lone, from: w3, atScreen: p)
+            check(w2.tabs.count == count + 1 && w2.tabs[2] === lone && w2.current === lone && w3.tabs.isEmpty,
+                  "a window's only tab dragged onto another strip (on its pinned first tab) moves there, after the pinned block")
+            after(0.3) { [self] in
+                check(w3.window?.isVisible == false && !app.windows.contains { $0 === w3 }, "and its emptied window closes")
+                privateInto(w2)
+            }
+        }
+    }
+
+    /// Private windows never trade tabs (each has its own in-memory store).
+    private func privateInto(_ w2: BrowserWindowController) {
+        guard let app else { return shootMoved() }
+        let pw = BrowserWindowController(initialURL: nil, mode: .private)
+        let a = pw.makeTab(selecting: false, restoring: Tab.Closed(index: 1, url: url(4), title: "Delta", state: nil))
+        app.show(pw)
+        pw.window?.setFrame(w2.window!.frame.offsetBy(dx: -100, dy: 60), display: true)
+        pw.renderTabs()
+        w2.window?.orderFront(nil)
+        after(0.5) { [self] in privateDrop(w2, pw, a) }
+    }
+
+    private func privateDrop(_ w2: BrowserWindowController, _ pw: BrowserWindowController, _ a: Tab) {
+        guard let p = onStrip(w2, button: 0, dx: -2) else { check(false, "the second window's strip"); return shootMoved() }
+        let count = w2.tabs.count
+        check(pw.dropTarget(atScreen: p, for: a) == nil, "a private window's tab finds no drop target")
+        drop(a, from: pw, atScreen: p)
+        check(pw.tabs.count == 2 && w2.tabs.count == count && pw.tabs.contains { $0 === a }, "dragged onto a normal window: stays")
+        pw.window?.orderFront(nil)
+        guard let q = onStrip(pw, button: 0), let t = w2.tabs.last else { check(false, "the private window's strip"); return shootMoved() }
+        check(w2.dropTarget(atScreen: q, for: t) == nil, "a normal tab can't go into a private window")
+        pw.tabs.forEach { pw.close($0, remember: false) }
         shootMoved()
+    }
+
+    private var into: BrowserWindowController?
+
+    private func shootWindow(_ wc: BrowserWindowController, suffix: String, then: @escaping () -> Void) {
+        let url = URL(fileURLWithPath: output.deletingPathExtension().path + suffix + ".png")
+        SelfTest.writeWindowPNG(of: wc, to: url) { error in
+            if let error { print("reorder-test: screenshot failed \(error)") } else { print("reorder-test: wrote \(url.path)") }
+            then()
+        }
     }
 
     private var moved: BrowserWindowController?

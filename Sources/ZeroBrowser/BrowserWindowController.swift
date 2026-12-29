@@ -414,13 +414,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         }
     }
 
-    /// Takes a live tab from another window (see `detach`). Selected by
-    /// `moveToNewWindow` once the window is on screen (a queued sheet or
-    /// the hang probe needs a visible window).
-    private func adopt(_ tab: Tab) {
+    /// Takes a live tab from another window (see `detach`), at `index`
+    /// (the end by default). Selected by the mover once the window is on
+    /// screen (a queued sheet or the hang probe needs a visible window).
+    private func adopt(_ tab: Tab, at index: Int? = nil) {
         tab.retarget(webViewDelegates)
         wire(tab)
-        tabs.append(tab)
+        tabs.insert(tab, at: min(max(index ?? tabs.count, 0), tabs.count))
     }
 
     /// Takes the tab out of this window with its page still running, for
@@ -428,8 +428,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// (page dialogs, permission and form questions are all sheets), not a
     /// pop-up its page is closing. Anything else this window keeps for it
     /// (find, site info, suggestions, a print in flight) ends here.
-    func detach(_ tab: Tab) -> Bool {
-        guard tabs.count > 1, window?.attachedSheet == nil, !tab.closing,
+    /// `leavingEmpty`: the last tab may go too (the caller closes the window).
+    func detach(_ tab: Tab, leavingEmpty: Bool = false) -> Bool {
+        guard tabs.count > 1 || leavingEmpty, window?.attachedSheet == nil, !tab.closing,
               let i = tabs.firstIndex(where: { $0 === tab }) else { return false }
         tab.markActive()
         dismissPageDialog(for: tab)
@@ -446,7 +447,39 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         tab.onFindRects = nil
         guard tab === current else { renderTabs(); return true }
         current = nil
+        if tabs.isEmpty { renderTabs(); return true }
         select(tabs[min(i, tabs.count - 1)])
+        return true
+    }
+
+    /// Whether the tab can go into `other`, a window already open (see
+    /// `TabReorder.canMoveToWindow`): a window's only tab may go too.
+    func canMove(_ tab: Tab, to other: BrowserWindowController) -> Bool {
+        tabs.contains { $0 === tab } && other.window != nil
+            && TabReorder.canMoveToWindow(from: mode, to: other.mode, sameWindow: other === self,
+                                          sheetShown: window?.attachedSheet != nil,
+                                          targetSheetShown: other.window?.attachedSheet != nil, closing: tab.closing)
+    }
+
+    /// Moves a live tab into another open window (dropped on its strip, or
+    /// from the tab menu), at `index` among its tabs (the end by default;
+    /// kept out of or inside the pinned block as the tab is). The page keeps
+    /// running, pinned and muted as it was; it becomes that window's front
+    /// tab and that window comes to the front. Moving a window's only tab
+    /// closes the emptied window, as in Chrome.
+    @discardableResult
+    func move(_ tab: Tab, to other: BrowserWindowController, at index: Int? = nil) -> Bool {
+        guard canMove(tab, to: other) else { NSSound.beep(); return false }
+        let wasOnly = tabs.count == 1
+        guard detach(tab, leavingEmpty: wasOnly) else { NSSound.beep(); return false }
+        let at = TabReorder.insertionIndex(proposed: index ?? other.tabs.count, pinned: other.tabs.map(\.isPinned),
+                                           isPinned: tab.isPinned)
+        other.adopt(tab, at: at)
+        if other.window?.isMiniaturized == true { other.window?.deminiaturize(nil) }
+        other.window?.makeKeyAndOrderFront(nil)
+        other.select(tab)
+        other.announcePlace(of: tab)
+        if wasOnly { window?.close() }
         return true
     }
 
@@ -577,6 +610,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     var tabDragMovesForTest = 0
     /// A tab being dragged off the strip (drawn dimmed until let go).
     weak var liftedTab: Tab?
+    /// The insertion bar shown in this strip while another window's tab is
+    /// dragged over it.
+    var dropMarker: NSView?
+    /// Test aid (--reorder-test): times the insertion bar was placed.
+    var dropMarkerShownForTest = 0
     /// Test aid (--reorder-test): called when a dragged tab is lifted or set down.
     var onTabLiftForTest: ((Tab, Bool) -> Void)?
 

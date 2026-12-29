@@ -120,6 +120,56 @@ import Testing
         #expect(!TabReorder.canMoveToNewWindow(mode: .normal, tabCount: 3, sheetShown: false, closing: true), "a pop-up being closed")
     }
 
+    @Test func moveToAnotherWindowOnlyBetweenNormalWindows() {
+        #expect(TabReorder.canMoveToWindow(from: .normal, to: .normal, sameWindow: false, sheetShown: false,
+                                           targetSheetShown: false, closing: false))
+        #expect(!TabReorder.canMoveToWindow(from: .private, to: .normal, sameWindow: false, sheetShown: false,
+                                            targetSheetShown: false, closing: false), "out of a private window")
+        #expect(!TabReorder.canMoveToWindow(from: .normal, to: .private, sameWindow: false, sheetShown: false,
+                                            targetSheetShown: false, closing: false), "into a private window")
+        #expect(!TabReorder.canMoveToWindow(from: .private, to: .private, sameWindow: false, sheetShown: false,
+                                            targetSheetShown: false, closing: false), "between private windows (separate stores)")
+        #expect(!TabReorder.canMoveToWindow(from: .normal, to: .normal, sameWindow: true, sheetShown: false,
+                                            targetSheetShown: false, closing: false), "the same window")
+        #expect(!TabReorder.canMoveToWindow(from: .normal, to: .normal, sameWindow: false, sheetShown: true,
+                                            targetSheetShown: false, closing: false), "a sheet in the source")
+        #expect(!TabReorder.canMoveToWindow(from: .normal, to: .normal, sameWindow: false, sheetShown: false,
+                                            targetSheetShown: true, closing: false), "a sheet in the target")
+        #expect(!TabReorder.canMoveToWindow(from: .normal, to: .normal, sameWindow: false, sheetShown: false,
+                                            targetSheetShown: false, closing: true), "a pop-up being closed")
+    }
+
+    @Test func dropsOnlyOnOrNearTheStrip() {
+        #expect(TabReorder.isOverStrip(pointerY: 800, stripMinY: 790, stripMaxY: 810))
+        #expect(TabReorder.isOverStrip(pointerY: 790 - TabReorder.dropSlop, stripMinY: 790, stripMaxY: 810))
+        #expect(TabReorder.isOverStrip(pointerY: 810 + TabReorder.dropSlop, stripMinY: 790, stripMaxY: 810))
+        #expect(!TabReorder.isOverStrip(pointerY: 790 - TabReorder.dropSlop - 1, stripMinY: 790, stripMaxY: 810), "over the page")
+        #expect(!TabReorder.isOverStrip(pointerY: 811 + TabReorder.dropSlop, stripMinY: 790, stripMaxY: 810), "above the strip")
+    }
+
+    @Test func insertionKeepsThePinnedBlock() {
+        // p: two pinned, three not.
+        #expect(TabReorder.insertionIndex(proposed: 0, pinned: p, isPinned: false) == 2, "never into the pinned block")
+        #expect(TabReorder.insertionIndex(proposed: 3, pinned: p, isPinned: false) == 3)
+        #expect(TabReorder.insertionIndex(proposed: 9, pinned: p, isPinned: false) == 5, "at most the end")
+        #expect(TabReorder.insertionIndex(proposed: 4, pinned: p, isPinned: true) == 2, "a pinned tab ends the block at most")
+        #expect(TabReorder.insertionIndex(proposed: -3, pinned: p, isPinned: true) == 0)
+        #expect(TabReorder.insertionIndex(proposed: 0, pinned: [], isPinned: false) == 0, "an empty strip")
+        #expect(TabReorder.insertionIndex(proposed: 0, pinned: [], isPinned: true) == 0)
+    }
+
+    @Test func insertionFollowsThePointer() {
+        let frames: [(minX: Double, maxX: Double)] = [(0, 40), (44, 84), (88, 188), (192, 292), (296, 396)]
+        #expect(TabReorder.insertionIndex(pointerX: 137, frames: frames, pinned: p, isPinned: false) == 2, "left half of the first unpinned tab")
+        #expect(TabReorder.insertionIndex(pointerX: 139, frames: frames, pinned: p, isPinned: false) == 3, "past its middle")
+        #expect(TabReorder.insertionIndex(pointerX: 999, frames: frames, pinned: p, isPinned: false) == 5)
+        #expect(TabReorder.insertionIndex(pointerX: 10, frames: frames, pinned: p, isPinned: false) == 2, "over a pinned tab: after the block")
+        #expect(TabReorder.insertionIndex(pointerX: 30, frames: frames, pinned: p, isPinned: true) == 1)
+        #expect(TabReorder.insertionIndex(pointerX: 999, frames: frames, pinned: p, isPinned: true) == 2)
+        #expect(TabReorder.insertionIndex(pointerX: 10, frames: Array(frames.prefix(2)), pinned: p, isPinned: false) == 5,
+                "frames that don't match: the end")
+    }
+
     @Test func movedReordersAndIgnoresBadIndices() {
         #expect(TabReorder.moved([0, 1, 2, 3], from: 0, to: 2) == [1, 2, 0, 3])
         #expect(TabReorder.moved([0, 1, 2, 3], from: 3, to: 0) == [3, 0, 1, 2])

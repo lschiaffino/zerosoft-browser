@@ -42,6 +42,11 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   go: it opens in its own window there, with its tab under the pointer,
   kept on screen and below the menu bar. Back onto the strip or Escape and
   it stays.
+- Drag a tab onto another window's tab strip: a bar shows where it will
+  land, and when you let go the same live page moves into that window, in
+  front (a pinned tab joins that window's pinned block). A window's only
+  tab moves too, and its emptied window closes, so dragging merges two
+  windows. Private windows neither send nor take tabs.
 - Sound: a tab playing audio shows a speaker, in the tab strip and in the
   address bar. Click the speaker, or right-click the tab ▸ Mute Tab, to
   silence that one tab (Chrome only mutes a whole site). The mute stays when
@@ -423,7 +428,7 @@ python3 -I scripts/serve-test-pages.py Tests/AudioPages 8805   # in another term
 .build/debug/ZeroBrowser --audio-test out.png http://127.0.0.1:8805/index.html   # tab sound: speaker on tab and address bar, mute by click and tab menu, page can't unmute, kept across sites, sleep, ⌘⇧T and its pop-ups (plays a very quiet tone)
 python3 -I scripts/serve-test-pages.py Tests/PinPages 8806   # in another terminal (::1 too: links to localhost)
 .build/debug/ZeroBrowser --pin-test out.png http://127.0.0.1:8806/other.html   # pin/unpin from the tab menu, block order, new tabs and Duplicate after it, Close Other / to the Right keep pinned, ⌘⇧T, session keep and reorder, no sleep; links from a pinned tab: real clicks to another site open a tab (as the page's link, muted, within the pop-up budget), same site / script clicks / unpinned tabs stay
-.build/debug/ZeroBrowser --reorder-test out.png http://127.0.0.1:8806/other.html   # same server: Move Tab Left/Right and ⌃⇧PageUp/PageDown (greyed out at the edges, no wrapping), drags through the tab's own tracking loop (live move, shown on mouse down, a wobble is a click, Escape puts it back), pinned block kept both ways, restored session keeps the order; Move Tab to New Window: same web view and script state, delegates retargeted (also after sleep), strip/title/session follow, pin and mute kept, greyed out for a lone tab and in private windows; tearing off: 30 pt below the strip still reorders, off-and-back and Escape stay, lifted (dimmed) while away, let go far below opens its own window with the tab under the pointer and fully on screen, a lone tab doesn't tear off
+.build/debug/ZeroBrowser --reorder-test out.png http://127.0.0.1:8806/other.html   # same server: Move Tab Left/Right and ⌃⇧PageUp/PageDown (greyed out at the edges, no wrapping), drags through the tab's own tracking loop (live move, shown on mouse down, a wobble is a click, Escape puts it back), pinned block kept both ways, restored session keeps the order; Move Tab to New Window: same web view and script state, delegates retargeted (also after sleep), strip/title/session follow, pin and mute kept, greyed out for a lone tab and in private windows; tearing off: 30 pt below the strip still reorders, off-and-back and Escape stay, lifted (dimmed) while away, let go far below opens its own window with the tab under the pointer and fully on screen, a lone tab doesn't tear off; into another window: its strip (not its page) is the drop target, an insertion bar shows the place, the same page lands there in front (script state kept, delegates moved, session follows), a pinned tab joins the pinned block, a window's only tab moves and its window closes, private windows neither send nor take tabs
 python3 -I scripts/serve-test-pages.py Tests/PrintPages 8799   # in another terminal
 .build/debug/ZeroBrowser --print-dir /tmp/pdf --print-test out.png http://127.0.0.1:8799/index.html   # ⌘P / Export as PDF…: safe name, clean tab/window title, paginated PDF, print CSS, Print backgrounds off/on, no address printed, greyed out when crashed or under a sheet, window.print(): sheet, prints the page, cooldown, cap of 3
 ```
