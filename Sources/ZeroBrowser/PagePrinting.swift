@@ -73,7 +73,7 @@ extension BrowserWindowController {
                           completionHandler: @escaping () -> Void) {
         let now = ProcessInfo.processInfo.systemUptime
         guard let tab = tabs.first(where: { $0.liveWebView === webView }), let window,
-              tab.printGate.allows(isFrontTab: tab === current && window.isVisible,
+              tab.printGate.allows(isFrontTab: tab === current && window.isVisible && !window.isMiniaturized && !NSApp.isHidden,
                                    busy: window.attachedSheet != nil || pageDialog != nil,
                                    silenced: tab.dialogGate.silenced, now: now),
               let wv = printableWebView, wv === webView else {
@@ -96,11 +96,32 @@ extension BrowserWindowController {
         op.runModal(for: window, delegate: self, didRun: #selector(pagePrintDidRun(_:success:contextInfo:)), contextInfo: nil)
     }
 
+    /// AppKit may call this off the main thread (a print with no panel).
     @objc func pagePrintDidRun(_ op: NSPrintOperation, success: Bool, contextInfo: UnsafeMutableRawPointer?) {
-        guard let waiting = pagePrintsWaiting.removeValue(forKey: ObjectIdentifier(op)) else { return }
+        let key = ObjectIdentifier(op)
+        DispatchQueue.main.async { [weak self] in self?.answerPagePrint(key) }
+    }
+
+    /// The page gets its answer once, and its tab's gate records the close.
+    private func answerPagePrint(_ key: ObjectIdentifier) {
+        guard let waiting = pagePrintsWaiting.removeValue(forKey: key) else { return }
         waiting.tab?.printGate.didClose(now: ProcessInfo.processInfo.systemUptime)
         waiting.done()
     }
+
+    /// A tab (or, with nil, the whole window) going away while its page
+    /// waits in print(): the page gets its answer now and the sheet goes.
+    /// WebKit requires the answer; AppKit may not report a sheet ended by
+    /// a closing window.
+    func endPagePrints(for tab: Tab?) {
+        let keys = pagePrintsWaiting.filter { tab == nil || $0.value.tab === tab || $0.value.tab == nil }.map(\.key)
+        guard !keys.isEmpty else { return }
+        keys.forEach(answerPagePrint)
+        if let window, let sheet = window.attachedSheet, !(sheet is NSSavePanel) { window.endSheet(sheet, returnCode: .cancel) }
+    }
+
+    /// The page in `tab` is waiting inside print() (not hung).
+    func isWaitingInPrint(_ tab: Tab) -> Bool { pagePrintsWaiting.values.contains { $0.tab === tab } }
 
     @objc func exportPDF(_ sender: Any?) {
         guard printableWebView != nil, let window, let tab = current else { NSSound.beep(); return }

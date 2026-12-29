@@ -326,7 +326,7 @@ final class PrintTest {
                         check(printSheet == nil && n == shown + 2,
                               "past \(PagePrintGate.maxPerPage) sheets, print() returns at once with no sheet (returned \(n))")
                         check(enabled("Print…"), "⌘P still works for the user")
-                        finish()
+                        backgroundPrint()
                     }
                 }
             }
@@ -334,6 +334,45 @@ final class PrintTest {
     }
 
     private func after(_ s: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + s, execute: f) }
+
+    /// A page in a background tab gets no sheet; print() returns at once.
+    /// Then, in front, a tab closed under its print sheet: the page gets
+    /// its answer, the sheet goes, nothing is left waiting.
+    private func backgroundPrint() {
+        controller.newTab(nil)
+        guard let b = controller.current else { return finish() }
+        controller.onFinishLoad = { [self] loaded in
+            guard loaded === b else { return }
+            controller.onFinishLoad = nil
+            after(0.5) { [self] in
+                controller.newTab(nil) // b goes to the background, with a fresh gate (typed load)
+                after(0.5) { [self] in
+                    b.liveWebView?.evaluateJavaScript("setTimeout(() => { print(); window.zpReturned = 1 }, 0); 0")
+                    after(1.5) { [self] in
+                        b.liveWebView?.evaluateJavaScript("window.zpReturned || 0") { [self] v, _ in
+                            check(printSheet == nil && (v as? Int) == 1, "a background tab's print() gets no sheet and returns")
+                            controller.select(b)
+                            after(0.5) { [self] in closeUnderPrint(b) }
+                        }
+                    }
+                }
+            }
+        }
+        controller.open(page, typed: true)
+    }
+
+    private func closeUnderPrint(_ b: Tab) {
+        b.liveWebView?.evaluateJavaScript("setTimeout(() => print(), 0); 0")
+        after(1.5) { [self] in
+            check(printSheet != nil && controller.isWaitingInPrint(b), "in front, its print() opens the sheet")
+            controller.close(b)
+            after(1.0) { [self] in
+                check(controller.window?.attachedSheet == nil && controller.pagePrintsWaiting.isEmpty,
+                      "closing the tab under its print sheet answers the page and takes the sheet away")
+                finish()
+            }
+        }
+    }
 
     private func finish() {
         print("print-test: \(failures == 0 ? "ALL PASS" : "\(failures) FAILED")")

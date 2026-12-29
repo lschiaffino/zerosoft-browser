@@ -170,7 +170,8 @@ extension BrowserWindowController {
                 // A page waiting for you to answer its alert/confirm (shown,
                 // or held back by dialog pacing) isn't hung: WebKit pauses its
                 // own check then too.
-                guard c.pageDialog?.tab !== tab, tab.pendingSuppressedCount == 0 else { return }
+                // Same for a page waiting inside window.print() for the sheet.
+                guard c.pageDialog?.tab !== tab, tab.pendingSuppressedCount == 0, !c.isWaitingInPrint(tab) else { return }
                 tab.unresponsive.probeTimedOut(now: Self.uptime)
                 if tab === c.current { c.syncUnresponsiveBar() }
             }

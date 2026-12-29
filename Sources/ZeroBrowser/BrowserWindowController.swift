@@ -526,6 +526,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         // Its "send the form again?" question goes with it (the page can
         // close its own tab while the sheet is up); the answer is cancel.
         dismissResubmitQuestion(for: tab)
+        endPagePrints(for: tab)
         tab.closeOutDialogs(otherTabPIDs: otherTabPIDs(excluding: tab))
         tab.liveWebView?.removeFromSuperview()
         tabs.remove(at: i)
@@ -1487,6 +1488,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         // save at once without it, so a window closed on purpose stays closed.
         if isLastWindow { session.saveNow() }
         dismissPageDialog()
+        endPagePrints(for: nil)
         tabs.forEach { $0.closeOutDialogs(otherTabPIDs: otherTabPIDs(excluding: $0)); $0.liveWebView?.removeFromSuperview() }
         tabs.removeAll()
         current = nil
