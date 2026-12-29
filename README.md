@@ -367,8 +367,9 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   [EasyList](https://easylist.to) (ads), bundled as text with their license
   header (GPLv3 / CC BY-SA 3.0), compiled to `WKContentRuleList` (runs inside
   WebKit; first page load waits for the rules). Each list is its own
-  compiled list (WebKit's 150k-rule limit is per list, and one list's `@@`
-  exceptions never let through what another blocks). Their network
+  compiled list (WebKit's 150k-rule limit is per list) and carries the
+  other's `@@` exceptions, since, as in Adblock Plus, the two fix each
+  other's over-blocking. Their network
   filters are converted in the app (`BrowserCore/FilterList.swift`) the first
   time it runs with a new list file, off the main thread, and the
   compiled list is reused on later launches (one that fails to compile isn't
@@ -377,8 +378,10 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   alone, which WebKit only has together with fetch, element hiding) are
   skipped, and like Adblock Plus a rule never blocks the page itself. Known
   gaps: a filter without types doesn't block frames (WebKit's third-party
-  cookie blocking still applies there), and `$domain=`/`$third-party` are
-  judged against the top page, not the frame. `scripts/update-filter-lists.sh` refreshes the bundled lists;
+  cookie blocking still applies there), and `$domain=`/`$third-party` on
+  block rules are judged against the top page, not the frame (an
+  exception's `$domain=` also covers frames on those sites, such as a video
+  player's ad frame). `scripts/update-filter-lists.sh` refreshes the bundled lists;
   nothing is downloaded at run time. Site Info (the
   lock or ⓘ in the address bar) says how many trackers and ads it blocked on
   the page, and **Turn Off Blocking for This Site** lets a page that breaks

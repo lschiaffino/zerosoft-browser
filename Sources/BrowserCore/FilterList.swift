@@ -19,10 +19,16 @@ import Foundation
 /// navigation, such as a click through a tracking link): rules without types
 /// apply to subresources, and `subdocument` only to frames. Exceptions (`@@`)
 /// become `ignore-previous-rules` and are emitted after every block rule, so
-/// they win as they do in the list.
+/// they win as they do in the list. Like Adblock Plus, exceptions reach
+/// across lists: `convert(_:sharingExceptionsOf:)` appends the other lists'
+/// (EasyPrivacy and EasyList fix each other's over-blocking that way, and
+/// each is its own compiled list). An exception with `$domain=` also gets a
+/// frame form (`if-frame-url`): Adblock Plus judges `domain=` by the
+/// document that makes the request, and some exceptions name a frame that
+/// is never the top page (`domain=imasdk.googleapis.com`, a video player).
 public enum FilterList {
     /// Bump when the conversion changes, so a cached compiled list is rebuilt.
-    public static let converterVersion = 3
+    public static let converterVersion = 4
 
     /// WebKit refuses a list with more rules than this.
     public static let maxRules = 150_000
@@ -79,6 +85,18 @@ public enum FilterList {
 
     public static func digest(_ text: String) -> String { digest(Data(text.utf8)) }
 
+    /// The digest of several files together (a list and the lists whose
+    /// exceptions it takes), hashed one after the other without copying
+    /// them into one buffer.
+    public static func digest(_ parts: [Data]) -> String {
+        var hasher = SHA256()
+        for (i, part) in parts.enumerated() {
+            if i > 0 { hasher.update(data: Data([0])) }
+            hasher.update(data: part)
+        }
+        return hasher.finalize().prefix(6).map { String(format: "%02x", $0) }.joined()
+    }
+
     /// `base` plus the rule count: what the list is compiled under.
     public static func storeIdentifier(base: String, ruleCount: Int) -> String { "\(base)-\(ruleCount)" }
 
@@ -113,6 +131,32 @@ public enum FilterList {
             }
         }
         return Result(rules: blocks + exceptions, skipped: skipped, version: version)
+    }
+
+    /// `text` converted, with the exceptions of the `shared` lists after its
+    /// own: exceptions only ever let more through.
+    public static func convert(_ text: String, sharingExceptionsOf shared: [String]) -> Result {
+        var result = convert(text)
+        for other in shared { result.rules += exceptions(other) }
+        return result
+    }
+
+    /// The converted `@@` filters of a list.
+    static func exceptions(_ text: String) -> [[String: Any]] {
+        var rules: [[String: Any]] = []
+        text.enumerateLines { raw, _ in
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            guard line.hasPrefix("@@"), !isCosmetic(line), let converted = convertLine(line), converted.isException else { return }
+            rules += converted.rules
+        }
+        return rules
+    }
+
+    /// `*example.com` (an if-domain entry) as an if-frame-url regex: a frame
+    /// on that site or a subdomain.
+    static func frameURL(_ domain: String) -> String {
+        let host = domain.hasPrefix("*") ? String(domain.dropFirst()) : domain
+        return "^[^:]+://+([^/]+\\.)?" + host.replacingOccurrences(of: ".", with: "\\.") + "[:/]"
     }
 
     static func isCosmetic(_ line: String) -> Bool {
@@ -217,6 +261,17 @@ public enum FilterList {
             t["load-context"] = ["child-frame"]
             rules.append(["trigger": t, "action": action])
         }
+        }
+        // An exception for some sites also applies in frames on them.
+        if isException, let domains = trigger["if-domain"] as? [String] {
+            rules += rules.map { rule in
+                var r = rule
+                var t = rule["trigger"] as? [String: Any] ?? [:]
+                t["if-domain"] = nil
+                t["if-frame-url"] = domains.map(frameURL)
+                r["trigger"] = t
+                return r
+            }
         }
         // Only negated types that cancel everything (`$~script,~image,…`).
         return rules.isEmpty ? nil : (rules, isException)
