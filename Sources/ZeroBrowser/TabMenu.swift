@@ -14,7 +14,7 @@ final class TabButton: NSButton {
 }
 
 extension BrowserWindowController {
-    /// Reload Tab, Duplicate Tab, Close Tab, Close Other Tabs, Close Tabs to
+    /// Reload Tab, Duplicate Tab, Mute / Unmute Tab, Close Tab, Close Other Tabs, Close Tabs to
     /// the Right. Built when shown, so it always matches the strip.
     func tabMenu(for tab: Tab) -> NSMenu {
         let menu = NSMenu(title: "Tab")
@@ -28,6 +28,7 @@ extension BrowserWindowController {
         }
         add("Reload Tab", #selector(tabMenuReload(_:)))
         add("Duplicate Tab", #selector(tabMenuDuplicate(_:)))
+        add(tab.audio.menuTitle, #selector(tabMenuToggleMute(_:)))
         menu.addItem(.separator())
         add("Close Tab", #selector(tabMenuClose(_:)))
         add("Close Other Tabs", #selector(tabMenuCloseOthers(_:)), enabled: tabs.count > 1)

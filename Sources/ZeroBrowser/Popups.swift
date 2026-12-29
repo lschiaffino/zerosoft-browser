@@ -62,6 +62,7 @@ extension BrowserWindowController {
                 let tab = makeTab(selecting: foreground, at: index)
                 tab.openedByPage = true
                 tab.openerHost = frameHost
+                if opener.isMuted { tab.setMuted(true) } // a page can't escape its mute through a new window
                 tab.load(url)
             }
             return nil
@@ -69,6 +70,7 @@ extension BrowserWindowController {
         let tab = makeTab(selecting: foreground, at: index, popup: configuration)
         tab.openedByPage = true
         tab.opener = opener
+        if opener.isMuted { tab.setMuted(true) } // a page can't escape its mute through a new window
         tab.openerSiteAtOpen = site
         // window.open popups talk to their opener (OAuth): both stay awake
         // for a while. Links (implicit noopener) don't keep anyone awake.
