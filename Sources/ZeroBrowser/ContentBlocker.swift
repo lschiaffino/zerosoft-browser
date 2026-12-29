@@ -32,6 +32,18 @@ final class ContentBlocker {
     /// the other lists' exceptions appended: as in Adblock Plus, a `@@` in
     /// one list lets through what another blocks.
     static let filterLists = ["easyprivacy", "easylist"]
+    /// Lists whose element hiding (`##`, `CosmeticFilters`) is compiled
+    /// too: the site-specific part as `<name>-hiding`, the generic part as
+    /// `<name>-generic` when `genericHiding` is on. Lists apart, so their
+    /// ignore-previous-rules (`$generichide`, `$elemhide`) never reach the
+    /// network rules.
+    static let hidingLists = ["easylist"]
+    /// Generic element hiding puts ~13,600 selectors into every page's style
+    /// sheets: about +2 MB per page process measured (+13% with 1 tab,
+    /// +15% with 5), over the 5% memory bar, so it's off unless the
+    /// `contentBlocker.genericHiding` default is set (or a test asks).
+    /// Site-specific hiding only reaches its own sites' pages.
+    var genericHiding = UserDefaults.standard.bool(forKey: "contentBlocker.genericHiding")
     /// Prefix of the compiled filter lists' identifiers in the store.
     static let filterPrefix = "zerosoft-filter-"
     /// A list that didn't compile is not tried again on every launch (each
@@ -55,8 +67,15 @@ final class ContentBlocker {
 
     func prepare() {
         let filters = skipFilterLists ? [] : Self.filterLists
-        remaining = 1 + filters.count
+        let parts: [CosmeticFilters.Part] = genericHiding ? [.siteSpecific, .generic] : [.siteSpecific]
+        let hiding = skipFilterLists ? [] : Self.hidingLists.flatMap { name in parts.map { (name, $0) } }
+        remaining = 1 + filters.count + hiding.count
+        // A generic list compiled while the default was on isn't kept.
+        if !genericHiding {
+            for name in Self.hidingLists { removeStale(name: name + "-generic", keeping: "") }
+        }
         for name in filters { prepareFilterList(name) }
+        for (name, part) in hiding { prepareFilterList(name, hiding: part) }
         if skipStarter { return listDone() }
         guard let url = AppResources.url(forResource: "blocklist", withExtension: "json"),
               let json = try? String(contentsOf: url, encoding: .utf8) else {
@@ -83,11 +102,13 @@ final class ContentBlocker {
     /// whose exceptions it takes; converts and
     /// compiles it (off the main thread) only when it isn't in the store
     /// yet, then drops older versions of it.
-    private func prepareFilterList(_ name: String) {
-        guard let url = AppResources.url(forResource: name, withExtension: "txt") else {
-            NSLog("content blocker: \(name).txt missing"); return listDone()
+    private func prepareFilterList(_ file: String, hiding: CosmeticFilters.Part? = nil) {
+        let name = hiding.map { file + ($0 == .generic ? "-generic" : "-hiding") } ?? file
+        guard let url = AppResources.url(forResource: file, withExtension: "txt") else {
+            NSLog("content blocker: \(file).txt missing"); return listDone()
         }
-        let peerURLs = Self.filterLists.filter { $0 != name }.compactMap { AppResources.url(forResource: $0, withExtension: "txt") }
+        // Element hiding takes no other list's exceptions.
+        let peerURLs = hiding != nil ? [] : Self.filterLists.filter { $0 != file }.compactMap { AppResources.url(forResource: $0, withExtension: "txt") }
         DispatchQueue.global(qos: .userInitiated).async {
             // Mapped, not read: on a launch that finds the compiled list,
             // the files are only hashed, and mapped pages aren't kept as
@@ -95,7 +116,9 @@ final class ContentBlocker {
             let data = (try? Data(contentsOf: url, options: .alwaysMapped)) ?? Data()
             let peers = peerURLs.map { (try? Data(contentsOf: $0, options: .alwaysMapped)) ?? Data() }
             // A new version of any of them is a new list.
-            let identifier = FilterList.storeBase(prefix: Self.filterPrefix, name: name, version: FilterList.digest([data] + peers))
+            // The hiding converter has its own version, in the identifier.
+            let version = (hiding.map { "h\(CosmeticFilters.converterVersion)\($0.rawValue)" } ?? "") + FilterList.digest([data] + peers)
+            let identifier = FilterList.storeBase(prefix: Self.filterPrefix, name: name, version: version)
             DispatchQueue.main.async {
                 let failed = UserDefaults.standard.stringArray(forKey: Self.failedKey) ?? []
                 if data.isEmpty || failed.contains(Self.failureKey(identifier)) {
@@ -104,10 +127,10 @@ final class ContentBlocker {
                 }
                 self.store.getAvailableContentRuleListIdentifiers { ids in
                     guard let found = ids?.first(where: { FilterList.ruleCount($0, base: identifier) != nil }) else {
-                        return self.convertAndCompile(name, data: data, peers: peers, identifier: identifier)
+                        return self.convertAndCompile(name, hiding: hiding, data: data, peers: peers, identifier: identifier)
                     }
                     self.store.lookUpContentRuleList(forIdentifier: found) { cached, _ in
-                        guard let cached else { return self.convertAndCompile(name, data: data, peers: peers, identifier: identifier) }
+                        guard let cached else { return self.convertAndCompile(name, hiding: hiding, data: data, peers: peers, identifier: identifier) }
                         self.filterRuleLists.append(cached)
                         self.filterInfo[name] = (FilterList.ruleCount(found, base: identifier) ?? 0, nil)
                         self.listDone()
@@ -117,12 +140,17 @@ final class ContentBlocker {
         }
     }
 
-    private func convertAndCompile(_ name: String, data: Data, peers: [Data], identifier: String) {
+    private func convertAndCompile(_ name: String, hiding: CosmeticFilters.Part?, data: Data, peers: [Data], identifier: String) {
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = FilterList.convert(String(decoding: data, as: UTF8.self),
-                                            sharingExceptionsOf: peers.map { String(decoding: $0, as: UTF8.self) })
-            let json = result.json()
-            let count = result.rules.count
+            let text = String(decoding: data, as: UTF8.self)
+            let json: String?, count: Int, skipped: Int
+            if let hiding {
+                let result = CosmeticFilters.convert(text, part: hiding)
+                (json, count, skipped) = (result.json(), result.rules.count, result.skipped)
+            } else {
+                let result = FilterList.convert(text, sharingExceptionsOf: peers.map { String(decoding: $0, as: UTF8.self) })
+                (json, count, skipped) = (result.json(), result.rules.count, result.skipped)
+            }
             DispatchQueue.main.async {
                 guard let json, count > 0 else {
                     NSLog("content blocker: \(name) converted to nothing"); return self.listDone()
@@ -134,8 +162,8 @@ final class ContentBlocker {
                 self.store.compileContentRuleList(forIdentifier: id, encodedContentRuleList: json) { list, error in
                     if let list {
                         self.filterRuleLists.append(list)
-                        self.filterInfo[name] = (count, result.skipped)
-                        print("content blocker: \(name) compiled, \(count) rules (\(result.skipped) filters skipped) in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
+                        self.filterInfo[name] = (count, skipped)
+                        print("content blocker: \(name) compiled, \(count) rules (\(skipped) filters skipped) in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
                         self.removeStale(name: name, keeping: id)
                     } else {
                         NSLog("content blocker \(name): \(error?.localizedDescription ?? "no list")")

@@ -376,7 +376,20 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   retried until the file changes); filters WebKit can't express the same way
   (regexes, `redirect`, `csp`, mixed `$domain=`, `ping`/`websocket`/`other`
   alone, which WebKit only has together with fetch, element hiding) are
-  skipped, and like Adblock Plus a rule never blocks the page itself. Known
+  skipped, and like Adblock Plus a rule never blocks the page itself.
+  EasyList's element hiding (`##`, so a blocked ad doesn't leave an empty
+  box) becomes WebKit `css-display-none` rules in a compiled list of its
+  own (`BrowserCore/CosmeticFilters.swift`, one rule per selector). The
+  site-specific part (about 10k selectors, each only on its sites) is on;
+  the generic part (`##sel`, about 13.6k selectors put into every page's
+  style sheets, +13% memory with 1 tab and +15% with 5) is off unless the
+  `contentBlocker.genericHiding` default is set. Hiding applies to the
+  page, not to frames in it (WebKit would judge a frame's site conditions
+  by the top page and hide more than the list says). `#@#`,
+  `$generichide`, `$elemhide` exceptions are kept (EasyList turns generic
+  hiding off on local addresses itself), procedural filters (`#?#`,
+  `:has-text`, scriptlets) are skipped, and an exception that can't be
+  said drops its selector everywhere, so it hides less, never more. Known
   gaps: a filter without types doesn't block frames (WebKit's third-party
   cookie blocking still applies there), and `$domain=`/`$third-party` on
   block rules are judged against the top page, not the frame (an
@@ -463,7 +476,7 @@ python3 -I scripts/serve-test-pages.py Tests/PrivatePages 8791   # in another te
 python3 -I scripts/serve-test-pages.py Tests/FormPages 8803   # in another terminal (answers a POST with the count of POSTs to that path)
 .build/debug/ZeroBrowser --form-test out.png http://127.0.0.1:8803/index.html   # sending a form again: ⌘R/Back ask (Return/Escape cancel), Send Again sends once, a page can't re-send or loop the question, navigating, crashing, switching or closing the tab takes it away
 python3 -I scripts/serve-test-pages.py Tests/AudioPages 8805   # in another terminal (::1 too: the cross-site step uses localhost)
-.build/debug/ZeroBrowser --blocking-test out.png http://127.0.0.1:8807/index.html   # serve Tests/BlockingPages (localhost must reach it): a test rule blocks localhost's tracker.js and the bundled EasyPrivacy and EasyList (compiled, over 40k rules each) block the page's own /adobe-analytics.js and /jquery.popunder.js (and let them run with blocking off); Site Info counts the blocked script, image and frame load; Turn Off reloads and lets the page and its frames load it; another site, and the excepted site embedded in it, stay blocked; back and a new tab stay unblocked; a private window starts blocked and its exception stays there; Turn On blocks again; View ▸ Reload Without Blocking unblocks this page once (greyed out while unblocked) and ⌘R blocks again
+.build/debug/ZeroBrowser --blocking-test out.png http://127.0.0.1:8807/index.html   # serve Tests/BlockingPages (localhost must reach it): a test rule blocks localhost's tracker.js and the bundled EasyPrivacy and EasyList (compiled, over 40k rules each) block the page's own /adobe-analytics.js and /jquery.popunder.js (and let them run with blocking off); Site Info counts the blocked script, image and frame load; Turn Off reloads and lets the page and its frames load it; another site, and the excepted site embedded in it, stay blocked; back and a new tab stay unblocked; a private window starts blocked and its exception stays there; Turn On blocks again; View ▸ Reload Without Blocking unblocks this page once (greyed out while unblocked) and ⌘R blocks again; EasyList's element hiding leaves the page's `.ad--300x250` box on 127.0.0.1 (EasyList's own exception for local addresses), hides it on `[::1]`, and Turn Off there shows it
 .build/debug/ZeroBrowser --audio-test out.png http://127.0.0.1:8805/index.html   # tab sound: speaker on tab and address bar, mute by click and tab menu, page can't unmute, kept across sites, sleep, ⌘⇧T and its pop-ups; another window playing: this window's speaker mutes it in one click (and only it), right-click Mute Tab / Mute Other Tabs / Unmute Other Tabs, ⌥-click mutes the others and keeps this one (plays a very quiet tone)
 python3 -I scripts/serve-test-pages.py Tests/PinPages 8806   # in another terminal (::1 too: links to localhost)
 .build/debug/ZeroBrowser --pin-test out.png http://127.0.0.1:8806/other.html   # pin/unpin from the tab menu, block order, new tabs and Duplicate after it, Close Other / to the Right keep pinned, ⌘⇧T, session keep and reorder, no sleep; links from a pinned tab: real clicks to another site open a tab (as the page's link, muted, within the pop-up budget), same site / script clicks / unpinned tabs stay

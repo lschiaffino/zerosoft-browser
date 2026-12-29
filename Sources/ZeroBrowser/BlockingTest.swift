@@ -74,7 +74,7 @@ final class BlockingTest {
         check(ContentBlocker.shared.ruleList != nil, "the rules compiled (\(ContentBlocker.shared.ruleCount) with the test rule)")
         let ep = ContentBlocker.shared.filterInfo["easyprivacy"]
         let el = ContentBlocker.shared.filterInfo["easylist"]
-        check(ContentBlocker.shared.filterRuleLists.count == 2 && (ep?.rules ?? 0) > 40_000,
+        check(ContentBlocker.shared.filterRuleLists.count == 4 && (ep?.rules ?? 0) > 40_000,
               "EasyPrivacy compiled: \(ep?.rules ?? 0) rules, \(ep?.skipped.map(String.init) ?? "cached") skipped")
         check((el?.rules ?? 0) > 40_000,
               "EasyList compiled: \(el?.rules ?? 0) rules, \(el?.skipped.map(String.init) ?? "cached") skipped")
@@ -287,6 +287,39 @@ final class BlockingTest {
                             check(!tab.blockingOff, "⌘R after it: blocked again")
                             state(controller) { [self] loaded, _ in
                                 check(loaded == false, "⌘R after it: the tracker is blocked")
+                                hiding()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// EasyList's element hiding: `.ad--300x250` is one of its generic
+    /// selectors. EasyList itself turns generic hiding off on local
+    /// addresses (`@@://127.0.0.1$generichide`, `@@://localhost:$generichide`),
+    /// so the box shows on 127.0.0.1 and is hidden on `[::1]`, which no
+    /// exception names; Turn Off on that site shows it again.
+    private func hiding() {
+        let hiding = ContentBlocker.shared.filterInfo["easylist-hiding"]
+        let generic = ContentBlocker.shared.filterInfo["easylist-generic"]
+        check((hiding?.rules ?? 0) > 5_000,
+              "EasyList's site-specific hiding compiled: \(hiding?.rules ?? 0) rules, \(hiding?.skipped.map(String.init) ?? "cached") skipped")
+        check((generic?.rules ?? 0) > 10_000,
+              "and its generic hiding (on for this test): \(generic?.rules ?? 0) rules")
+        adBox { [self] shown in
+            check(shown == true, "127.0.0.1: the ad box shows (EasyList's own generichide exception for local addresses)")
+            let v6 = URL(string: "http://[::1]:\(page.port ?? 80)/index.html?hiding=\(UUID().uuidString)")!
+            load(controller, v6) { [self] in
+                guard let tab = controller.current else { check(false, "a tab in front"); return finish() }
+                adBox { [self] shown in
+                    check(shown == false, "[::1]: the generic selector hides the ad box")
+                    check(!tab.blockingOff, "[::1]: blocking is on")
+                    shoot("-hidden") { [self] in
+                        load(controller, nil, trigger: { [self] in controller.toggleBlocking(in: tab) }) { [self] in
+                            adBox { [self] shown in
+                                check(tab.blockingOff && shown == true, "[::1] turned off: the ad box shows (off \(tab.blockingOff))")
                                 finish()
                             }
                         }
@@ -294,6 +327,12 @@ final class BlockingTest {
                 }
             }
         }
+    }
+
+    /// Whether the page's `.ad--300x250` box (its id is in no list) is displayed.
+    private func adBox(_ then: @escaping (Bool?) -> Void) {
+        guard let wv = controller.current?.liveWebView else { return then(nil) }
+        wv.evaluateJavaScript("getComputedStyle(document.getElementById('zs-test-box')).display !== 'none'") { v, _ in then(v as? Bool) }
     }
 
     // MARK: Helpers
