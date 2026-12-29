@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-29 | Turn off blocking per site, blocked count (one preferences flag per main-frame decision, one counter bump per blocked load). Machine busy with other jobs: main measured in the same session at 79.7 / 212.1 MB, startup 299, first load 801, so flat | 79.9 | 203.4 | n/a | 273 (5-tab runs: 277) | 776 |
 | 2026-12-29 | Speaker for other tabs, Mute / Unmute Other Tabs (the address-bar speaker counts every tab's sound on each chrome sync: one KVC read per live tab) | 79.1 | 202.8 | n/a | 264 (5-tab runs: 260) | 702 |
 | 2026-12-29 | Move Tab to Window ▸ and Merge All Windows (menus only; the submenu is built when the tab menu is shown) | 79.3 | 202.2 | n/a | 267 (5-tab runs: 264) | 697 |
 | 2026-12-29 | Drag a tab into another window (a window lookup per drag event, only while a tab is dragged) | 79.1 | 203.2 | n/a | 262 (5-tab runs: 263) | 697 |

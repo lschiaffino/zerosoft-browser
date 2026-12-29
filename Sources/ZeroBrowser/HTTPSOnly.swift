@@ -51,4 +51,9 @@ final class SiteExceptionStore {
         get { value.media }
         set { value.media = newValue }
     }
+
+    var blocking: BlockingExceptions {
+        get { value.blocking }
+        set { value.blocking = newValue }
+    }
 }
