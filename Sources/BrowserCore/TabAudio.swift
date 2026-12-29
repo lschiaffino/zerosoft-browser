@@ -38,6 +38,64 @@ public struct TabAudio: Equatable, Sendable {
 
     /// The tab menu item, as in Safari.
     public var menuTitle: String { isMuted ? "Unmute Tab" : "Mute Tab" }
+
+    /// Sound you can hear: playing and not muted (WebKit keeps reporting
+    /// a muted page as playing).
+    public var isAudible: Bool { isPlaying && !isMuted }
+
+    /// Mute Other Tabs: the tabs (every window's, one list) you can hear
+    /// now, except the one at `keeping`. Silent tabs are left alone, so
+    /// they don't all get a muted mark.
+    public static func othersToMute(_ tabs: [TabAudio], keeping: Int?) -> [Int] {
+        tabs.indices.filter { $0 != keeping && tabs[$0].isAudible }
+    }
+
+    /// Unmute Other Tabs: every muted tab except the one at `keeping`.
+    public static func othersToUnmute(_ tabs: [TabAudio], keeping: Int?) -> [Int] {
+        tabs.indices.filter { $0 != keeping && tabs[$0].isMuted }
+    }
+}
+
+/// The speaker in the address bar, as in Safari: the front tab's own sound
+/// when it plays or is muted; otherwise, while other tabs (any window) can
+/// be heard, a speaker for them, so a sound playing somewhere is silenced
+/// in one click without hunting for its tab.
+public enum AddressBarAudio: Equatable, Sendable {
+    case hidden
+    case tab(TabAudio)
+    case others
+
+    public static func state(front: TabAudio, othersAudible: Bool) -> AddressBarAudio {
+        if front.showsMark { return .tab(front) }
+        return othersAudible ? .others : .hidden
+    }
+
+    public var isShown: Bool { self != .hidden }
+
+    public var symbol: String? {
+        switch self {
+        case .hidden: return nil
+        case .tab(let a): return a.symbol
+        case .others: return "speaker.wave.2"
+        }
+    }
+
+    /// The tooltip: what a click does (and ⌥-click, when it does more).
+    public var toolTip: String? {
+        switch self {
+        case .hidden: return nil
+        case .tab(let a): return a.isMuted ? "Tab muted. Click to unmute." : "Playing audio. Click to mute; ⌥-click to mute other tabs."
+        case .others: return "Other tabs are playing audio. Click to mute them."
+        }
+    }
+
+    public var accessibilityLabel: String? {
+        switch self {
+        case .hidden: return nil
+        case .tab(let a): return a.isMuted ? "Unmute tab" : "Mute tab"
+        case .others: return "Mute other tabs"
+        }
+    }
 }
 
 /// The page muted state WebKit keeps for a page (`_mediaMutedState` /

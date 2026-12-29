@@ -256,7 +256,11 @@ final class Tab: NSObject {
             wv.observe(\.cameraCaptureState) { [weak self] _, _ in DispatchQueue.main.async { self?.onChange?() } },
             wv.observe(\.microphoneCaptureState) { [weak self] _, _ in DispatchQueue.main.async { self?.onChange?() } },
         ]
-        audioObserver = PageAudioObserver(wv) { [weak self] in self?.onChange?() }
+        audioObserver = PageAudioObserver(wv) { [weak self] in
+            self?.onChange?()
+            // Every window's address-bar speaker counts other tabs' sound.
+            NotificationCenter.default.post(name: .tabAudioChanged, object: self)
+        }
         capturePausedByUser = [] // a new web view captures nothing yet
         if isMuted { PageAudio.setMuted(true, in: wv, pausedByUser: capturePausedByUser) }
         configure(wv)
@@ -510,6 +514,7 @@ final class Tab: NSObject {
         committedURL = nil
         unresponsive.becameResponsive()
         onChange?()
+        Tab.postAudioChanged() // asleep, it plays nothing
         completion?(true)
     }
 

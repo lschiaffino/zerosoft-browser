@@ -69,7 +69,7 @@ final class AudioTest {
     private func playing(_ tab: Tab?) {
         check(tab?.audio.isPlaying == true, "WebKit reports the tab is playing audio")
         check(!controller.audioButton.isHidden, "playing: the speaker shows in the address bar")
-        check(controller.audioButton.toolTip == "Playing audio. Click to mute.", "the speaker says what a click does (\(controller.audioButton.toolTip ?? "-"))")
+        check(controller.audioButton.toolTip == "Playing audio. Click to mute; ⌥-click to mute other tabs.", "the speaker says what a click does (\(controller.audioButton.toolTip ?? "-"))")
         check(hasMark(tab) == true, "playing: the tab shows a speaker")
         check(button(tab)?.toolTip?.contains("Playing audio") == true, "the tab's tooltip says it")
         check(audioBit(tab) == false, "not muted yet")
@@ -129,7 +129,7 @@ final class AudioTest {
             let second = controller.current
             check(second !== first && second?.isMuted == false, "a new tab isn't muted")
             play(second) { [self] in
-                check(controller.audioButton.toolTip == "Playing audio. Click to mute.", "the new tab's speaker is its own")
+                check(controller.audioButton.toolTip == "Playing audio. Click to mute; ⌥-click to mute other tabs.", "the new tab's speaker is its own")
                 guard let first else { check(false, "first tab"); return finish() }
                 first.suspend(canSleep: { true }) { [self] slept in
                     check(slept && first.isSuspended, "the muted silent tab goes to sleep")
@@ -165,7 +165,90 @@ final class AudioTest {
         after(0.5) { [self] in
             check(!tab.isMuted && audioBit(tab) == false, "Unmute Tab unmutes")
             check(controller.audioButton.isHidden && hasMark(tab) == false, "unmuted and silent: no speaker")
-            finish()
+            otherWindow(tab)
+        }
+    }
+
+    // MARK: Other tabs (Safari's speaker for the rest)
+
+    /// Another window plays while this page is silent: this window's
+    /// speaker offers to mute it; one click does, and nothing else.
+    private func otherWindow(_ first: Tab) {
+        guard let app = NSApp.delegate as? AppDelegate else { return finish() }
+        let w2 = BrowserWindowController(initialURL: TestPages.fresh(page))
+        app.show(w2)
+        waitFor({ w2.current?.liveWebView?.isLoading == false && w2.current?.url != nil }, "the other window's page loads") { [self] in
+            let t2 = w2.current
+            play(t2) { [self] in
+                waitFor({ [self] in !controller.audioButton.isHidden }, "this window's speaker shows") { [self] in
+                    check(controller.current === first && first.audio.showsMark == false, "this page is silent")
+                    check(!controller.audioButton.isHidden && controller.audioButton.toolTip == "Other tabs are playing audio. Click to mute them."
+                          && controller.audioButton.accessibilityLabel() == "Mute other tabs",
+                          "another window plays: this window's speaker offers to mute it (\(controller.audioButton.toolTip ?? "-"))")
+                    check(hasMark(first) == false, "this window's tab shows no speaker of its own")
+                    shoot(suffix: "-others") { [self] in
+                        controller.audioButton.performClick(nil)
+                        after(0.5) { [self] in muted(others: t2, first: first, w2: w2) }
+                    }
+                }
+            }
+        }
+    }
+
+
+    private func muted(others t2: Tab?, first: Tab, w2: BrowserWindowController) {
+        check(t2?.isMuted == true && audioBit(t2) == true && !first.isMuted && audioBit(first) == false,
+              "one click mutes the other window's tab, not this one")
+        check(controller.audioButton.isHidden, "nothing left to hear: this window's speaker goes")
+        check(!w2.audioButton.isHidden && w2.audioButton.toolTip == "Tab muted. Click to unmute.", "the muted tab's own window shows it muted")
+        // This page plays too (back on the tone page): the speaker's menu.
+        load(TestPages.fresh(page)) { [self] in play(first) { [self] in menuAndOption(others: t2, first: first, w2: w2) } }
+    }
+
+    private func menuAndOption(others t2: Tab?, first: Tab, w2: BrowserWindowController) {
+        do {
+            let menu = controller.audioMenu()
+            let items = menu.items.map { "\($0.title)\($0.isEnabled ? "" : " (off)")" }
+            check(items == ["Mute Tab", "Mute Other Tabs (off)", "Unmute Other Tabs"],
+                  "right-click: Mute Tab, Mute Other Tabs (nothing else heard), Unmute Other Tabs (\(items))")
+            if let item = menu.items.first(where: { $0.title == "Unmute Other Tabs" }), let action = item.action {
+                NSApp.sendAction(action, to: item.target, from: item)
+            }
+            after(0.5) { [self] in
+                check(t2?.isMuted == false && audioBit(t2) == false && t2?.audio.isAudible == true, "Unmute Other Tabs brings the other window's sound back")
+                check(controller.audioMenu().items.first { $0.title == "Mute Other Tabs" }?.isEnabled == true, "now Mute Other Tabs is on")
+                controller.audioButtonClicked(option: true)
+                after(0.5) { [self] in
+                    check(t2?.isMuted == true && !first.isMuted && first.audio.isAudible, "⌥-click mutes the other tabs and keeps this one playing")
+                    mergeHeard(t2, first: first)
+                }
+            }
+        }
+    }
+
+    /// A tab you can hear moves in from its window (Merge All Windows):
+    /// this window's speaker counts it, behind the silent front page.
+    private func mergeHeard(_ t2: Tab?, first: Tab) {
+        guard let t2 else { check(false, "the other window's tab"); return finish() }
+        first.liveWebView?.evaluateJavaScript("stopTone()")
+        t2.setMuted(false)
+        waitFor({ !first.audio.isPlaying && t2.audio.isAudible }, "this page stops, the other plays unmuted") { [self] in
+            controller.mergeAllWindows(nil)
+            after(0.5) { [self] in
+                check(controller.tabs.contains { $0 === t2 } && controller.current === first, "the playing tab came in behind this one")
+                check(!controller.audioButton.isHidden && controller.audioButton.toolTip == "Other tabs are playing audio. Click to mute them.",
+                      "the speaker counts the tab that moved in (\(controller.audioButton.toolTip ?? "hidden"))")
+                // The playing tab in front leaves for a window of its own: the
+                // silent tab now in front still hears it.
+                controller.select(t2)
+                let w3 = controller.moveToNewWindow(t2)
+                after(0.5) { [self] in
+                    check(w3?.current === t2 && controller.current === first, "the playing tab moved out to its own window")
+                    check(!controller.audioButton.isHidden && controller.audioButton.toolTip == "Other tabs are playing audio. Click to mute them.",
+                          "the window it left still hears it (\(controller.audioButton.toolTip ?? "hidden"))")
+                    finish()
+                }
+            }
         }
     }
 

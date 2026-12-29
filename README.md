@@ -58,6 +58,11 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   the tab goes to another page or site, sleeps, is duplicated or reopened
   (⌘⇧T), and windows its page opens start muted; the page can't undo it.
   Muting never touches a camera or microphone you paused
+- Sound from somewhere else, as in Safari: while this page is silent and a
+  tab in any window can be heard, the address bar shows an outlined speaker;
+  one click mutes those tabs. ⌥-click the speaker of a tab that plays to
+  mute every other tab and keep this one. Right-click the speaker for Mute
+  Tab, Mute Other Tabs and Unmute Other Tabs.
 - Right-click a tab: Reload Tab, Duplicate Tab (same page and back list, same
   window; a form result keeps only its address), Mute / Unmute Tab, Pin / Unpin Tab, Close Tab, Close Other Tabs
   (also ⌥⌘W), Close Tabs to the Right. ⌘⇧T brings each back in its place;
@@ -430,7 +435,7 @@ python3 -I scripts/serve-test-pages.py Tests/PrivatePages 8791   # in another te
 python3 -I scripts/serve-test-pages.py Tests/FormPages 8803   # in another terminal (answers a POST with the count of POSTs to that path)
 .build/debug/ZeroBrowser --form-test out.png http://127.0.0.1:8803/index.html   # sending a form again: ⌘R/Back ask (Return/Escape cancel), Send Again sends once, a page can't re-send or loop the question, navigating, crashing, switching or closing the tab takes it away
 python3 -I scripts/serve-test-pages.py Tests/AudioPages 8805   # in another terminal (::1 too: the cross-site step uses localhost)
-.build/debug/ZeroBrowser --audio-test out.png http://127.0.0.1:8805/index.html   # tab sound: speaker on tab and address bar, mute by click and tab menu, page can't unmute, kept across sites, sleep, ⌘⇧T and its pop-ups (plays a very quiet tone)
+.build/debug/ZeroBrowser --audio-test out.png http://127.0.0.1:8805/index.html   # tab sound: speaker on tab and address bar, mute by click and tab menu, page can't unmute, kept across sites, sleep, ⌘⇧T and its pop-ups; another window playing: this window's speaker mutes it in one click (and only it), right-click Mute Tab / Mute Other Tabs / Unmute Other Tabs, ⌥-click mutes the others and keeps this one (plays a very quiet tone)
 python3 -I scripts/serve-test-pages.py Tests/PinPages 8806   # in another terminal (::1 too: links to localhost)
 .build/debug/ZeroBrowser --pin-test out.png http://127.0.0.1:8806/other.html   # pin/unpin from the tab menu, block order, new tabs and Duplicate after it, Close Other / to the Right keep pinned, ⌘⇧T, session keep and reorder, no sleep; links from a pinned tab: real clicks to another site open a tab (as the page's link, muted, within the pop-up budget), same site / script clicks / unpinned tabs stay
 .build/debug/ZeroBrowser --reorder-test out.png http://127.0.0.1:8806/other.html   # same server: Move Tab Left/Right and ⌃⇧PageUp/PageDown (greyed out at the edges, no wrapping), drags through the tab's own tracking loop (live move, shown on mouse down, a wobble is a click, Escape puts it back), pinned block kept both ways, restored session keeps the order; Move Tab to New Window: same web view and script state, delegates retargeted (also after sleep), strip/title/session follow, pin and mute kept, greyed out for a lone tab and in private windows; tearing off: 30 pt below the strip still reorders, off-and-back and Escape stay, lifted (dimmed) while away, let go far below opens its own window with the tab under the pointer and fully on screen, a lone tab doesn't tear off; into another window: its strip (not its page) is the drop target, an insertion bar shows the place, the same page lands there in front (script state kept, delegates moved, session follows), a pinned tab joins the pinned block, a window's only tab moves and its window closes, private windows neither send nor take tabs; Move Tab to Window ▸ lists the other normal windows by front tab and count (greyed out in private windows) and moves the live tab there; Merge All Windows pulls every normal window's tabs in (front tab kept, pinned block whole, emptied windows close, private window untouched), greyed out with nothing to merge
