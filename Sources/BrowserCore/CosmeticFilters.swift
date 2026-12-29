@@ -34,7 +34,7 @@ import Foundation
 /// stylesheet itself). `isSafeSelector` keeps out what it might misread.
 public enum CosmeticFilters {
     /// Bump when the conversion changes, so a cached compiled list is rebuilt.
-    public static let converterVersion = 2
+    public static let converterVersion = 3
 
     /// Which filters to convert: the generic ones (`##sel`, `~site##sel`)
     /// with their `$generichide` exceptions, the site-specific ones
@@ -120,8 +120,12 @@ public enum CosmeticFilters {
         // where Adblock Plus means the document and the page it's in. In a
         // frame they would hide more than the list says; there they hide
         // nothing.
+        // The page's own load only: WebKit checks a css-display-none rule
+        // on every load in the page, and a page exception (`$generichide`,
+        // `$elemhide`) matches by address, so any load from another address
+        // (a CDN, an image) brought back the hiding the list turned off.
         func hide(_ selector: String, _ condition: (key: String, sites: [String])?) {
-            var trigger: [String: Any] = ["url-filter": ".*", "load-context": ["top-frame"]]
+            var trigger: [String: Any] = ["url-filter": ".*", "load-context": ["top-frame"], "resource-type": ["document"]]
             if let condition { trigger[condition.key] = condition.sites }
             rules.append(["trigger": trigger, "action": ["type": "css-display-none", "selector": selector]])
         }

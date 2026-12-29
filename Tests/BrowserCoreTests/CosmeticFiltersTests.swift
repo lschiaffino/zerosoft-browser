@@ -22,8 +22,10 @@ import Testing
         let rules = r.rules
         #expect(r.skipped == 0)
         #expect(rules.count == 4, "the duplicate is dropped, the network filter ignored")
-        #expect(selector(rules[0]) == ".ad-banner" && trigger(rules[0]).count == 2 && trigger(rules[0])["url-filter"] as? String == ".*")
+        #expect(selector(rules[0]) == ".ad-banner" && trigger(rules[0]).count == 3 && trigger(rules[0])["url-filter"] as? String == ".*")
         #expect(rules.allSatisfy { trigger($0)["load-context"] as? [String] == ["top-frame"] }, "the page, not the frames in it")
+        #expect(rules.allSatisfy { trigger($0)["resource-type"] as? [String] == ["document"] },
+                "on the page's own load: a page exception matched by address isn't undone by a load from elsewhere")
         #expect(selector(rules[1]) == "#top-ad")
         #expect(selector(rules[2]) == ".promo" && trigger(rules[2])["unless-domain"] as? [String] == ["*example.com"])
         #expect(selector(rules[3]) == ".sponsor" && trigger(rules[3])["if-domain"] as? [String] == ["*example.com", "*news.example.org"],

@@ -88,11 +88,14 @@ final class BlockingTest {
         state(controller) { [self] loaded, frame in
             check(loaded == false, "the page's tracker script is blocked")
             check(frame == false, "the frame's tracker is blocked too")
-            check(tab.blockedOnPage >= 3, "WebKit reported the blocked loads: \(tab.blockedOnPage) (script, image, frame's script)")
+            check(tab.blockedOnPage >= 5, "WebKit reported the blocked loads: \(tab.blockedOnPage) (script, image, frame's script, user:pw@ script and image)")
             check(!tab.blockingOff, "the rules are in the tab's web view")
             filterLists { [self] ep, el in
             check(ep == false, "EasyPrivacy blocks the page's own /adobe-analytics.js")
             check(el == false, "EasyList blocks the page's own /jquery.popunder.js")
+            credentials { [self] cred, cred3p in
+            check(cred == false, "a script and an image whose addresses carry a user name are blocked")
+            check(cred3p == false, "and one from another site")
             popover { [self] summary, button in
                 check(summary?.hasSuffix("trackers and ads blocked on this page.") == true, "Site Info counts them: \(summary ?? "nil")")
                 check(button?.title == "Turn Off Blocking for This Site", "Site Info offers Turn Off: \(button?.title ?? "nil")")
@@ -100,6 +103,7 @@ final class BlockingTest {
                 shootPopover("-on") { [self] in
                     load(controller, nil, trigger: { button?.performClick(nil) }) { [self] in turnedOff(tab) }
                 }
+            }
             }
             }
         }
@@ -115,6 +119,68 @@ final class BlockingTest {
         }
     }
 
+    /// Whether the page's `http://user:pw@<host>/cred.js` ran and its
+    /// `http://user@<host>/cred.svg` image loaded: true or false when both
+    /// agree, nil otherwise (waits for the image).
+    private func credentials(tries: Int = 30, _ then: @escaping (Bool?, Bool?) -> Void) {
+        guard let wv = controller.current?.liveWebView else { return then(nil, nil) }
+        wv.evaluateJavaScript("[window.credLoaded, window.credImage, window.cred3pLoaded]") { [self] v, _ in
+            let r = v as? [Any]
+            let script = r?.first as? Bool, image = r?[1] as? Bool, third = r?.last as? Bool
+            if image == nil, tries > 0 { return after(0.1) { [self] in credentials(tries: tries - 1, then) } }
+            then(script != nil && script == image ? script : nil, third)
+        }
+    }
+
+    /// A page can't give itself a user name to make the rule stand aside:
+    /// `history.pushState` to a `user:pw@` form of its own address either
+    /// throws (the HTML spec forbids changing them) or, if it went through,
+    /// the credentialed script it then adds must still be blocked.
+    private func pushedCredentials() {
+        load(controller, url("127.0.0.1")) { [self] in
+            guard let wv = controller.current?.liveWebView else { check(false, "a tab in front"); return finish() }
+            let js = """
+            window.pushedCred = "pending"; window.credLoaded = false;
+            try { history.pushState(null, "", "http://user:pw@" + location.host + location.pathname); window.pushThrew = false; }
+            catch (e) { window.pushThrew = true; }
+            const s = document.createElement("script");
+            s.src = "http://user:pw@" + location.host + "/cred.js?pushed" + Math.random();
+            s.onload = () => { window.pushedCred = window.credLoaded; };
+            s.onerror = () => { window.pushedCred = false; };
+            document.head.appendChild(s);
+            """
+            wv.evaluateJavaScript(js) { [self] _, _ in poll(wv, tries: 30) }
+        }
+    }
+
+    private func poll(_ wv: WKWebView, tries: Int) {
+        wv.evaluateJavaScript("[window.pushedCred, window.pushThrew, location.href]") { [self] v, _ in
+            let r = v as? [Any]
+            if (r?.first as? String) == "pending", tries > 0 { return after(0.1) { [self] in poll(wv, tries: tries - 1) } }
+            let href = r?.last as? String ?? "?"
+            check((r?.first as? Bool) == false,
+                  "pushState to a user:pw@ address (threw: \(r?[1] as? Bool ?? false), now \(href.contains("@") ? "with" : "without") credentials): the page's user:pw@ script is still blocked")
+            credentialedPage()
+        }
+    }
+
+    private func credentialedPage() {
+        var c = URLComponents(url: url("127.0.0.1"), resolvingAgainstBaseURL: false)
+        c?.user = "user"; c?.password = "pw"
+        guard let top = c?.url else { check(false, "a credentialed address"); return finish() }
+        load(controller, top) { [self] in
+            state(controller) { [self] loaded, _ in
+                check(controller.current?.blockingOff == false, "user:pw@ page: blocking is on")
+                check(loaded == false, "user:pw@ page: its tracker is still blocked")
+                credentials { [self] cred, cred3p in
+                    check(cred == true, "user:pw@ page: its own user:pw@ script and image load")
+                    check(cred3p == false, "user:pw@ page: another site's user@ script stays blocked (a page can send itself to a user@ address)")
+                    finish()
+                }
+            }
+        }
+    }
+
     private func turnedOff(_ tab: Tab) {
         check(controller.siteInfoForCapture == nil, "Site Info closed")
         check(controller.exceptions.blocking.sites == [site127], "the site is excepted: \(controller.exceptions.blocking.sites)")
@@ -126,6 +192,9 @@ final class BlockingTest {
             filterLists { [self] ep, el in
             check(ep == true, "and EasyPrivacy's rules are off too: /adobe-analytics.js runs")
             check(el == true, "and EasyList's: /jquery.popunder.js runs")
+            credentials { [self] cred, cred3p in
+            check(cred == true, "and the embedded-credentials rules: the user:pw@ script and image load (WebKit loads them)")
+            check(cred3p == true, "and the other site's user@ script loads")
             popover { [self] summary, button in
                 check(summary == "Blocking is off for this site until you quit.", "Site Info says it is off: \(summary ?? "nil")")
                 check(button?.title == "Turn On Blocking for This Site", "and offers Turn On: \(button?.title ?? "nil")")
@@ -136,6 +205,7 @@ final class BlockingTest {
                         load(controller, url("localhost")) { [self] in otherSite(tab) }
                     }
                 }
+            }
             }
             }
         }
@@ -320,7 +390,7 @@ final class BlockingTest {
                         load(controller, nil, trigger: { [self] in controller.toggleBlocking(in: tab) }) { [self] in
                             adBox { [self] shown in
                                 check(tab.blockingOff && shown == true, "[::1] turned off: the ad box shows (off \(tab.blockingOff))")
-                                finish()
+                                pushedCredentials()
                             }
                         }
                     }

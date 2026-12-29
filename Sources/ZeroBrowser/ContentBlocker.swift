@@ -83,11 +83,14 @@ final class ContentBlocker {
             return listDone()
         }
         var source = json
-        var identifier = "zerosoft-starter-v1"
-        if !testRules.isEmpty, let base = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [Any],
-           let data = try? JSONSerialization.data(withJSONObject: base + testRules) {
+        let identifier = testRules.isEmpty ? "zerosoft-starter-v1" : Self.testIdentifier
+        // The embedded-credentials rules go last: nothing in this list
+        // comes after them to let a load through.
+        if let base = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [Any],
+           let data = try? JSONSerialization.data(withJSONObject: base + testRules + EmbeddedCredentials.rules) {
             source = String(decoding: data, as: UTF8.self)
-            identifier = Self.testIdentifier
+        } else {
+            NSLog("content blocker: blocklist.json didn't parse; compiled as is, without the embedded-credentials rules")
         }
         ruleCount = (try? JSONSerialization.jsonObject(with: Data(source.utf8)) as? [Any])?.count ?? 0
         store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: source) { [weak self] list, error in

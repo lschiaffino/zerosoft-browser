@@ -77,3 +77,47 @@ public enum BlockingStatus {
     /// Counts a blocked load without overflowing (a page can provoke any number).
     public static func adding(_ count: Int) -> Int { count < Int.max ? count + 1 : count }
 }
+
+/// Subresources and frames whose address carries a user name or password
+/// (`https://x@tracker.com/t.js`). WebKit loads them, and the filter lists'
+/// host rules (`||tracker.com^`) expect the host right after `://`, so a
+/// user name in front of it slipped past all of them; and an exception
+/// (`@@||cdn.com^`) matched `https://cdn.com:x@tracker.com/`, the
+/// exception's host as the user name. Chrome blocks these loads outright
+/// (since Chrome 59); so do we, while blocking is on for the page.
+///
+/// The rules go last in the starter list, a compiled list of its own, so no
+/// filter list's exception (`ignore-previous-rules` only reaches its own
+/// list) lets one through. Page navigations (the address bar, links in the
+/// top frame) are not touched, and neither are a page's loads from its own
+/// site when the page's address carries them (`http://user:pw@intranet/`,
+/// typed by the user): its relative addresses inherit the user name, and
+/// blocking them would break the page.
+public enum EmbeddedCredentials {
+    /// In a parsed web address, an `@` before the first `/` after `://` is
+    /// only ever the end of a user name or password: the path starts with
+    /// `/`, and an `@` inside the user name or password is escaped as %40.
+    public static let urlFilter = "^[^:]+://+[^/]*@"
+
+    /// Subresources (scripts, images, styles, fonts, media, XHR,
+    /// websockets, pings) and frames: from other sites always, from the
+    /// page's own site unless the page's address has them too. A page can
+    /// send itself to `https://x@its-site/` (a redirect, `location =`), so
+    /// that exemption never covers other sites' loads.
+    public static var rules: [[String: Any]] {
+        let action = ["type": "block"]
+        let kinds: [[String: Any]] = [
+            ["resource-type": FilterList.subresourceTypes],
+            ["resource-type": ["document"], "load-context": ["child-frame"]],
+        ]
+        return kinds.flatMap { kind -> [[String: Any]] in
+            var third = kind, first = kind
+            third["url-filter"] = urlFilter
+            third["load-type"] = ["third-party"]
+            first["url-filter"] = urlFilter
+            first["load-type"] = ["first-party"]
+            first["unless-top-url"] = [urlFilter]
+            return [["trigger": third, "action": action], ["trigger": first, "action": action]]
+        }
+    }
+}
