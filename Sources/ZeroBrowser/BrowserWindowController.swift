@@ -108,6 +108,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     var isFindOpen: Bool { !findBar.isHidden }
     /// The page's alert/confirm/prompt or file chooser on screen (PageDialogs.swift).
     var pageDialog: PageDialogState?
+    /// Print sheets a page opened with window.print(), by operation: the
+    /// tab and the answer the page waits for (see PagePrinting).
+    var pagePrintsWaiting: [ObjectIdentifier: (tab: Tab?, done: () -> Void)] = [:]
+    /// Test aid (--print-test): the next window.print() saves a PDF here
+    /// with no panel (the sheet's Print is greyed out with no printer).
+    var pagePrintToFileForTest: URL?
     /// Over the current tab when its page crashed and wasn't reloaded.
     let crashPanel = CrashPanel()
     /// Over the top of the current tab while its page isn't responding.
@@ -520,6 +526,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         // Its "send the form again?" question goes with it (the page can
         // close its own tab while the sheet is up); the answer is cancel.
         dismissResubmitQuestion(for: tab)
+        endPagePrints(for: tab)
         tab.closeOutDialogs(otherTabPIDs: otherTabPIDs(excluding: tab))
         tab.liveWebView?.removeFromSuperview()
         tabs.remove(at: i)
@@ -1210,6 +1217,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         if let typed = tab.typedLoad, typed === navigation {
             tab.dialogGate.userNavigated()
             tab.resubmitGate.userNavigated()
+            tab.printGate.userNavigated()
             tab.media.userNavigated()
             tab.crashRecovery.reset()
             tab.typedLoad = nil
@@ -1480,6 +1488,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         // save at once without it, so a window closed on purpose stays closed.
         if isLastWindow { session.saveNow() }
         dismissPageDialog()
+        endPagePrints(for: nil)
         tabs.forEach { $0.closeOutDialogs(otherTabPIDs: otherTabPIDs(excluding: $0)); $0.liveWebView?.removeFromSuperview() }
         tabs.removeAll()
         current = nil
