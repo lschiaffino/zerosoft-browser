@@ -68,10 +68,10 @@ final class FormTest {
     }
 
     private func escapeCancels() {
-        controller.reload(nil)
+        controller.reloadFromOrigin(nil) // ⌥⌘R
         after(0.8) { [self] in
-            guard let sheet else { check(false, "⌘R asks again after a Cancel (the user's own reload always asks)"); return finish() }
-            check(true, "⌘R asks again after a Cancel (the user's own reload always asks)")
+            guard let sheet else { check(false, "⌥⌘R (Reload Page From Origin) asks too, after a Cancel"); return finish() }
+            check(true, "⌥⌘R (Reload Page From Origin) asks too, after a Cancel")
             press("\u{1b}", 53, sheet)
             after(0.8) { [self] in
                 check(self.sheet == nil, "Escape closes the question")
