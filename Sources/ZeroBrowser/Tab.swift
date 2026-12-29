@@ -62,6 +62,7 @@ final class Tab: NSObject {
         let looping = !pendingSuppressed.isEmpty || dialogThrottle.isPacing(now: ProcessInfo.processInfo.systemUptime)
             || unresponsive.isUnresponsive
         flushSuppressedDialogs()
+        cancelPendingResubmit()
         guard let wv = liveWebView else { return }
         // A related tab whose process already ended (crashed, stopped) can't share this one.
         func running(_ t: Tab?) -> Bool { t?.liveWebView != nil && t?.crashNotice == nil }
@@ -87,6 +88,9 @@ final class Tab: NSObject {
     /// Normally already flushed (close, window close); this is a backstop,
     /// sent on the main thread whichever thread releases the tab last.
     deinit {
+        if let handler = pendingResubmit {
+            if Thread.isMainThread { handler(.cancel) } else { DispatchQueue.main.async { handler(.cancel) } }
+        }
         let waiting = pendingSuppressed.sorted { $0.key < $1.key }.map(\.value)
         guard !waiting.isEmpty else { return }
         if Thread.isMainThread { waiting.forEach { $0() } } else { DispatchQueue.main.async { waiting.forEach { $0() } } }
@@ -263,6 +267,8 @@ final class Tab: NSObject {
         crashNotice = nil
         reloadOnSelect = false
         popupGate.pageChanged()
+        resubmitGate.pageChanged()
+        userReloadOrHistory = false
         pageGeneration += 1
         // The new page's process answers (it may be a new process, from which
         // WebKit never reports "responsive again" for the old hang).
@@ -306,6 +312,24 @@ final class Tab: NSObject {
     /// The page on screen is the result of a POST (set at commit, unlike
     /// `lastNavigationWasPost`, which flips when the next navigation starts).
     var committedWasPost = false
+    /// Whether a form re-send may ask (`FormResubmissionGate`).
+    var resubmitGate = FormResubmissionGate()
+    /// Set by our own Reload/Back/Forward commands, used up by the next
+    /// main-frame policy decision: a re-send it triggers is the user's.
+    var userReloadOrHistory = false
+    /// The user said "Send": the decision being re-run lets the form go.
+    var resubmitApproved = false
+    /// WebKit's answer for a re-send waiting on the question. WebKit
+    /// requires it to be called: closing the tab answers it with cancel.
+    var pendingResubmit: ((WKNavigationActionPolicy) -> Void)?
+
+    /// Answers a waiting re-send question with "don't send".
+    func cancelPendingResubmit() {
+        guard let handler = pendingResubmit else { return }
+        pendingResubmit = nil
+        resubmitGate.answered(send: false)
+        handler(.cancel)
+    }
     /// The next navigation counts as a visit even though WebKit reports it as
     /// .other: a new tab opened by a link click, our https retry of a
     /// countable navigation, "Continue to HTTP Site".

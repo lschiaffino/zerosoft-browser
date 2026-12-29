@@ -16,6 +16,14 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   window; a form result keeps only its address), Close Tab, Close Other Tabs
   (also ⌥⌘W), Close Tabs to the Right. ⌘⇧T brings each back in its place;
   closing more than the 20 it keeps asks first
+- Sending a form again asks first, as in Safari and Chrome: ⌘R, Reload Tab or
+  Back/Forward on a page that came from a form (a payment, an order) shows
+  "Send this form to … again?". Return and Escape are Cancel; only "Send
+  Again" re-sends, once. A page's own `location.reload()` reloads without the
+  form (WebKit). Its `history.back()` to a form result can raise the question
+  at most once per page, and never after you said Cancel, so it can't loop
+  the sheet. When the question can't be shown (another sheet up), nothing is
+  sent
 - Tab sleeping (Safari has none): a background tab idle for 10 minutes, or
   every background tab when macOS reports memory pressure, drops its WebKit
   process and keeps only URL, title and back/forward state; clicking it
@@ -368,6 +376,8 @@ python3 -I scripts/serve-test-pages.py Tests/PrivatePages 8791   # in another te
 .build/debug/ZeroBrowser --history-file /tmp/h.json --session-file /tmp/s.json --zoom-file /tmp/z.json --private-test out.png http://127.0.0.1:8791/index.html   # private windows: own storage, no history/session/zoom
 .build/debug/ZeroBrowser --sitedata-test out.png http://127.0.0.1:8791/index.html   # same pages (localhost must reach them): clear one site's cookies and data, Clear History's data option, Manage Website Data… (search, Remove, Remove All, Escape); in-memory store only
 .build/debug/ZeroBrowser --history-file /tmp/h.json --session-file /tmp/s.json --zoom-file /tmp/z.json --settings-test out.png http://127.0.0.1:8791/index.html   # same pages: ⌘, window, every switch applied live, history off deletes history and zoom, Remove history items (asks, expires pages, zoom and set-aside copies, hourly), Escape/Return, ⌘W
+python3 -I scripts/serve-test-pages.py Tests/FormPages 8803   # in another terminal (answers a POST with the count of POSTs to that path)
+.build/debug/ZeroBrowser --form-test out.png http://127.0.0.1:8803/index.html   # sending a form again: ⌘R/Back ask (Return/Escape cancel), Send Again sends once, a page's reload/history.back() can't re-send or loop the question, closing the tab cancels it
 python3 -I scripts/serve-test-pages.py Tests/PrintPages 8799   # in another terminal
 .build/debug/ZeroBrowser --print-dir /tmp/pdf --print-test out.png http://127.0.0.1:8799/index.html   # ⌘P / Export as PDF…: safe name, clean tab/window title, paginated PDF, print CSS, Print backgrounds off/on, no address printed, greyed out when crashed or under a sheet
 ```
