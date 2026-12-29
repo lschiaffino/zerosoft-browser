@@ -136,7 +136,7 @@ final class Tab: NSObject {
     /// search generation they belong to.
     var onFindRects: (([FindGeometry.Rect], [FindGeometry.Rect], Double, Int) -> Void)?
     /// Called for every web view this tab creates (first one and after a resume).
-    private let configure: (WKWebView) -> Void
+    private var configure: (WKWebView) -> Void
     private let dataStore: WKWebsiteDataStore
     /// In a private window. Set by the window, not guessed from the store
     /// (the v1 agent profile will be in memory too, without being private).
@@ -192,6 +192,13 @@ final class Tab: NSObject {
     private var savedState: Any?
     private var savedURL: URL?
     private var savedTitle: String?
+
+    /// Moved to another window (Move Tab to New Window): its web view's
+    /// delegates, now and after any resume, are the new window's.
+    func retarget(_ configure: @escaping (WKWebView) -> Void) {
+        self.configure = configure
+        if let wv = liveWebView { configure(wv) }
+    }
 
     /// `restoring`: start asleep as a copy of a closed or saved tab (no web
     /// view, no WebContent process, no network) until it is selected.

@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-29 | Move Tab to New Window (tab menu; code runs only when chosen; makeTab split into wire/delegates) | 79.6 | 202.5 | n/a | 265 (5-tab runs: 263) | 701 |
 | 2026-12-29 | Reorder tabs by dragging and ⌃⇧PageUp/Down (code runs only while a tab is pressed; two menu items). 1 tab: rerun of 3 (first set 79.6 MB / 328 ms, one cold run of 912 ms in the rerun) | 78.9 | 203.1 | n/a | 275 (5-tab runs: 265) | 710 |
 | 2026-12-29 | Pinned tabs keep their site (one check per main-frame link click; nothing on the load path otherwise) | 79.3 | 202.3 | n/a | 269 (5-tab runs: 252) | 743 |
 | 2026-12-29 | Pinned tabs (a flag per tab; insert index clamped). First 1-tab run 281 ms startup, rerun of 5: 261 (noise) | 79.2 | 202.8 | n/a | 261 (5-tab runs: 262) | 696 |

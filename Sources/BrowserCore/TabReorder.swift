@@ -49,6 +49,14 @@ public enum TabReorder {
         dx * dx + dy * dy >= dragThreshold * dragThreshold
     }
 
+    /// Move Tab to New Window: normal windows only (a private window's tabs
+    /// share its own in-memory store, which no other window has), never a
+    /// window's only tab, not while a sheet is up (it belongs to a tab), and
+    /// not a pop-up its page is closing.
+    public static func canMoveToNewWindow(mode: BrowsingMode, tabCount: Int, sheetShown: Bool, closing: Bool) -> Bool {
+        mode.keepsWebsiteData && tabCount > 1 && !sheetShown && !closing
+    }
+
     /// `order` with the element at `from` moved to `to` (indices in the final order).
     public static func moved<T>(_ order: [T], from: Int, to: Int) -> [T] {
         guard order.indices.contains(from), order.indices.contains(to) else { return order }

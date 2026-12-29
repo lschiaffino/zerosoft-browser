@@ -123,8 +123,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     /// `restoring`: a window from the saved session; its tabs come back asleep
     /// and only the selected one loads.
+    /// `adopting`: a live tab moved here from another normal window (Move
+    /// Tab to New Window); its page keeps running.
     init(initialURL: URL?, initialHTML: String? = nil, restoring: SessionSnapshot.Window? = nil,
-         mode: BrowsingMode = .normal) {
+         mode: BrowsingMode = .normal, adopting: Tab? = nil) {
         self.mode = mode
         dataStore = mode.keepsWebsiteData ? .default() : .nonPersistent()
         if mode.zoomMemory == .windowCopy { privateZoom = ZoomManager.shared.zoom }
@@ -147,7 +149,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         }
         sidebar.provider = { [weak self] in self?.current }
         suggestions.onPick = { [weak self] row in self?.pick(row) }
-        if let restoring, !restoring.tabs.isEmpty {
+        if let adopting {
+            adopt(adopting)
+        } else if let restoring, !restoring.tabs.isEmpty {
             for (i, entry) in restoring.tabs.enumerated() {
                 makeTab(selecting: false, restoring: Tab.Closed(index: i, url: URL(string: entry.url), title: entry.title, state: nil,
                                                                 pinned: entry.pinned == true))
@@ -367,10 +371,24 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     @discardableResult
     func makeTab(selecting: Bool = true, at index: Int? = nil, restoring: Tab.Closed? = nil,
                  popup: WKWebViewConfiguration? = nil) -> Tab {
-        let tab = Tab(dataStore: dataStore, isPrivate: isPrivate, restoring: restoring, popup: popup) { [weak self] wv in
+        let tab = Tab(dataStore: dataStore, isPrivate: isPrivate, restoring: restoring, popup: popup, configure: webViewDelegates)
+        wire(tab)
+        // Never inside the pinned block (a pinned tab: never after it).
+        tabs.insert(tab, at: TabPinning.insertionIndex(requested: index, isPinned: tab.isPinned, pinned: tabs.map(\.isPinned)))
+        if selecting { select(tab) }
+        return tab
+    }
+
+    /// Every web view of this window's tabs reports to this window.
+    private var webViewDelegates: (WKWebView) -> Void {
+        { [weak self] wv in
             wv.navigationDelegate = self
             wv.uiDelegate = self
         }
+    }
+
+    /// The tab's callbacks into this window (strip, chrome, history, find).
+    private func wire(_ tab: Tab) {
         tab.onChange = { [weak self, weak tab] in
             guard let self, let tab else { return }
             self.renderTabs()
@@ -394,10 +412,69 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             self.findOverlay.current = view(current)
             self.findOverlay.others = view(others)
         }
-        // Never inside the pinned block (a pinned tab: never after it).
-        tabs.insert(tab, at: TabPinning.insertionIndex(requested: index, isPinned: tab.isPinned, pinned: tabs.map(\.isPinned)))
-        if selecting { select(tab) }
-        return tab
+    }
+
+    /// Takes a live tab from another window (see `detach`). Selected by
+    /// `moveToNewWindow` once the window is on screen (a queued sheet or
+    /// the hang probe needs a visible window).
+    private func adopt(_ tab: Tab) {
+        tab.retarget(webViewDelegates)
+        wire(tab)
+        tabs.append(tab)
+    }
+
+    /// Takes the tab out of this window with its page still running, for
+    /// another window to adopt. Not the last tab, not while a sheet is up
+    /// (page dialogs, permission and form questions are all sheets), not a
+    /// pop-up its page is closing. Anything else this window keeps for it
+    /// (find, site info, suggestions, a print in flight) ends here.
+    func detach(_ tab: Tab) -> Bool {
+        guard tabs.count > 1, window?.attachedSheet == nil, !tab.closing,
+              let i = tabs.firstIndex(where: { $0 === tab }) else { return false }
+        tab.markActive()
+        dismissPageDialog(for: tab)
+        dismissResubmitQuestion(for: tab)
+        endPagePrints(for: tab)
+        if tab === current {
+            if isFindOpen { closeFind() }
+            siteInfoPopover?.close()
+            suggestions.close()
+        }
+        tab.liveWebView?.removeFromSuperview()
+        tabs.remove(at: i)
+        tab.onChange = nil
+        tab.onFindRects = nil
+        guard tab === current else { renderTabs(); return true }
+        current = nil
+        select(tabs[min(i, tabs.count - 1)])
+        return true
+    }
+
+    /// Move Tab to New Window (tab menu), as in Safari and Chrome: the page
+    /// keeps running (no reload, forms and media intact), pinned or muted
+    /// as it was. Normal windows only: a private window's tabs share its
+    /// own in-memory store, which another window can't take.
+    func canMoveToNewWindow(_ tab: Tab) -> Bool {
+        tabs.contains { $0 === tab }
+            && TabReorder.canMoveToNewWindow(mode: mode, tabCount: tabs.count, sheetShown: window?.attachedSheet != nil, closing: tab.closing)
+    }
+
+    @discardableResult
+    func moveToNewWindow(_ tab: Tab) -> BrowserWindowController? {
+        // The app keeps every window: without it the moved tab would be lost.
+        guard let app = NSApp.delegate as? AppDelegate, canMoveToNewWindow(tab), detach(tab) else { NSSound.beep(); return nil }
+        let wc = BrowserWindowController(initialURL: nil, mode: mode, adopting: tab)
+        if let to = wc.window {
+            // A real window, also from full screen (macOS would make it a tab there).
+            to.tabbingMode = .disallowed
+            if let from = window?.frame, window?.styleMask.contains(.fullScreen) == false {
+                to.setFrame(from, display: false)
+                to.setFrameTopLeftPoint(to.cascadeTopLeft(from: NSPoint(x: from.minX, y: from.maxY)))
+            }
+        }
+        app.show(wc)
+        wc.select(tab)
+        return wc
     }
 
     /// Pins a tab (to the end of the pinned block) or unpins it (to the

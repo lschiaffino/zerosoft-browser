@@ -71,6 +71,14 @@ import Testing
         #expect(TabReorder.isDrag(dx: -3, dy: -3))
     }
 
+    @Test func moveToNewWindowOnlyFromNormalWindowsWithAnotherTab() {
+        #expect(TabReorder.canMoveToNewWindow(mode: .normal, tabCount: 2, sheetShown: false, closing: false))
+        #expect(!TabReorder.canMoveToNewWindow(mode: .private, tabCount: 5, sheetShown: false, closing: false), "private: never")
+        #expect(!TabReorder.canMoveToNewWindow(mode: .normal, tabCount: 1, sheetShown: false, closing: false), "the only tab")
+        #expect(!TabReorder.canMoveToNewWindow(mode: .normal, tabCount: 3, sheetShown: true, closing: false), "a sheet is up")
+        #expect(!TabReorder.canMoveToNewWindow(mode: .normal, tabCount: 3, sheetShown: false, closing: true), "a pop-up being closed")
+    }
+
     @Test func movedReordersAndIgnoresBadIndices() {
         #expect(TabReorder.moved([0, 1, 2, 3], from: 0, to: 2) == [1, 2, 0, 3])
         #expect(TabReorder.moved([0, 1, 2, 3], from: 3, to: 0) == [3, 0, 1, 2])

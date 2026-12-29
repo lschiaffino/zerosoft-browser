@@ -9,7 +9,11 @@ import WebKit
 /// tab along the strip moves it live (mouse events through the tab's own
 /// tracking loop) and shows it; a tiny move is still a click; Escape puts
 /// it back; the pinned block stays whole both ways; the session keeps the
-/// new order. Prints PASS/FAIL per check, exits 0 only if all pass.
+/// new order. Then Move Tab to New Window (tab menu): the page keeps
+/// running (its script state survives, no reload), the new window gets its
+/// delegates (also after the tab sleeps and wakes), strip and title follow,
+/// pin and mute stay; greyed out for a lone tab and in private windows.
+/// Prints PASS/FAIL per check, exits 0 only if all pass.
 final class ReorderTest {
     let controller: BrowserWindowController
     let output: URL
@@ -178,7 +182,141 @@ final class ReorderTest {
         check(order == [0, 5, 4, 2, 3, 1] && controller.tabs.prefix(2).allSatisfy(\.isPinned),
               "a pinned tab moves within the block but can't be dragged out of it (\(order))")
         controller.select(t1)
-        shoot(suffix: "-dragged") { [self] in finish() }
+        shoot(suffix: "-dragged") { [self] in moving() }
+    }
+
+    // MARK: Move Tab to New Window
+
+    private func menu(_ t: Tab, _ title: String, in w: BrowserWindowController? = nil) -> NSMenuItem? {
+        (w ?? controller).tabMenu(for: t).items.first { $0.title == title }
+    }
+
+    private func moving() {
+        guard let t1 = tab(1) else { return finish() }
+        controller.select(t1)
+        load(url(1)) { [self] in
+            t1.liveWebView?.evaluateJavaScript("window.zsMark = 42; document.title = 'Moved page'; 0")
+            t1.setMuted(true)
+            controller.setPinned(t1, true)
+            after(0.5) { [self] in moveIt(t1) }
+        }
+    }
+
+    private func moveIt(_ t1: Tab) {
+        let wv = t1.liveWebView
+        let before = controller.tabs.count
+        guard let item = menu(t1, "Move Tab to New Window") else { check(false, "the tab menu offers Move Tab to New Window"); return finish() }
+        check(item.isEnabled, "the tab menu offers Move Tab to New Window, enabled")
+        let windowsBefore = (NSApp.delegate as? AppDelegate)?.windows.count ?? 0
+        guard let action = item.action, NSApp.sendAction(action, to: item.target, from: item),
+              let wc = (NSApp.delegate as? AppDelegate)?.windows.last, wc !== controller else {
+            check(false, "a new window opened"); return finish()
+        }
+        moved = wc
+        check(((NSApp.delegate as? AppDelegate)?.windows.count ?? 0) == windowsBefore + 1 && wc.window?.isVisible == true, "a new window opened")
+        check(controller.tabs.count == before - 1 && !controller.tabs.contains { $0 === t1 } && controller.current != nil,
+              "the tab left this window, another tab is shown (\(controller.tabs.count) tabs)")
+        check(wc.tabs.count == 1 && wc.current === t1 && t1.liveWebView === wv && wv?.superview != nil && wv?.window === wc.window,
+              "it is the new window's only tab, same web view, on screen there")
+        check(wv?.navigationDelegate === wc && wv?.uiDelegate === wc, "its page reports to the new window")
+        check(t1.isPinned && t1.isMuted, "still pinned and muted")
+        check(wc.window?.title == "Moved page", "the new window shows its title")
+        check(!controller.sessionWindow().tabs.contains { $0.url.contains("n=1") } && wc.sessionWindow().tabs.first?.url.contains("n=1") == true,
+              "the session lists it under the new window only")
+        wv?.evaluateJavaScript("window.zsMark") { [self] r, _ in
+            check((r as? Int) == 42, "the page kept running: its script state is there (no reload)")
+            t1.liveWebView?.evaluateJavaScript("document.title = 'Retitled'; 0")
+            after(0.5) { [self] in
+                check(wc.tabButtons.first?.toolTip?.hasPrefix("Retitled") == true && wc.window?.title == "Retitled",
+                      "a new title reaches the new window's strip and title (\(wc.window?.title ?? "-"))")
+                check(controller.tabButtons.count == controller.tabs.count, "the old window's strip has one button per tab")
+                navigateThere(wc, t1)
+            }
+        }
+    }
+
+    private func navigateThere(_ wc: BrowserWindowController, _ t1: Tab) {
+        var done = false
+        wc.onFinishLoad = { [self] t in
+            guard !done, t === t1 else { return }
+            done = true
+            wc.onFinishLoad = nil
+            check(n(t1) == 2,"a load in the moved tab finishes in the new window (\(t1.url?.absoluteString ?? "-"))")
+            sleepThere(wc, t1)
+        }
+        wc.open(url(2), typed: true)
+        after(8) { [self] in if !done { done = true; check(false, "a load in the moved tab finishes in the new window"); sleepThere(wc, t1) } }
+    }
+
+    private func sleepThere(_ wc: BrowserWindowController, _ t1: Tab) {
+        // A second tab in the new window, so the moved one can go to sleep.
+        wc.makeTab(selecting: true, restoring: Tab.Closed(index: 1, url: url(3), title: "Charlie", state: nil))
+        t1.suspend(canSleep: { true }) { [self] slept in
+            check(slept && t1.isSuspended, "the moved tab can sleep in the new window")
+            wc.select(t1)
+            let wv = t1.liveWebView
+            check(wv?.navigationDelegate === wc && wv?.uiDelegate === wc, "woken up, its new web view reports to the new window")
+            check(menu(t1, "Move Tab to New Window", in: wc).map { $0.isEnabled } == true && wc.tabs.count == 2,
+                  "with two tabs it can move on again")
+            guard let other = wc.tabs.first(where: { $0 !== t1 }) else { check(false, "a background tab"); return finish() }
+            moveSleeping(wc, t1, other)
+        }
+    }
+
+    /// A background tab, asleep, moved on: it wakes in its own window, reporting there.
+    private func moveSleeping(_ wc: BrowserWindowController, _ t1: Tab, _ other: Tab) {
+        // Loaded first: a page still loading can't be checked for typed text, so it stays awake.
+        after(1.5) { [self] in moveSleepingLoaded(wc, t1, other) }
+    }
+
+    private func moveSleepingLoaded(_ wc: BrowserWindowController, _ t1: Tab, _ other: Tab) {
+        other.suspend(canSleep: { true }) { [self] slept in
+            check(slept && other.isSuspended && wc.current === t1,
+                  "a background tab asleep (slept \(slept), suspended \(other.isSuspended), front \(wc.current === t1), \(other.url?.absoluteString ?? "-"))")
+            guard let w3 = wc.moveToNewWindow(other) else { check(false, "a sleeping background tab can be moved"); return finish() }
+            check(wc.tabs.count == 1 && wc.current === t1 && w3.current === other && w3.tabs.count == 1,
+                  "a sleeping background tab moves; the front tab stays in front")
+            check(wc.tabButtons.count == 1 && (wc.tabButtons.first as? TabButton)?.tab === t1
+                  && wc.sessionWindow().tabs.count == 1 && w3.sessionWindow().tabs.count == 1,
+                  "the old window's strip and session drop it, the new one's have it")
+            check(other.liveWebView?.navigationDelegate === w3 && other.liveWebView?.uiDelegate === w3,
+                  "it wakes in the new window, reporting there")
+            w3.tabs.forEach { w3.close($0, remember: false) }
+            check(wc.tabs.count == 1 && menu(t1, "Move Tab to New Window", in: wc)?.isEnabled == false && wc.moveToNewWindow(t1) == nil
+                  && wc.tabs.first === t1, "a window's only tab can't be moved (greyed out, does nothing)")
+            privateWindow()
+        }
+    }
+
+    private func privateWindow() {
+        let p = BrowserWindowController(initialURL: nil, mode: .private)
+        let a = p.makeTab(selecting: false, restoring: Tab.Closed(index: 1, url: url(4), title: "Delta", state: nil))
+        check(p.tabs.count == 2 && menu(a, "Move Tab to New Window", in: p)?.isEnabled == false && p.moveToNewWindow(a) == nil && p.tabs.count == 2,
+              "in a private window it is greyed out and does nothing")
+        p.tabs.forEach { p.close($0, remember: false) }
+        shootMoved()
+    }
+
+    private var moved: BrowserWindowController?
+
+    private func shootMoved() {
+        guard let wc = moved else { return finish() }
+        let url = URL(fileURLWithPath: output.deletingPathExtension().path + "-moved.png")
+        SelfTest.writeWindowPNG(of: wc, to: url) { [self] error in
+            if let error { print("reorder-test: screenshot failed \(error)") } else { print("reorder-test: wrote \(url.path)") }
+            finish()
+        }
+    }
+
+    private func load(_ u: URL, then: @escaping () -> Void) {
+        var done = false
+        controller.onFinishLoad = { [weak self] _ in
+            guard !done else { return }
+            done = true
+            self?.controller.onFinishLoad = nil
+            self?.after(0.3, then)
+        }
+        controller.open(u, typed: true)
     }
 
     private func finish() {
