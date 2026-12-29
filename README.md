@@ -44,8 +44,12 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   pose as something else), no hidden dot, no path separators, always `.pdf`.
   Background colours and images are left out unless Settings ▸ General ▸ Print
   backgrounds is on (off by default, as in Safari and Chrome). Both are greyed out on a crashed tab. Pages may still handle ⌘P themselves
-  (Google Docs does), as in Safari and Chrome; `window.print()` from a page is
-  not supported yet.
+  (Google Docs does), as in Safari and Chrome. A page's own Print button
+  (`window.print()`) opens the same sheet, but only on the tab in front with
+  nothing else up, 3 times at most until you type an address, and not
+  again for 2 seconds after the sheet closes, so a page can't loop it. A tab
+  whose dialogs you silenced gets none. An ignored request returns to the
+  page as if cancelled.
 - Settings (⌘,): a native window with two panes, General and Privacy, and
   tab sleep under a collapsed Advanced. Every switch applies right away, no
   restart. Test modes read and write a throwaway defaults suite per run, never
@@ -385,7 +389,7 @@ python3 -I scripts/serve-test-pages.py Tests/PrivatePages 8791   # in another te
 python3 -I scripts/serve-test-pages.py Tests/FormPages 8803   # in another terminal (answers a POST with the count of POSTs to that path)
 .build/debug/ZeroBrowser --form-test out.png http://127.0.0.1:8803/index.html   # sending a form again: ⌘R/Back ask (Return/Escape cancel), Send Again sends once, a page can't re-send or loop the question, navigating, crashing, switching or closing the tab takes it away
 python3 -I scripts/serve-test-pages.py Tests/PrintPages 8799   # in another terminal
-.build/debug/ZeroBrowser --print-dir /tmp/pdf --print-test out.png http://127.0.0.1:8799/index.html   # ⌘P / Export as PDF…: safe name, clean tab/window title, paginated PDF, print CSS, Print backgrounds off/on, no address printed, greyed out when crashed or under a sheet
+.build/debug/ZeroBrowser --print-dir /tmp/pdf --print-test out.png http://127.0.0.1:8799/index.html   # ⌘P / Export as PDF…: safe name, clean tab/window title, paginated PDF, print CSS, Print backgrounds off/on, no address printed, greyed out when crashed or under a sheet, window.print(): sheet, prints the page, cooldown, cap of 3
 ```
 
 ## Prompt-injection suite

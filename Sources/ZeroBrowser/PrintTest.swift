@@ -35,7 +35,7 @@ final class PrintTest {
     private func enabled(_ title: String) -> Bool { item(title).map { controller.validateMenuItem($0) } ?? false }
 
     func run() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 100) { [weak self] in
             print("print-test: FAIL timed out"); self?.failures += 1; self?.finish()
         }
         let p = item("Print…")
@@ -229,10 +229,111 @@ final class PrintTest {
             SelfTest.writeWindowPNG(of: controller, to: shot) { [self] error in
                 if error == nil { print("print-test: wrote \(shot.path)") }
                 setPrintBackgrounds(false)
-                finish()
+                if let sheet = controller.window?.attachedSheet { controller.window?.endSheet(sheet, returnCode: .cancel) }
+                after(1.0) { [self] in pagePrint() }
             }
         }
     }
+
+    // MARK: window.print() from the page
+
+    /// The page calls print() (from a timer, so evaluateJavaScript isn't the
+    /// one waiting); `returned` counts calls that came back.
+    private func pagePrintCall() {
+        controller.current?.liveWebView?.evaluateJavaScript(
+            "setTimeout(() => { print(); window.zpReturned = (window.zpReturned || 0) + 1 }, 0); 0")
+    }
+
+    private func returned(_ then: @escaping (Int) -> Void) {
+        controller.current?.liveWebView?.evaluateJavaScript("window.zpReturned || 0") { v, _ in then((v as? Int) ?? -1) }
+    }
+
+    private var printSheet: NSWindow? {
+        guard let s = controller.window?.attachedSheet, !(s is NSSavePanel) else { return nil }
+        return s
+    }
+
+    /// window.print() opens the native print sheet; the page waits until it
+    /// closes. Right after, a new print() is ignored (cooldown); a page gets
+    /// \(PagePrintGate.maxPerPage) sheets, then print() returns at once.
+    private func pagePrint() {
+        check(controller.window?.attachedSheet == nil, "no sheet left before window.print()")
+        pagePrintCall()
+        after(2.0) { [self] in
+            guard let sheet = printSheet else { check(false, "window.print() opens the print sheet"); return finish() }
+            check(true, "window.print() opens the print sheet")
+            // The page's script is stopped inside print(): a script sent now
+            // gets no answer until the sheet closes.
+            var answered = false
+            controller.current?.liveWebView?.evaluateJavaScript("1") { _, _ in answered = true }
+            after(0.6) { [self] in
+                check(!answered, "the page waits inside print() while the sheet is up")
+                // Only the native sheet: a window shot would ask the waiting page to draw.
+                let shot = URL(fileURLWithPath: output.deletingPathExtension().path + "-pageprint-sheet.png")
+                if WindowShot.write(sheet, to: shot) { print("print-test: wrote \(shot.path)") }
+                do {
+                    controller.window?.endSheet(sheet, returnCode: .cancel)
+                    after(0.8) { [self] in
+                        returned { [self] n in
+                            check(n == 1 && controller.window?.attachedSheet == nil, "Cancel: the sheet goes and print() returns (returned \(n))")
+                            pagePrintCall() // within the cooldown
+                            after(1.0) { [self] in
+                                returned { [self] n in
+                                    check(controller.window?.attachedSheet == nil && n == 2, "a print() right after is ignored (returned \(n))")
+                                    pagePrintToFile()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// What window.print() prints: the page, drawn while its script waits
+    /// in print(). Same operation as the sheet's, saved to a file instead
+    /// (the sheet's Print is greyed out with no printer set up).
+    private func pagePrintToFile() {
+        after(Double(PagePrintGate.cooldown) + 0.3) { [self] in
+            let pdf = dir.appendingPathComponent("window-print-\(UUID().uuidString).pdf")
+            controller.pagePrintToFileForTest = pdf
+            pagePrintCall()
+            after(4.0) { [self] in
+                let text = PDFDocument(url: pdf)?.string ?? ""
+                check(text.contains("PRINTMARKER-7Q4") && text.contains("PRINTEND-3K8"),
+                      "window.print() prints the page, first to last line (\(text.count) characters)")
+                try? FileManager.default.removeItem(at: pdf)
+                returned { [self] n in
+                    check(n == 3, "and print() returns when it's done (returned \(n))")
+                    pagePrintCap(shown: 2)
+                }
+            }
+        }
+    }
+
+    /// Past the cooldown each print() opens the sheet again, up to the cap.
+    private func pagePrintCap(shown: Int) {
+        after(Double(PagePrintGate.cooldown) + 0.3) { [self] in
+            pagePrintCall()
+            after(1.5) { [self] in
+                if shown < PagePrintGate.maxPerPage {
+                    guard let sheet = printSheet else { check(false, "print() number \(shown + 1) opens the sheet"); return finish() }
+                    check(true, "print() number \(shown + 1) opens the sheet")
+                    controller.window?.endSheet(sheet, returnCode: .cancel)
+                    pagePrintCap(shown: shown + 1)
+                } else {
+                    returned { [self] n in
+                        check(printSheet == nil && n == shown + 2,
+                              "past \(PagePrintGate.maxPerPage) sheets, print() returns at once with no sheet (returned \(n))")
+                        check(enabled("Print…"), "⌘P still works for the user")
+                        finish()
+                    }
+                }
+            }
+        }
+    }
+
+    private func after(_ s: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + s, execute: f) }
 
     private func finish() {
         print("print-test: \(failures == 0 ? "ALL PASS" : "\(failures) FAILED")")

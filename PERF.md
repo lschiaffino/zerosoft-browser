@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-29 | window.print() from a page (nothing on the load path) | 79.6 | 203.3 | n/a | 268 | 764 |
 | 2026-12-29 | Standard menu items (Stop, Reload From Origin, Close Window…): menu only | 78.9 | 202.5 | n/a | 257 | 693 |
 | 2026-12-29 | Ask before sending a form again (one check per main-frame navigation; sheet only on a re-send) | 79.3 | 203.4 | n/a | 260 | 713 |
 | 2026-12-29 | Tab right-click menu, ⌥⌘W (menu built when shown). First run 291 / 816 ms, rerun 258 / 692 (noise) | 79.3 | 203.2 | n/a | 258 | 692 |

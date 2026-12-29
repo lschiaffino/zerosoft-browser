@@ -63,6 +63,45 @@ extension BrowserWindowController {
         op.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
     }
 
+    /// `window.print()` from the page (WebKit SPI: WKUIDelegatePrivate).
+    /// The page waits in print() until `completionHandler` runs. The same
+    /// native print sheet as ⌘P, if `PagePrintGate` allows it; otherwise the
+    /// page gets its answer at once, as if the user cancelled. The whole
+    /// page prints, also when a frame asked.
+    @objc(_webView:printFrame:pdfFirstPageSize:completionHandler:)
+    func pageAskedToPrint(_ webView: WKWebView, printFrame frame: AnyObject?, pdfFirstPageSize size: CGSize,
+                          completionHandler: @escaping () -> Void) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard let tab = tabs.first(where: { $0.liveWebView === webView }), let window,
+              tab.printGate.allows(isFrontTab: tab === current && window.isVisible,
+                                   busy: window.attachedSheet != nil || pageDialog != nil,
+                                   silenced: tab.dialogGate.silenced, now: now),
+              let wv = printableWebView, wv === webView else {
+            completionHandler()
+            return
+        }
+        tab.printGate.didShow()
+        Self.applyPrintBackgrounds(to: wv)
+        let info = Self.pagePrintInfo()
+        if let file = pagePrintToFileForTest {
+            pagePrintToFileForTest = nil
+            info.jobDisposition = .save
+            info.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = file
+        }
+        let op = Self.printOperation(for: wv, info: info)
+        op.showsPrintPanel = info.jobDisposition != .save
+        op.showsProgressPanel = true
+        op.jobTitle = printJobTitle
+        pagePrintsWaiting[ObjectIdentifier(op)] = (tab, completionHandler)
+        op.runModal(for: window, delegate: self, didRun: #selector(pagePrintDidRun(_:success:contextInfo:)), contextInfo: nil)
+    }
+
+    @objc func pagePrintDidRun(_ op: NSPrintOperation, success: Bool, contextInfo: UnsafeMutableRawPointer?) {
+        guard let waiting = pagePrintsWaiting.removeValue(forKey: ObjectIdentifier(op)) else { return }
+        waiting.tab?.printGate.didClose(now: ProcessInfo.processInfo.systemUptime)
+        waiting.done()
+    }
+
     @objc func exportPDF(_ sender: Any?) {
         guard printableWebView != nil, let window, let tab = current else { NSSound.beep(); return }
         let page = ExportedPage(tab)
