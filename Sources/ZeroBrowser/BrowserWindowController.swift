@@ -459,9 +459,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             && TabReorder.canMoveToNewWindow(mode: mode, tabCount: tabs.count, sheetShown: window?.attachedSheet != nil, closing: tab.closing)
     }
 
-    @discardableResult
     /// `tornOffAt`: a tab dragged off the strip and let go at this screen
     /// point; the new window opens there with its strip under the pointer.
+    @discardableResult
     func moveToNewWindow(_ tab: Tab, tornOffAt pointer: NSPoint? = nil) -> BrowserWindowController? {
         // The app keeps every window: without it the moved tab would be lost.
         guard let app = NSApp.delegate as? AppDelegate, canMoveToNewWindow(tab) else { NSSound.beep(); return nil }
