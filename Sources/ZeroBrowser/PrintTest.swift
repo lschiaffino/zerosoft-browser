@@ -82,7 +82,54 @@ final class PrintTest {
             let leftovers = names.filter { $0.hasPrefix(".zerosoft-export-") }
             check(leftovers.isEmpty, "no temporary file left next to it (\(leftovers))")
             inspect(pdfURL)
-            changed(tab)
+            backgrounds(tab)
+        }
+    }
+
+    /// Pixels of the page's red background band on a PDF page.
+    private func redPixels(_ page: PDFPage) -> Int {
+        let size = page.bounds(for: .mediaBox).size
+        let img = page.thumbnail(of: NSSize(width: size.width / 2, height: size.height / 2), for: .mediaBox)
+        guard let tiff = img.tiffRepresentation, let bmp = NSBitmapImageRep(data: tiff) else { return -1 }
+        var n = 0
+        for x in stride(from: 0, to: bmp.pixelsWide, by: 2) {
+            for y in stride(from: 0, to: bmp.pixelsHigh, by: 2) {
+                guard let c = bmp.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                if c.redComponent > 0.8 && c.greenComponent < 0.3 && c.blueComponent < 0.3 { n += 1 }
+            }
+        }
+        return n
+    }
+
+    /// Sets the Settings ▸ General checkbox by clicking the real one (only
+    /// when it isn't already in that state). Returns the saved value.
+    @discardableResult
+    private func setPrintBackgrounds(_ on: Bool) -> Bool {
+        let g = SettingsWindowController.shared.general
+        _ = g.view
+        g.refresh()
+        if (g.printBackgrounds.state == .on) != on { g.printBackgrounds.performClick(nil) }
+        return BrowserSettings.printBackgrounds(in: AppSettings.defaults)
+    }
+
+    /// Settings ▸ General ▸ "Print backgrounds" on: the same export now
+    /// carries the red band; off again, it doesn't.
+    private func backgrounds(_ tab: Tab) {
+        check(setPrintBackgrounds(true), "ticking Settings ▸ General ▸ Print backgrounds is remembered")
+        let url = dir.appendingPathComponent("backgrounds.pdf")
+        guard let wv = tab.liveWebView else { check(false, "page still live"); return changed(tab) }
+        controller.writePDF(of: wv, to: url, progress: false) { [self] ok in
+            let doc = PDFDocument(url: url)
+            let red = doc?.page(at: 0).map(redPixels) ?? -1
+            check(ok && red > 100, "with Print backgrounds on, the page's background colour is printed (\(red) red samples)")
+            check(!setPrintBackgrounds(false), "unticking it turns it off again")
+            let again = dir.appendingPathComponent("backgrounds-off.pdf")
+            controller.writePDF(of: wv, to: again, progress: false) { [self] ok in
+                let doc = PDFDocument(url: again)
+                let red = doc?.page(at: 0).map(redPixels) ?? -1
+                check(ok && red == 0, "turned off, the next export has no background colour (\(red) red samples)")
+                changed(tab)
+            }
         }
     }
 
@@ -122,6 +169,8 @@ final class PrintTest {
         check(!metaText.contains("127.0.0.1") && !metaText.contains("\u{202E}"), "PDF metadata has no address and no bidi override")
         print("print-test: info PDF metadata \(metaText.debugDescription)")
         if let first = doc.page(at: 0) {
+            let red = redPixels(first)
+            check(red == 0, "Print backgrounds is off by default: no background colour printed (\(red) red samples)")
             let size = first.bounds(for: .mediaBox).size
             let paper = NSPrintInfo.shared.paperSize
             check(abs(size.width - paper.width) < 1 && abs(size.height - paper.height) < 1,
@@ -165,6 +214,8 @@ final class PrintTest {
 
     /// ⌘P opens the print sheet on the window; while it's up, both items grey out.
     private func sheet() {
+        // The setting is read when the sheet opens: on now, the page prints backgrounds.
+        setPrintBackgrounds(true)
         controller.printPage(nil)
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [self] in
             // (NSPrintOperation.current is only set inside the operation's own run.)
@@ -172,9 +223,12 @@ final class PrintTest {
             print("print-test: info sheet \(s.map { String(describing: type(of: $0)) } ?? "none")")
             check(s != nil && !(s is NSSavePanel) && s?.contentView?.subviews.isEmpty == false, "Print… shows the print sheet on the window")
             check(!enabled("Print…") && !enabled("Export as PDF…"), "both greyed out while a sheet is up")
+            check(controller.current?.liveWebView?.configuration.preferences.shouldPrintBackgrounds == true,
+                  "opening the sheet set the page's print-backgrounds preference from Settings (the exports above prove what it prints)")
             let shot = URL(fileURLWithPath: output.deletingPathExtension().path + "-sheet.png")
             SelfTest.writeWindowPNG(of: controller, to: shot) { [self] error in
                 if error == nil { print("print-test: wrote \(shot.path)") }
+                setPrintBackgrounds(false)
                 finish()
             }
         }

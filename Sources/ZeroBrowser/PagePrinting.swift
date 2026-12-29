@@ -45,8 +45,17 @@ extension BrowserWindowController {
         return op
     }
 
+    /// Applies Settings ▸ General ▸ "Print backgrounds" to `wv` (a
+    /// print-only preference: it changes nothing on screen). Set before the
+    /// print operation exists: WebKit keeps the pages it laid out, so a
+    /// change made while a print sheet is up would only reach the next print.
+    static func applyPrintBackgrounds(to wv: WKWebView) {
+        wv.configuration.preferences.shouldPrintBackgrounds = BrowserSettings.printBackgrounds(in: AppSettings.defaults)
+    }
+
     @objc func printPage(_ sender: Any?) {
         guard let wv = printableWebView, let window else { NSSound.beep(); return }
+        Self.applyPrintBackgrounds(to: wv)
         let op = Self.printOperation(for: wv, info: Self.pagePrintInfo())
         op.showsPrintPanel = true
         op.showsProgressPanel = true
@@ -111,6 +120,7 @@ extension BrowserWindowController {
         let info = Self.pagePrintInfo()
         info.jobDisposition = .save
         info.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = temp
+        Self.applyPrintBackgrounds(to: wv)
         let op = Self.printOperation(for: wv, info: info)
         op.showsPrintPanel = false
         op.showsProgressPanel = progress
