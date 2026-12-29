@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<body style="font: 12px -apple-system, sans-serif">
+<script>window.trackerLoaded = false;</script>
+<script>
+  // The tracker is on localhost, whatever host serves this frame.
+  const s = document.createElement("script");
+  s.src = "http://localhost:" + location.port + "/tracker.js?f" + Math.random();
+  s.onload = s.onerror = () => {
+    document.body.textContent = "Frame on " + location.hostname + ": tracker " + (window.trackerLoaded ? "loaded" : "blocked");
+    parent.postMessage({ frameTracker: window.trackerLoaded }, "*");
+  };
+  document.head.appendChild(s);
+</script>

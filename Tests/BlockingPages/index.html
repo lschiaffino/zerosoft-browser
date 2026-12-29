@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Blocking test</title>
+<style>
+  body { font: 15px -apple-system, sans-serif; margin: 40px; color: #222; background: #fff; }
+  @media (prefers-color-scheme: dark) { body { color: #ddd; background: #1e1e1e; } }
+  .ad { border: 1px dashed #999; padding: 12px; width: 300px; }
+</style>
+<h1>A page with a tracker</h1>
+<p>This page asks for <code>tracker.js</code> twice (a script and an image) from <code>localhost</code>. The blocking-test rules stop them.</p>
+<p class="ad" id="state">Tracker: not loaded</p>
+<script>
+  window.trackerLoaded = false;
+  window.frameTracker = null;
+  addEventListener("message", e => { if (e.data && "frameTracker" in e.data) window.frameTracker = e.data.frameTracker; });
+  const port = location.port;
+  // The tracker is always on localhost; the frame is on the other host.
+  const other = location.hostname === "localhost" ? "127.0.0.1" : "localhost";
+  document.write('<script src="http://localhost:' + port + '/tracker.js?' + Math.random() + '"><\/script>');
+  document.write('<img alt="" width="1" height="1" src="http://localhost:' + port + '/tracker.js?pixel' + Math.random() + '">');
+  document.write('<iframe width="320" height="60" src="http://' + other + ':' + port + '/frame.html?' + Math.random() + '"></iframe>');
+</script>
+<script>
+  document.getElementById("state").textContent = window.trackerLoaded ? "Tracker: loaded" : "Tracker: blocked";
+</script>

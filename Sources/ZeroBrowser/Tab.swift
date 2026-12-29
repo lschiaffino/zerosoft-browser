@@ -143,6 +143,17 @@ final class Tab: NSObject {
     let isPrivate: Bool
     /// Pop-ups this tab's pages asked for: blocked list and click budget.
     var popupGate = PopupGate()
+    /// Loads the blocking rules stopped since the page in front committed
+    /// (WebKit reports each one; see `BrowserWindowController`).
+    var blockedOnPage = 0
+    /// The page on screen loaded with blocking off (its site was excepted
+    /// when it was allowed). Bound to the page: changing the exception
+    /// applies from the tab's next page load.
+    private(set) var blockingOff = false
+    /// What allowed main-frame navigations decided, by site, until a page
+    /// commits (a same-document navigation decided meanwhile can't overwrite
+    /// the decision for the page that is loading).
+    var pendingBlocking: [String: Bool] = [:]
     /// The page opened this tab (window.open, target=_blank): only such a
     /// tab may be closed by its page's window.close().
     var openedByPage = false
@@ -232,6 +243,8 @@ final class Tab: NSObject {
             config.userContentController = WKUserContentController()
             ContentBlocker.shared.attach(to: config.userContentController) {}
         }
+        blockingOff = false // a new web view starts with nothing loaded
+        pendingBlocking = [:]
         config.websiteDataStore = dataStore
         config.preferences.javaScriptCanOpenWindowsAutomatically = PopupBlocker.letsWebKitAsk
         config.preferences.isFraudulentWebsiteWarningEnabled = true
@@ -305,6 +318,7 @@ final class Tab: NSObject {
         crashNotice = nil
         reloadOnSelect = false
         popupGate.pageChanged()
+        blockedOnPage = 0
         userResend = nil
         pageGeneration += 1
         // The new page's process answers (it may be a new process, from which
@@ -570,6 +584,13 @@ final class Tab: NSObject {
             else { wv.loadHTMLString(StartPage.html(rules: ContentBlocker.shared.ruleCount, isPrivate: self.isPrivate), baseURL: nil) }
         }
         showsStartPage = url == nil
+    }
+
+    /// A main-frame navigation committed: the page now on screen is the one
+    /// the last decision was for.
+    func blockingCommitted() {
+        blockingOff = BlockingExceptions.site(committedURL).flatMap { pendingBlocking[$0] } ?? false
+        pendingBlocking = [:]
     }
 
     /// Loads local HTML (benchmark pages) once the blocker rules are attached.

@@ -1,3 +1,4 @@
+import BrowserCore
 import WebKit
 
 /// Built-in tracker/ad blocking. Rules are compiled once into WebKit's
@@ -11,14 +12,33 @@ final class ContentBlocker {
     private var finished = false
     /// The rules are compiled (or failed): `attach` runs its closure at once.
     var isReady: Bool { finished }
+    /// Extra rules for an e2e suite (`--blocking-test`), compiled under their
+    /// own identifier so the real list on disk is never replaced by them.
+    var testRules: [[String: Any]] = []
+    static let testIdentifier = "zerosoft-test-rules"
+    /// WebKit's store for the compiled rules. Test rules go to a throwaway
+    /// folder, never next to the real list in ~/Library.
+    private(set) lazy var store: WKContentRuleListStore = {
+        guard !testRules.isEmpty else { return .default() }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("zerosoft-test-rules-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return WKContentRuleListStore(url: dir) ?? .default()
+    }()
 
     func prepare() {
         guard let url = AppResources.url(forResource: "blocklist", withExtension: "json"),
               let json = try? String(contentsOf: url, encoding: .utf8) else {
             lastError = "blocklist.json missing"; return
         }
-        ruleCount = (try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [Any])?.count ?? 0
-        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "zerosoft-starter-v1", encodedContentRuleList: json) { [weak self] list, error in
+        var source = json
+        var identifier = "zerosoft-starter-v1"
+        if !testRules.isEmpty, let base = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [Any],
+           let data = try? JSONSerialization.data(withJSONObject: base + testRules) {
+            source = String(decoding: data, as: UTF8.self)
+            identifier = Self.testIdentifier
+        }
+        ruleCount = (try? JSONSerialization.jsonObject(with: Data(source.utf8)) as? [Any])?.count ?? 0
+        store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: source) { [weak self] list, error in
             guard let self else { return }
             if let error { self.lastError = error.localizedDescription; NSLog("content blocker: \(error)") }
             self.ruleList = list
@@ -41,5 +61,100 @@ final class ContentBlocker {
         } else {
             pending.append((controller, then))
         }
+    }
+}
+
+extension BrowserWindowController {
+    /// WebKit SPI on `WKWebpagePreferences`: content blockers on or off for
+    /// the document a navigation loads (Safari's "Reload Without Content
+    /// Blockers"). Bound to that document, so the page still on screen keeps
+    /// its rules while it navigates, and a cancelled navigation changes
+    /// nothing. Without it, the switch isn't offered.
+    static let contentBlockersSetter = NSSelectorFromString("_setContentBlockersEnabled:")
+    static var canTurnOffBlocking: Bool { WKWebpagePreferences().responds(to: contentBlockersSetter) }
+
+    static func setContentBlockers(enabled: Bool, in preferences: WKWebpagePreferences) {
+        guard preferences.responds(to: contentBlockersSetter) else { return }
+        typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
+        let imp = preferences.method(for: contentBlockersSetter)
+        unsafeBitCast(imp, to: Setter.self)(preferences, contentBlockersSetter, enabled)
+    }
+
+    /// WebKit calls this variant (rather than the one without preferences)
+    /// when the delegate has it: the same decision, plus blocking for the
+    /// new page when it is allowed in the main frame.
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 preferences: WKWebpagePreferences,
+                 decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
+        let url = navigationAction.request.url
+        let isMain = navigationAction.targetFrame?.isMainFrame == true
+        self.webView(webView, decidePolicyFor: navigationAction) { [weak self, weak webView] policy in
+            if policy == .allow, isMain, let self, let webView,
+               let tab = self.tabs.first(where: { $0.liveWebView === webView }) {
+                let off = Self.canTurnOffBlocking && self.exceptions.blocking.isOff(forPage: url)
+                Self.setContentBlockers(enabled: !off, in: preferences)
+                if let site = BlockingExceptions.site(url) { tab.pendingBlocking[site] = off }
+            }
+            decisionHandler(policy, preferences)
+        }
+    }
+
+    /// WebKit SPI (`WKNavigationDelegatePrivate`): a content rule list acted
+    /// on a load in `webView`. Only counted, for the site info popover; the
+    /// URL is not kept. Without the SPI the count stays 0.
+    @objc(_webView:contentRuleListWithIdentifier:performedAction:forURL:)
+    func contentRuleList(_ webView: WKWebView, identifier: NSString?, performedAction action: NSObject?, for url: NSURL?) {
+        guard let action, action.responds(to: NSSelectorFromString("blockedLoad")),
+              (action.value(forKey: "blockedLoad") as? Bool) == true,
+              let tab = tabs.first(where: { $0.liveWebView === webView }) else { return }
+        tab.blockedOnPage = BlockingStatus.adding(tab.blockedOnPage)
+        if tab === current { syncShieldLabel() }
+    }
+
+    /// The toolbar's shield: what blocking did on the page in front
+    /// ("shield 3"), "shield off" where the user turned it off (or the rules
+    /// never compiled), nothing on the start page.
+    func syncShieldLabel() {
+        guard ContentBlocker.shared.ruleList != nil else {
+            // Still compiling: nothing to say yet (the first load waits for it).
+            shieldLabel.stringValue = ContentBlocker.shared.isReady ? "shield off" : ""
+            shieldLabel.toolTip = ContentBlocker.shared.isReady ? "Built-in blocking is unavailable: its rules didn't compile." : nil
+            return
+        }
+        guard let tab = current, let info = blockingInfo(for: tab) else {
+            shieldLabel.stringValue = ""
+            shieldLabel.toolTip = nil
+            return
+        }
+        let shown = min(info.blocked, BlockingStatus.maxShown)
+        shieldLabel.stringValue = info.off ? "shield off" : "shield \(shown)\(info.blocked > BlockingStatus.maxShown ? "+" : "")"
+        shieldLabel.toolTip = BlockingStatus.summary(blocked: info.blocked, off: info.off, siteOff: info.siteOff, isPrivate: info.isPrivate)
+            + " Site Info (the button before the address) turns it off or on."
+    }
+
+    /// What the popover shows about blocking on the tab's page; nil when the
+    /// page has no site to turn it off for, or the rules never compiled.
+    func blockingInfo(for tab: Tab) -> SiteInfo.Blocking? {
+        guard ContentBlocker.shared.ruleList != nil, Self.canTurnOffBlocking,
+              BlockingExceptions.site(tab.committedURL) != nil else { return nil }
+        return SiteInfo.Blocking(blocked: tab.blockedOnPage, off: tab.blockingOff,
+                                 siteOff: exceptions.blocking.isOff(forPage: tab.committedURL), isPrivate: tab.isPrivate)
+    }
+
+    /// Turns blocking off or back on for the site of the tab's page (this
+    /// window's set: normal windows share one, a private window has its
+    /// own) and reloads the page, whose navigation decision applies it.
+    /// The switch follows what the page on screen loaded with: a page still
+    /// unblocked after another tab turned the site back on offers Turn On.
+    /// Other tabs on the site follow on their next load.
+    func toggleBlocking(in tab: Tab) {
+        siteInfoPopoverClose()
+        guard let url = tab.committedURL, BlockingExceptions.site(url) != nil else { return }
+        let off = !tab.blockingOff
+        exceptions.blocking.set(off: off, forPage: url)
+        NotificationCenter.default.post(name: SiteInfo.exceptionsChanged, object: nil)
+        // The ⌘R path: a form result asks before sending again (the user's
+        // reload), a crashed or frozen page is handled as it is there.
+        if tab === current { reload(nil) } else { tab.liveWebView?.reload() }
     }
 }

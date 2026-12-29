@@ -80,7 +80,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     let captureButton = NSButton(title: "", target: nil, action: nil)
     /// Speaker for the current tab: playing or muted (TabAudioUI.swift).
     let audioButton = AudioButton(title: "", target: nil, action: nil)
-    private let shieldLabel = NSTextField(labelWithString: "")
+    let shieldLabel = NSTextField(labelWithString: "")
     /// Bookmarks bar under the toolbar (⇧⌘B, BookmarksBarView.swift).
     let bookmarksBar = BookmarksBarView()
     private var bookmarksBarHeight: NSLayoutConstraint?
@@ -688,8 +688,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         syncZoomButton()
         syncCaptureButton()
         syncAudioButton()
-        let blocker = ContentBlocker.shared
-        shieldLabel.stringValue = blocker.ruleList != nil ? "shield \(blocker.ruleCount)" : "shield off"
+        syncShieldLabel()
     }
 
     @objc private func tabClicked(_ sender: NSButton) {
@@ -771,7 +770,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                                        mediaAllowed: top.isEmpty ? [] : exceptions.media.allowedDevices(onTop: top),
                                        onStopMedia: { [weak self] in self?.stopAllowingMedia(onTop: top) },
                                        siteDataStore: dataStore,
-                                       onClearSiteData: { [weak self] name in self?.confirmClearSiteData(siteName: name) }) { [weak self, weak tab] host in
+                                       onClearSiteData: { [weak self] name in self?.confirmClearSiteData(siteName: name) },
+                                       blocking: blockingInfo(for: tab),
+                                       onToggleBlocking: { [weak self, weak tab] in
+                                           guard let tab else { return }
+                                           self?.toggleBlocking(in: tab)
+                                       }) { [weak self, weak tab] host in
             self?.siteInfoPopover?.close()
             self?.exceptions.https.revokeHTTP(for: host)
             NotificationCenter.default.post(name: SiteInfo.exceptionsChanged, object: nil)
@@ -1435,6 +1439,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         guard let tab = tabs.first(where: { $0.liveWebView === webView }) else { return }
         tab.committedURL = webView.url
         ZoomManager.shared.pageCommitted(in: tab)
+        tab.blockingCommitted()
         // A new page is up: crash panel, pending reload and fallbacks go.
         let hadPanel = tab.crashNotice != nil
         tab.pageCommitted()

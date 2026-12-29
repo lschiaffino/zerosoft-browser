@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var bookmarkTest: BookmarkTest?
     var zoomTest: ZoomTest?
     var audioTest: AudioTest?
+    var blockingTest: BlockingTest?
     var pinTest: PinTest?
     var reorderTest: ReorderTest?
     var privateTest: PrivateTest?
@@ -34,7 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = CommandLine.arguments
-        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test", "--sitedata-test", "--settings-test", "--print-test", "--form-test", "--audio-test", "--pin-test", "--reorder-test"].contains { args.contains($0) }
+        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test", "--sitedata-test", "--settings-test", "--print-test", "--form-test", "--audio-test", "--pin-test", "--reorder-test", "--blocking-test"].contains { args.contains($0) }
         // First, before anything reads a setting: tests never see or change
         // the user's real settings.
         if testMode {
@@ -47,6 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         NSApp.mainMenu = MainMenu.build()
         installTabKeyMonitor()
+        if args.contains("--blocking-test") { ContentBlocker.shared.testRules = [BlockingTest.rule] }
         ContentBlocker.shared.prepare()
         TabSuspender.shared.windows = { [weak self] in self?.windows.filter { !$0.tabs.isEmpty } ?? [] } // includes minimized windows
         TabSuspender.shared.start()
@@ -161,6 +163,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             wc.showWindow(nil)
             reorderTest = ReorderTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.reorderTest?.run() }
+        } else if let i = args.firstIndex(of: "--blocking-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
+            let wc = BrowserWindowController(initialURL: nil)
+            windows.append(wc)
+            wc.showWindow(nil)
+            blockingTest = BlockingTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.blockingTest?.run() }
         } else if let i = args.firstIndex(of: "--audio-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
             let wc = BrowserWindowController(initialURL: nil)
             windows.append(wc)

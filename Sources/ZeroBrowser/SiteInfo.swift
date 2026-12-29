@@ -8,6 +8,16 @@ import WebKit
 enum SiteInfo {
     static let exceptionsChanged = Notification.Name("ZeroBrowser.httpExceptionsChanged")
 
+    /// Built-in blocking on the page: what it stopped, or that it is off.
+    struct Blocking: Equatable {
+        let blocked: Int
+        /// The page on screen loaded with blocking off.
+        let off: Bool
+        /// The site is excepted now (may differ until the page reloads).
+        let siteOff: Bool
+        let isPrivate: Bool
+    }
+
     /// Judged only from the committed page (what is on screen), and hidden
     /// while a navigation to another host is in flight, so a page can't put
     /// its own lock next to another site's address.
@@ -40,6 +50,8 @@ enum SiteInfo {
                         onStopMedia: @escaping () -> Void = {},
                         siteDataStore: WKWebsiteDataStore? = nil,
                         onClearSiteData: @escaping (String) -> Void = { _ in },
+                        blocking: Blocking? = nil,
+                        onToggleBlocking: @escaping () -> Void = {},
                         onRevoke: @escaping (String) -> Void) -> NSPopover {
         let state = security(of: tab, httpExceptions: httpExceptions)
         let host = SiteSecurity.displayHost(for: tab.committedURL)
@@ -103,6 +115,10 @@ enum SiteInfo {
             })
         }
 
+        if let blocking {
+            rows.append(blockingRows(blocking, onToggle: onToggleBlocking))
+        }
+
         if let store = siteDataStore, SiteData.canClear(url: tab.committedURL), !host.isEmpty {
             rows.append(siteDataRows(host: host, store: store, isPrivate: tab.isPrivate, onClear: onClearSiteData))
         }
@@ -147,6 +163,31 @@ extension SiteInfo {
             button.isEnabled = !SiteData.kinds(ofTypes: types).isEmpty
             button.toolTip = "Removes what \(name) stored \(isPrivate ? "in this private window" : "in this browser") and signs you out of it."
         }
+        let box = NSStackView(views: [row, button])
+        box.orientation = .vertical
+        box.alignment = .leading
+        box.spacing = 6
+        return box
+    }
+}
+
+extension SiteInfo {
+    /// "N trackers and ads blocked on this page." (or "Blocking is off…")
+    /// and the button that turns it off or back on for the site.
+    static func blockingRows(_ blocking: Blocking, onToggle: @escaping () -> Void) -> NSView {
+        let note = NSTextField(wrappingLabelWithString: BlockingStatus.summary(blocked: blocking.blocked, off: blocking.off,
+                                                                               siteOff: blocking.siteOff, isPrivate: blocking.isPrivate))
+        note.font = .systemFont(ofSize: 12)
+        note.preferredMaxLayoutWidth = 280
+        note.setAccessibilityIdentifier("blockingSummary")
+        let icon = NSImageView(image: NSImage(systemSymbolName: blocking.off ? "shield.slash" : "shield.lefthalf.filled",
+                                              accessibilityDescription: nil) ?? NSImage())
+        icon.contentTintColor = .secondaryLabelColor
+        let row = NSStackView(views: [icon, note])
+        row.spacing = 6
+        let button = ActionButton(title: BlockingStatus.toggleTitle(off: blocking.off), handler: onToggle)
+        button.toolTip = BlockingStatus.toggleToolTip(off: blocking.off)
+        button.setAccessibilityIdentifier("toggleBlocking")
         let box = NSStackView(views: [row, button])
         box.orientation = .vertical
         box.alignment = .leading
