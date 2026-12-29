@@ -194,7 +194,7 @@ final class MediaTest {
 
     private func tabButton(_ tab: Tab?) -> NSButton? {
         guard let tab, let i = controller.tabs.firstIndex(where: { $0 === tab }) else { return nil }
-        let b = controller.tabButtonsForTest
+        let b = controller.tabButtons
         return b.indices.contains(i) ? b[i] : nil
     }
 

@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var zoomTest: ZoomTest?
     var audioTest: AudioTest?
     var pinTest: PinTest?
+    var reorderTest: ReorderTest?
     var privateTest: PrivateTest?
     var siteDataTest: SiteDataTest?
     var settingsTest: SettingsTest?
@@ -33,7 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = CommandLine.arguments
-        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test", "--sitedata-test", "--settings-test", "--print-test", "--form-test", "--audio-test", "--pin-test"].contains { args.contains($0) }
+        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test", "--sitedata-test", "--settings-test", "--print-test", "--form-test", "--audio-test", "--pin-test", "--reorder-test"].contains { args.contains($0) }
         // First, before anything reads a setting: tests never see or change
         // the user's real settings.
         if testMode {
@@ -154,6 +155,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             wc.showWindow(nil)
             pinTest = PinTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.pinTest?.run() }
+        } else if let i = args.firstIndex(of: "--reorder-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
+            let wc = BrowserWindowController(initialURL: nil)
+            windows.append(wc)
+            wc.showWindow(nil)
+            reorderTest = ReorderTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.reorderTest?.run() }
         } else if let i = args.firstIndex(of: "--audio-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
             let wc = BrowserWindowController(initialURL: nil)
             windows.append(wc)
@@ -464,6 +471,12 @@ enum MainMenu {
         win.addItem(.separator())
         win.addItem(withTitle: "Show Previous Tab", action: #selector(BrowserWindowController.selectPreviousTab(_:)), keyEquivalent: "{")
         win.addItem(withTitle: "Show Next Tab", action: #selector(BrowserWindowController.selectNextTab(_:)), keyEquivalent: "}")
+        // ⌃⇧PageUp / ⌃⇧PageDown, as in Chrome and Firefox (fn⌃⇧↑ / ↓ on a laptop).
+        func functionKey(_ k: Int) -> String { String(Character(UnicodeScalar(UInt16(k))!)) }
+        win.addItem(withTitle: "Move Tab Left", action: #selector(BrowserWindowController.moveTabLeft(_:)),
+                    keyEquivalent: functionKey(NSPageUpFunctionKey)).keyEquivalentModifierMask = [.control, .shift]
+        win.addItem(withTitle: "Move Tab Right", action: #selector(BrowserWindowController.moveTabRight(_:)),
+                    keyEquivalent: functionKey(NSPageDownFunctionKey)).keyEquivalentModifierMask = [.control, .shift]
         win.addItem(.separator())
         win.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
         windowItem.submenu = win

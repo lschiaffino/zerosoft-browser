@@ -11,6 +11,111 @@ final class TabButton: NSButton {
         guard let tab, let controller else { return nil }
         return controller.tabMenu(for: tab)
     }
+
+    /// As in Safari and Chrome, a tab is shown on mouse down; holding and
+    /// moving drags it along the strip, live, until the button is released.
+    /// ⌃-click (the tab menu) and double clicks keep NSButton's handling.
+    override func mouseDown(with event: NSEvent) {
+        guard let tab, let controller, let window, event.clickCount == 1,
+              !event.modifierFlags.contains(.control) else { return super.mouseDown(with: event) }
+        // Clicking the tab in front changes nothing (an address being typed stays).
+        if tab !== controller.current { controller.select(tab) } // re-renders the strip: this button leaves it
+        withExtendedLifetime(self) { controller.trackTabDrag(tab, from: event, in: window) }
+    }
+}
+
+extension BrowserWindowController {
+    /// Follows the pointer until the mouse button goes up. Escape puts the
+    /// tab back next to the tab it was after and ignores the rest of the
+    /// drag. The loop also ends if the button is no longer down (the
+    /// release went elsewhere), a sheet appears or the window goes away.
+    func trackTabDrag(_ tab: Tab, from down: NSEvent, in window: NSWindow) {
+        guard let start = tabs.firstIndex(where: { $0 === tab }) else { return }
+        // A neighbour, not an index: a page may close a tab meanwhile.
+        let leftNeighbour = start > 0 ? tabs[start - 1] : nil
+        let origin = down.locationInWindow
+        var dragging = false, cancelled = false, moved = false
+        while window.isVisible, window.attachedSheet == nil {
+            guard let e = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp, .keyDown],
+                                           until: Date(timeIntervalSinceNow: 0.1), inMode: .eventTracking, dequeue: true) else {
+                if NSEvent.pressedMouseButtons & 1 == 0 { break }
+                continue
+            }
+            if e.type == .leftMouseUp { break }
+            if e.type == .keyDown {
+                if e.keyCode == 53, !cancelled { // Escape
+                    cancelled = true
+                    putBack(tab, after: leftNeighbour)
+                }
+                continue
+            }
+            if cancelled { continue }
+            let p = e.locationInWindow
+            if !dragging {
+                guard TabReorder.isDrag(dx: p.x - origin.x, dy: p.y - origin.y) else { continue }
+                dragging = true
+            }
+            if dragTab(tab, toWindowX: p.x) { moved = true }
+        }
+        if moved, !cancelled { announcePlace(of: tab) }
+    }
+
+    /// Escape during a drag: right after `neighbour` (first in its range
+    /// when there was none, or it has closed since).
+    private func putBack(_ tab: Tab, after neighbour: Tab?) {
+        guard let i = tabs.firstIndex(where: { $0 === tab }) else { return }
+        let others = tabs.filter { $0 !== tab }
+        let to = neighbour.flatMap { n in others.firstIndex { $0 === n }.map { $0 + 1 } } ?? 0
+        moveTab(at: i, to: to) // clamped to the tab's range
+    }
+
+    /// One step of a drag: the tab takes the place under the pointer.
+    /// Returns whether it moved.
+    @discardableResult
+    func dragTab(_ tab: Tab, toWindowX x: CGFloat) -> Bool {
+        guard let i = tabs.firstIndex(where: { $0 === tab }) else { return false }
+        // A tab opened in the background meanwhile may not be drawn yet.
+        if tabButtons.count != tabs.count { renderTabs() }
+        guard let to = TabReorder.dropIndex(dragging: i, pointerX: Double(x), frames: tabFramesInWindow(),
+                                            pinned: tabs.map(\.isPinned)), to != i else { return false }
+        moveTab(at: i, to: to)
+        tabDragMovesForTest += 1
+        return true
+    }
+
+    /// Each tab button's left and right edge in window coordinates, in tab order.
+    func tabFramesInWindow() -> [(minX: Double, maxX: Double)] {
+        tabStripView.layoutSubtreeIfNeeded()
+        return tabButtons.map { b in
+            let r = b.convert(b.bounds, to: nil)
+            return (Double(r.minX), Double(r.maxX))
+        }
+    }
+
+    /// VoiceOver: "Title, tab 3 of 7", on the window (tab buttons are rebuilt often).
+    func announcePlace(of tab: Tab) {
+        guard let i = tabs.firstIndex(where: { $0 === tab }) else { return }
+        NSAccessibility.post(element: window ?? NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: "\(tab.displayTitle), tab \(i + 1) of \(tabs.count)",
+                                        .priority: NSAccessibilityPriorityLevel.high.rawValue])
+    }
+
+    func canMoveCurrentTab(by offset: Int) -> Bool {
+        guard let cur = current, let i = tabs.firstIndex(where: { $0 === cur }) else { return false }
+        return TabReorder.step(i, by: offset, pinned: tabs.map(\.isPinned)) != nil
+    }
+
+    /// Window ▸ Move Tab Left (⌃⇧PageUp).
+    @objc func moveTabLeft(_ sender: Any?) { moveCurrentTab(by: -1) }
+    /// Window ▸ Move Tab Right (⌃⇧PageDown).
+    @objc func moveTabRight(_ sender: Any?) { moveCurrentTab(by: 1) }
+
+    func moveCurrentTab(by offset: Int) {
+        guard let cur = current, let i = tabs.firstIndex(where: { $0 === cur }),
+              let to = TabReorder.step(i, by: offset, pinned: tabs.map(\.isPinned)) else { NSSound.beep(); return }
+        moveTab(at: i, to: to)
+        announcePlace(of: cur)
+    }
 }
 
 extension BrowserWindowController {

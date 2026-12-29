@@ -188,6 +188,8 @@ extension BrowserWindowController: NSMenuItemValidation {
         }
         if item.action == #selector(closeOtherTabs(_:)) { return tabs.count > 1 }
         if item.action == #selector(stopLoading(_:)) { return canStopLoading }
+        if item.action == #selector(moveTabLeft(_:)) { return canMoveCurrentTab(by: -1) }
+        if item.action == #selector(moveTabRight(_:)) { return canMoveCurrentTab(by: 1) }
         if item.action == #selector(printPage(_:)) || item.action == #selector(exportPDF(_:)) {
             return printableWebView != nil
         }

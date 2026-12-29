@@ -1,0 +1,60 @@
+import Foundation
+
+/// Reordering tabs: dragging a tab along the strip, or Window ▸ Move Tab
+/// Left / Right (⌃⇧PageUp / ⌃⇧PageDown, as in Chrome and Firefox). The
+/// pinned block stays whole: a pinned tab moves only among pinned tabs and
+/// any other tab only after them (to pin or unpin, use the tab menu).
+public enum TabReorder {
+    /// The range of places the tab at `index` may take.
+    public static func allowedRange(of index: Int, pinned: [Bool]) -> ClosedRange<Int>? {
+        guard pinned.indices.contains(index) else { return nil }
+        let block = TabPinning.pinnedCount(pinned)
+        // A pinned flag after the block can't happen (insertion keeps the
+        // block whole); treat that tab as unpinned so it never jumps.
+        return index < block ? 0...(block - 1) : block...(pinned.count - 1)
+    }
+
+    /// Where the tab at `index` ends up when asked to go to `proposed`
+    /// (an index in the final order), kept inside its allowed range.
+    public static func destination(of index: Int, proposed: Int, pinned: [Bool]) -> Int? {
+        guard let range = allowedRange(of: index, pinned: pinned) else { return nil }
+        return min(max(proposed, range.lowerBound), range.upperBound)
+    }
+
+    /// Move Tab Left (-1) / Right (+1): the new place, or nil at the edge
+    /// of its range (no wrapping, as in Chrome).
+    public static func step(_ index: Int, by offset: Int, pinned: [Bool]) -> Int? {
+        guard let range = allowedRange(of: index, pinned: pinned) else { return nil }
+        let to = index + offset
+        return range.contains(to) ? to : nil
+    }
+
+    /// While dragging: the place for the dragged tab when the pointer is at
+    /// `x`, given every tab's left and right edges in strip order (the
+    /// dragged one included). The dragged tab goes past a neighbour once
+    /// the pointer crosses that neighbour's middle; the result is clamped
+    /// to the tab's allowed range.
+    public static func dropIndex(dragging index: Int, pointerX x: Double, frames: [(minX: Double, maxX: Double)],
+                                 pinned: [Bool]) -> Int? {
+        guard frames.count == pinned.count, frames.indices.contains(index) else { return nil }
+        let before = frames.indices.filter { $0 != index && (frames[$0].minX + frames[$0].maxX) / 2 < x }.count
+        return destination(of: index, proposed: before, pinned: pinned)
+    }
+
+    /// A press turns into a drag once the pointer moved this far (points),
+    /// so a slightly shaky click still selects the tab.
+    public static let dragThreshold = 4.0
+
+    public static func isDrag(dx: Double, dy: Double) -> Bool {
+        dx * dx + dy * dy >= dragThreshold * dragThreshold
+    }
+
+    /// `order` with the element at `from` moved to `to` (indices in the final order).
+    public static func moved<T>(_ order: [T], from: Int, to: Int) -> [T] {
+        guard order.indices.contains(from), order.indices.contains(to) else { return order }
+        var r = order
+        let x = r.remove(at: from)
+        r.insert(x, at: to)
+        return r
+    }
+}
