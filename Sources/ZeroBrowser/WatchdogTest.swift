@@ -69,7 +69,7 @@ final class WatchdogTest {
                 let fresh = controller.addTab(url: nil)
                 after(1.0) { [self] in
                     startPageText(fresh) { [self] text in
-                        check(text.contains("rules compiled into WebKit. EasyList and EasyList element hiding didn't finish compiling and are off until the next launch"),
+                        check(text.contains("rules compiled into WebKit. EasyList and EasyList element hiding didn't finish compiling and are off until the next launch."),
                               "a new start page names them: \(text)")
                         let shot = URL(fileURLWithPath: output.deletingPathExtension().path + "-start.png")
                         SelfTest.writeWindowPNG(of: controller, to: shot) { [self] _ in finish() }

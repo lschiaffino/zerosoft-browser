@@ -9,6 +9,10 @@ import Foundation
 /// the shield say which ones are missing. A list that answers late is not
 /// added halfway through (tabs would block differently); it's in the store
 /// for the next launch.
+///
+/// The starter list is never timed out: it carries the rules that block
+/// loads at `user:pw@` addresses, protection that must not quietly turn
+/// off. Pages keep waiting for it (it's small; a hang there is a fault).
 public struct CompileProgress: Equatable {
     /// How long the first pages wait for the rules at most. A first launch
     /// with new list files compiles in 6–14 s on an 8 GB Mac under load.
@@ -18,10 +22,13 @@ public struct CompileProgress: Equatable {
     /// Lists that hadn't answered when the time ran out, sorted.
     public private(set) var timedOut: [String] = []
     public private(set) var isFinished: Bool
+    /// Lists pages always wait for, deadline or not.
+    public let required: Set<String>
 
-    public init(_ names: [String]) {
+    public init(_ names: [String], required: Set<String> = ["starter"]) {
         pending = Set(names)
         isFinished = pending.isEmpty
+        self.required = required
     }
 
     /// Whether `name` may still be added to the rules (it's awaited).
@@ -38,14 +45,16 @@ public struct CompileProgress: Equatable {
         return false
     }
 
-    /// The deadline passed. True if lists were still out: the caller
-    /// finishes with the ones that are in.
+    /// The deadline passed: the lists still out, except required ones,
+    /// are left out. True if that finished the set (the caller attaches
+    /// the rules that are in); false if nothing was out, or a required
+    /// list still is (then its own answer finishes the set).
     public mutating func timeOut() -> Bool {
-        guard !isFinished else { return false }
-        timedOut = pending.sorted()
-        pending = []
-        isFinished = true
-        return true
+        guard !isFinished, timedOut.isEmpty else { return false }
+        timedOut = pending.subtracting(required).sorted()
+        pending.formIntersection(required)
+        if pending.isEmpty { isFinished = true; return true }
+        return false
     }
 
     /// A list's name as people know it.
@@ -60,13 +69,34 @@ public struct CompileProgress: Equatable {
         }
     }
 
-    /// The start page's line once the rules are in.
-    public static func summary(rules: Int, unfinished: [String]) -> String {
-        guard !unfinished.isEmpty else {
+    /// The start page's line once the rules are in: lists that timed out
+    /// (`unfinished`) and that failed are named, so it never reads as
+    /// "everything is on" when it isn't.
+    public static func summary(rules: Int, unfinished: [String], failed: [String] = []) -> String {
+        guard !unfinished.isEmpty || !failed.isEmpty else {
             return "Tracker and ad blocking: \(rules) rules (starter list, EasyPrivacy and EasyList) compiled into WebKit"
         }
-        return "Tracker and ad blocking: \(rules) rules compiled into WebKit. "
-            + "\(list(unfinished.map(displayName))) didn't finish compiling and \(unfinished.count == 1 ? "is" : "are") off until the next launch"
+        var text = "Tracker and ad blocking: \(rules) rules compiled into WebKit."
+        if !unfinished.isEmpty {
+            text += " \(list(unfinished.map(displayName))) didn't finish compiling and \(unfinished.count == 1 ? "is" : "are") off until the next launch."
+        }
+        if !failed.isEmpty {
+            text += " \(list(failed.map(displayName))) couldn't be compiled and \(failed.count == 1 ? "is" : "are") off."
+        }
+        return text
+    }
+
+    /// Timeouts in a row per list (by store identifier), kept across
+    /// launches: a list that hangs `maxTimeouts` launches in a row is
+    /// skipped like one that failed to compile, so every launch doesn't
+    /// wait the full deadline. Returns the new counts.
+    public static let maxTimeouts = 2
+    public static func countingTimeouts(_ counts: [String: Int], timedOut ids: [String]) -> [String: Int] {
+        var out = counts
+        for id in ids { out[id, default: 0] += 1 }
+        // Bounded: identifiers change with every list update.
+        if out.count > 16 { out = Dictionary(uniqueKeysWithValues: out.sorted { $0.key < $1.key }.suffix(16).map { ($0.key, $0.value) }) }
+        return out
     }
 
     /// The shield's tooltip addition when lists are missing ("" when none).
