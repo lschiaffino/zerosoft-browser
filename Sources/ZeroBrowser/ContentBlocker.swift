@@ -58,7 +58,49 @@ final class ContentBlocker {
     /// Rules per filter list, and how many filters each one skipped (only
     /// known when it was converted in this launch).
     private(set) var filterInfo: [String: (rules: Int, skipped: Int?)] = [:]
-    private var remaining = 0
+    /// Lists still compiling; pages wait for them until the watchdog
+    /// (`compileTimeout`) leaves the missing ones out for this launch.
+    private var progress = CompileProgress([])
+    var compileTimeout = CompileProgress.timeout
+    /// Lists that didn't answer in time (off until the next launch).
+    var timedOutLists: [String] { progress.timedOut }
+    /// e2e (`--watchdog-test`): lists whose compile never answers.
+    var hangForTest: Set<String> = []
+    /// Lists this launch compiles or looks up, and each filter list's store
+    /// identifier (known once its file is hashed).
+    private var expected: [String] = []
+    private var identifiers: [String: String] = [:]
+    /// Lists handed to WebKit (lookup or compile) that may hang there; only
+    /// those count toward being skipped after hanging.
+    private var inWebKit: Set<String> = []
+    /// The deadline passed with the starter list still out: pages keep
+    /// waiting, and start pages say so (`onStarterStuck`).
+    private(set) var starterStuck = false
+    var onStarterStuck: (() -> Void)?
+    /// Lists that answered in time but aren't in (failed, unreadable, or
+    /// skipped after failing before).
+    var failedLists: [String] {
+        let loaded = Set(filterInfo.keys).union(ruleList != nil ? ["starter"] : [])
+        return expected.filter { !loaded.contains($0) && !progress.timedOut.contains($0) && !progress.pending.contains($0) }
+    }
+    /// Timeouts in a row per list identifier, across launches.
+    static let timeoutsKey = "contentBlocker.timeouts"
+    /// Failures and timeouts are remembered only for the real store: a test
+    /// run (fresh store, hung lists) must never make the app skip a list.
+    private var remembersFailures: Bool { testRules.isEmpty && hangForTest.isEmpty && AppSettings.testSuite == nil }
+
+    private func recordFailure(_ identifier: String) {
+        guard remembersFailures else { return }
+        let failed = UserDefaults.standard.stringArray(forKey: Self.failedKey) ?? []
+        UserDefaults.standard.set(Array((failed + [Self.failureKey(identifier)]).suffix(8)), forKey: Self.failedKey)
+    }
+
+    /// The list answered: it isn't hanging, its timeout count starts over.
+    private func clearTimeouts(_ identifier: String) {
+        guard remembersFailures, var counts = UserDefaults.standard.dictionary(forKey: Self.timeoutsKey) as? [String: Int],
+              counts.removeValue(forKey: Self.failureKey(identifier)) != nil else { return }
+        UserDefaults.standard.set(counts, forKey: Self.timeoutsKey)
+    }
 
     /// `--tracker-bench --blocking none|starter`: which lists to compile
     /// (a measurement only; the app always compiles them all).
@@ -69,18 +111,22 @@ final class ContentBlocker {
         let filters = skipFilterLists ? [] : Self.filterLists
         let parts: [CosmeticFilters.Part] = genericHiding ? [.siteSpecific, .generic] : [.siteSpecific]
         let hiding = skipFilterLists ? [] : Self.hidingLists.flatMap { name in parts.map { (name, $0) } }
-        remaining = 1 + filters.count + hiding.count
+        let hidingNames = hiding.map { $0.0 + ($0.1 == .generic ? "-generic" : "-hiding") }
+        expected = (skipStarter ? [] : ["starter"]) + filters + hidingNames
+        progress = CompileProgress(expected)
+        if progress.isFinished { return finish() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + compileTimeout) { [weak self] in self?.timeOut() }
         // A generic list compiled while the default was on isn't kept.
         if !genericHiding {
             for name in Self.hidingLists { removeStale(name: name + "-generic", keeping: "") }
         }
         for name in filters { prepareFilterList(name) }
         for (name, part) in hiding { prepareFilterList(name, hiding: part) }
-        if skipStarter { return listDone() }
+        if skipStarter || hangForTest.contains("starter") { return }
         guard let url = AppResources.url(forResource: "blocklist", withExtension: "json"),
               let json = try? String(contentsOf: url, encoding: .utf8) else {
             lastError = "blocklist.json missing"; NSLog("content blocker: blocklist.json missing")
-            return listDone()
+            return listDone("starter")
         }
         var source = json
         let identifier = testRules.isEmpty ? "zerosoft-starter-v1" : Self.testIdentifier
@@ -95,9 +141,10 @@ final class ContentBlocker {
         ruleCount = (try? JSONSerialization.jsonObject(with: Data(source.utf8)) as? [Any])?.count ?? 0
         store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: source) { [weak self] list, error in
             guard let self else { return }
+            guard self.progress.awaits("starter") else { return NSLog("content blocker: the starter list answered after the deadline; next launch") }
             if let error { self.lastError = error.localizedDescription; NSLog("content blocker: \(error)") }
             self.ruleList = list
-            self.listDone()
+            self.listDone("starter")
         }
     }
 
@@ -107,8 +154,9 @@ final class ContentBlocker {
     /// yet, then drops older versions of it.
     private func prepareFilterList(_ file: String, hiding: CosmeticFilters.Part? = nil) {
         let name = hiding.map { file + ($0 == .generic ? "-generic" : "-hiding") } ?? file
+        if hangForTest.contains(name) { return }
         guard let url = AppResources.url(forResource: file, withExtension: "txt") else {
-            NSLog("content blocker: \(file).txt missing"); return listDone()
+            NSLog("content blocker: \(file).txt missing"); return listDone(name)
         }
         // Element hiding takes no other list's exceptions.
         let peerURLs = hiding != nil ? [] : Self.filterLists.filter { $0 != file }.compactMap { AppResources.url(forResource: $0, withExtension: "txt") }
@@ -123,10 +171,12 @@ final class ContentBlocker {
             let version = (hiding.map { "h\(CosmeticFilters.converterVersion)\($0.rawValue)" } ?? "") + FilterList.digest([data] + peers)
             let identifier = FilterList.storeBase(prefix: Self.filterPrefix, name: name, version: version)
             DispatchQueue.main.async {
+                self.identifiers[name] = identifier
+                self.inWebKit.insert(name)
                 let failed = UserDefaults.standard.stringArray(forKey: Self.failedKey) ?? []
                 if data.isEmpty || failed.contains(Self.failureKey(identifier)) {
                     NSLog("content blocker: \(name) skipped (\(data.isEmpty ? "unreadable" : "failed to compile before"))")
-                    return self.listDone()
+                    return self.listDone(name)
                 }
                 self.store.getAvailableContentRuleListIdentifiers { ids in
                     guard let found = ids?.first(where: { FilterList.ruleCount($0, base: identifier) != nil }) else {
@@ -134,9 +184,11 @@ final class ContentBlocker {
                     }
                     self.store.lookUpContentRuleList(forIdentifier: found) { cached, _ in
                         guard let cached else { return self.convertAndCompile(name, hiding: hiding, data: data, peers: peers, identifier: identifier) }
+                        self.clearTimeouts(identifier)
+                        guard self.progress.awaits(name) else { return NSLog("content blocker: \(name) answered after the deadline; next launch") }
                         self.filterRuleLists.append(cached)
                         self.filterInfo[name] = (FilterList.ruleCount(found, base: identifier) ?? 0, nil)
-                        self.listDone()
+                        self.listDone(name)
                     }
                 }
             }
@@ -156,13 +208,20 @@ final class ContentBlocker {
             }
             DispatchQueue.main.async {
                 guard let json, count > 0 else {
-                    NSLog("content blocker: \(name) converted to nothing"); return self.listDone()
+                    NSLog("content blocker: \(name) converted to nothing"); return self.listDone(name)
                 }
                 // The rule count rides in the identifier, so a cached list
                 // says how big it is without being read.
                 let id = FilterList.storeIdentifier(base: identifier, ruleCount: count)
                 let started = Date()
                 self.store.compileContentRuleList(forIdentifier: id, encodedContentRuleList: json) { list, error in
+                    // Bookkeeping happens late too: a stored list drops its old
+                    // versions, a failure is remembered (no 45 s wait next launch).
+                    if list != nil { self.clearTimeouts(identifier) }
+                    guard self.progress.awaits(name) else {
+                        if list != nil { self.removeStale(name: name, keeping: id) } else { self.recordFailure(identifier) }
+                        return NSLog("content blocker: \(name) answered after the deadline (\(list != nil ? "in the store for the next launch" : "failed"))")
+                    }
                     if let list {
                         self.filterRuleLists.append(list)
                         self.filterInfo[name] = (count, skipped)
@@ -170,10 +229,9 @@ final class ContentBlocker {
                         self.removeStale(name: name, keeping: id)
                     } else {
                         NSLog("content blocker \(name): \(error?.localizedDescription ?? "no list")")
-                        let failed = UserDefaults.standard.stringArray(forKey: Self.failedKey) ?? []
-                        UserDefaults.standard.set(Array((failed + [Self.failureKey(identifier)]).suffix(8)), forKey: Self.failedKey)
+                        self.recordFailure(identifier)
                     }
-                    self.listDone()
+                    self.listDone(name)
                 }
             }
         }
@@ -189,9 +247,42 @@ final class ContentBlocker {
         }
     }
 
-    private func listDone() {
-        remaining -= 1
-        guard remaining == 0 else { return }
+    private func listDone(_ name: String) {
+        guard progress.done(name) else { return }
+        finish()
+    }
+
+    /// The watchdog: lists still out after `compileTimeout` are left off
+    /// for this launch, and the waiting pages go with the rules that are in.
+    /// The starter list (the `user:pw@` rules) is waited for regardless.
+    /// A list that hangs `CompileProgress.maxTimeouts` launches in a row is
+    /// then skipped like a failed one (a new list file gets a new try).
+    private func timeOut() {
+        let finishedNow = progress.timeOut()
+        let missing = progress.timedOut
+        if progress.awaits("starter") {
+            starterStuck = true
+            NSLog("content blocker: the starter list hasn't answered in \(Int(compileTimeout)) s; pages keep waiting for it")
+            onStarterStuck?()
+        }
+        guard !missing.isEmpty else { return }
+        let note = "\(missing.map(CompileProgress.displayName).joined(separator: ", ")) didn't finish compiling"
+        lastError = lastError.map { $0 + "; " + note } ?? note
+        NSLog("content blocker: \(missing.joined(separator: ", ")) didn't finish compiling in \(Int(compileTimeout)) s; pages load without them")
+        if remembersFailures {
+            let ids = missing.filter { inWebKit.contains($0) }.compactMap { identifiers[$0] }.map(Self.failureKey)
+            let counts = CompileProgress.countingTimeouts(UserDefaults.standard.dictionary(forKey: Self.timeoutsKey) as? [String: Int] ?? [:], timedOut: ids)
+            UserDefaults.standard.set(counts, forKey: Self.timeoutsKey)
+            for name in missing where inWebKit.contains(name) {
+                guard let id = identifiers[name], (counts[Self.failureKey(id)] ?? 0) >= CompileProgress.maxTimeouts else { continue }
+                NSLog("content blocker: \(name) hung \(CompileProgress.maxTimeouts) launches in a row; skipped until the list changes or macOS updates")
+                recordFailure(id)
+            }
+        }
+        if finishedNow { finish() }
+    }
+
+    private func finish() {
         finished = true
         let lists = allLists
         print("content blocker: \(ruleList != nil ? "ready" : "failed"), \(totalRuleCount) rules")
@@ -306,7 +397,8 @@ extension BrowserWindowController {
         guard !ContentBlocker.shared.allLists.isEmpty else {
             // Still compiling: nothing to say yet (the first load waits for it).
             shieldLabel.stringValue = ContentBlocker.shared.isReady ? "shield off" : ""
-            shieldLabel.toolTip = ContentBlocker.shared.isReady ? "Built-in blocking is unavailable: its rules didn't compile." : nil
+            shieldLabel.toolTip = ContentBlocker.shared.isReady
+                ? "Built-in blocking is unavailable: its rules didn't compile." + CompileProgress.shieldNote(unfinished: ContentBlocker.shared.timedOutLists) : nil
             return
         }
         guard let tab = current, let info = blockingInfo(for: tab) else {
@@ -318,6 +410,7 @@ extension BrowserWindowController {
         shieldLabel.stringValue = info.off ? "shield off" : "shield \(shown)\(info.blocked > BlockingStatus.maxShown ? "+" : "")"
         shieldLabel.toolTip = BlockingStatus.summary(blocked: info.blocked, off: info.off, siteOff: info.siteOff, isPrivate: info.isPrivate)
             + " Site Info (the button before the address) turns it off or on."
+            + CompileProgress.shieldNote(unfinished: ContentBlocker.shared.timedOutLists)
     }
 
     /// What the popover shows about blocking on the tab's page; nil when the
