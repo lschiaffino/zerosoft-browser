@@ -148,7 +148,7 @@ extension Tab {
     static let findWorld = WKContentWorld.world(name: "zerosoft-find")
 
     static let findJS: String = {
-        guard let url = Bundle.module.url(forResource: "find", withExtension: "js"),
+        guard let url = AppResources.url(forResource: "find", withExtension: "js"),
               let js = try? String(contentsOf: url, encoding: .utf8) else { return "" }
         return js
     }()

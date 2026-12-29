@@ -1,7 +1,7 @@
 # zerosoft browser (v0 prototype)
 
 A native macOS browser with an agent that assumes every web page is hostile.
-Swift + AppKit + WKWebView. Private repo, not released.
+Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#install-a-preview)).
 
 - Design, positioning, roadmap and open decisions: [DESIGN.md](DESIGN.md)
 - Research and sources: [research/](research/)
@@ -309,6 +309,25 @@ Swift + AppKit + WKWebView. Private repo, not released.
   the instruction channel. Covered by tests.
 
 ![v0 on Wikipedia](docs/screenshots/v0-wikipedia.png)
+
+## Install a preview
+
+[Releases](https://github.com/lschiaffino/zerosoft-browser/releases) carry
+`ZeroBrowser-mac.zip` (macOS 14+, Apple silicon). It is ad-hoc signed, not
+Developer ID signed or notarized, so the first launch needs right-click ▸ Open
+(or System Settings ▸ Privacy & Security ▸ Open Anyway), or
+`xattr -dr com.apple.quarantine /Applications/ZeroBrowser.app`.
+The packaged app's settings domain is `ai.zerosoft.browser`
+(`defaults write ai.zerosoft.browser …`), not `ZeroBrowser` as with `swift run`.
+
+```sh
+scripts/package-app.sh 0.1.0-preview.1      # dist/ZeroBrowser.app + dist/ZeroBrowser-mac.zip
+CONFIG=debug scripts/package-app.sh         # quicker local check
+```
+
+`.github/workflows/package.yml` builds, tests, packages and launches it on
+every PR; a `v*` tag or a manual run (with a tag) also publishes the zip as a
+prerelease.
 
 ## Build and run
 

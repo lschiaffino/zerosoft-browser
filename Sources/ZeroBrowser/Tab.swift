@@ -495,7 +495,7 @@ final class Tab: NSObject {
 
     /// Reads a sanitized snapshot of the page from the isolated agent world.
     func snapshot(completion: @escaping (Result<String, Error>) -> Void) {
-        guard let url = Bundle.module.url(forResource: "snapshot", withExtension: "js"),
+        guard let url = AppResources.url(forResource: "snapshot", withExtension: "js"),
               let js = try? String(contentsOf: url, encoding: .utf8) else {
             completion(.failure(NSError(domain: "zerosoft", code: 1, userInfo: [NSLocalizedDescriptionKey: "snapshot.js missing"])))
             return
