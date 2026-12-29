@@ -79,6 +79,26 @@ import Testing
         #expect(HostDisplay.displayHost(mark) == mark)
     }
 
+    /// Cases found by the cold review of this change.
+    @Test func reviewSpoofsStayPunycode() {
+        let cases = [
+            "paypal\u{3164}", "銀行\u{FE00}", "paypa\u{3163}", "paypa\u{3127}", "paypa\u{4E28}", "g\u{3147}\u{3147}gle",
+            "paypa\u{0661}", "g\u{0966}\u{0966}gle", "1\u{0301}", "\u{0475}\u{0456}\u{0455}\u{0430}", "g\u{1D0F}\u{1D0F}gle",
+            "\u{A731}team", "\u{0661}\u{0662}", "銀\u{0301}",
+        ]
+        for label in cases {
+            let host = "\(ace(label)).com"
+            #expect(HostDisplay.displayHost(host) == host, "\(label.unicodeScalars.map { String($0.value, radix: 16) })")
+        }
+        // Arabic-Indic digits in an Arabic name stay fine.
+        let arabic = "\(ace("مثال\u{0661}\u{0662}")).xn--mgbaam7a8h"
+        #expect(HostDisplay.displayHost(arabic) != arabic)
+        // A raw Unicode label next to an xn-- one skips no checks.
+        #expect(HostDisplay.displayHost("pаypal.xn--mnchen-3ya.de") == "pаypal.xn--mnchen-3ya.de")
+        // Kelvin sign K lowercases to k: not a valid ACE label.
+        #expect(Punycode.decodeLabel("xn--mnchen-3ya\u{212A}") == nil)
+    }
+
     /// The user-name sheet names the real site the same way as the bar.
     @Test func userInfoSheetUsesTheShownName() {
         let safe = URL(string: "https://paypal.com@xn--mnchen-3ya.de/")!
@@ -122,8 +142,7 @@ import Testing
     /// relies on (WebKit then loads the punycode host).
     @Test func foundationParsesTypedUnicodeHosts() {
         let u = URL(string: "https://españa.es/a")
-        #expect(u != nil)
-        #expect(u?.host == "españa.es" || u?.host == "xn--espaa-rta.es" || u?.host?.contains("%") == true)
-        print("PROBE host=\(u?.host ?? "nil") abs=\(u?.absoluteString ?? "nil")")
+        #expect(u?.host == "xn--espaa-rta.es")
+        #expect(u.map(HostDisplay.displayString) == "https://españa.es/a")
     }
 }

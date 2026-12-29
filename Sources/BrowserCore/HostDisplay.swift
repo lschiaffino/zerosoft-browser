@@ -30,7 +30,12 @@ public enum HostDisplay {
         guard labels.contains(where: { $0.lowercased().hasPrefix("xn--") }) else { return host }
         var decoded: [String] = []
         for label in labels {
-            guard label.lowercased().hasPrefix("xn--") else { decoded.append(label); continue }
+            guard label.lowercased().hasPrefix("xn--") else {
+                // A raw Unicode label never got these checks: keep the host as is.
+                guard label.unicodeScalars.allSatisfy(\.isASCII) else { return host }
+                decoded.append(label)
+                continue
+            }
             guard let u = Punycode.decodeLabel(label) else { return host }
             decoded.append(u)
         }
@@ -50,8 +55,8 @@ public enum HostDisplay {
         guard shown != host, let r = s.range(of: "://") else { return s }
         let rest = s[r.upperBound...]
         // The authority starts with the host now that user info is gone.
-        guard rest.lowercased().hasPrefix(host.lowercased()) else { return s }
-        let end = rest.index(rest.startIndex, offsetBy: host.count)
+        guard rest.hasPrefix(host),
+              let end = rest.index(rest.startIndex, offsetBy: host.count, limitedBy: rest.endIndex) else { return s }
         return String(s[..<r.upperBound]) + shown + String(rest[end...])
     }
 
@@ -64,13 +69,19 @@ public enum HostDisplay {
         var scripts = Set<Script>()
         var digitZeros = Set<UInt32>()
         var hasMark = false
+        var markScripts = Set<Script>() // scripts of marks that have one (not Inherited)
+        var digitScripts = Set<Script>() // scripts of non-ASCII digits
+        var hasCJKLookalike = false
         var previous: Script? // script of the letter just before (nil after anything else)
         for s in scalars {
             defer { if s.properties.generalCategory != .lowercaseLetter && s.properties.generalCategory != .otherLetter { previous = nil } }
             if s == "-" { continue }
+            // Invisible: Hangul fillers, variation selectors, joiners, CGJ.
+            if s.properties.isDefaultIgnorableCodePoint { return false }
             switch s.properties.generalCategory {
             case .lowercaseLetter, .otherLetter:
-                if blockedLetters.contains(s.value) { return false }
+                if blockedLetters.contains(s.value) || blockedRanges.contains(where: { $0.contains(s.value) }) { return false }
+                if cjkLatinLookalikes.contains(s.value) { hasCJKLookalike = true }
             case .modifierLetter:
                 // Japanese marks (ー reads as a dash) only right after the
                 // kana or kanji they extend, never after a Latin letter.
@@ -81,9 +92,14 @@ public enum HostDisplay {
                 // The zero of this digit's set: one set per label.
                 guard let v = s.properties.numericValue else { return false }
                 digitZeros.insert(s.value - UInt32(v))
+                if !s.isASCII {
+                    guard let script = Script.of(s) else { return false }
+                    digitScripts.insert(script)
+                }
                 continue
             case .nonspacingMark, .spacingMark:
                 hasMark = true
+                if let script = Script.of(s) { markScripts.insert(script) }
                 continue
             default:
                 return false // uppercase, symbols, punctuation, spaces, invisible characters
@@ -92,9 +108,17 @@ public enum HostDisplay {
             scripts.insert(script)
             previous = script
         }
-        guard digitZeros.count <= 1 else { return false }
+        guard !scripts.isEmpty, digitZeros.count <= 1 else { return false }
         guard Script.allowedTogether(scripts) else { return false }
-        if hasMark, !scripts.isDisjoint(with: [.latin, .greek, .cyrillic]) { return false }
+        // Non-ASCII digits (١ reads as l, ० as o) only in a label of their
+        // own script, never next to Latin letters.
+        if !digitScripts.isEmpty, scripts.count != 1 || digitScripts != scripts || scripts.contains(.latin) { return false }
+        // Marks: never over Latin, Greek, Cyrillic or CJK letters (their
+        // accented forms are precomposed), and only of the label's script.
+        if hasMark, !scripts.isDisjoint(with: [.latin, .greek, .cyrillic, .han, .hangul, .hiragana, .katakana, .bopomofo])
+            || !markScripts.isSubset(of: scripts) { return false }
+        // CJK characters that read as Latin letters (ㅣ, 丨, ㅇ, 工) next to Latin.
+        if hasCJKLookalike, scripts.contains(.latin) { return false }
         if scripts == [.cyrillic], !cyrillicTLDs.contains(tld.lowercased()),
            label.unicodeScalars.allSatisfy({ $0 == "-" || $0.properties.numericType != nil || cyrillicLatinLookalikes.contains($0) }) {
             return false
@@ -148,14 +172,14 @@ public enum HostDisplay {
             ("а", "a"), ("в", "b"), ("ь", "b"), ("с", "c"), ("ԁ", "d"), ("е", "e"), ("ё", "e"), ("һ", "h"),
             ("н", "h"), ("і", "i"), ("ї", "i"), ("ј", "j"), ("к", "k"), ("ӏ", "l"), ("м", "m"), ("о", "o"),
             ("р", "p"), ("ԛ", "q"), ("ѕ", "s"), ("т", "t"), ("у", "y"), ("ү", "y"), ("ԝ", "w"), ("х", "x"),
-            ("п", "n"), ("г", "r"), ("ө", "o"), ("ԍ", "g"), ("ɢ", "g"),
+            ("п", "n"), ("г", "r"), ("ө", "o"), ("ԍ", "g"), ("ɢ", "g"), ("ѵ", "v"), ("ѡ", "w"), ("ҽ", "e"), ("ъ", "b"),
             // Greek
             ("α", "a"), ("β", "b"), ("ε", "e"), ("η", "n"), ("ι", "i"), ("κ", "k"), ("ν", "v"), ("ο", "o"),
             ("ρ", "p"), ("τ", "t"), ("υ", "u"), ("χ", "x"), ("ω", "w"), ("ϲ", "c"),
             // Latin letters without a decomposition
             ("ı", "i"), ("ł", "l"), ("ŀ", "l"), ("ø", "o"), ("đ", "d"), ("ħ", "h"), ("ƅ", "b"), ("ɩ", "i"),
             ("ĸ", "k"), ("ɑ", "a"), ("ɡ", "g"), ("ß", "ss"), ("æ", "ae"), ("œ", "oe"), ("ð", "d"),
-            ("0", "o"), ("1", "l"),
+            ("0", "o"), ("1", "l"), ("١", "l"), ("۱", "l"), ("०", "o"), ("٥", "o"), ("ȷ", "j"),
         ]
         for (k, v) in pairs { m[k.unicodeScalars.first!] = v }
         return m
@@ -163,7 +187,7 @@ public enum HostDisplay {
 
     /// Cyrillic letters that alone can spell a Latin-looking word.
     static let cyrillicLatinLookalikes: Set<Unicode.Scalar> =
-        Set("аьвсԁеёһнііјкӏмортԛѕуүԝхпгөԍ".unicodeScalars)
+        Set("аьвсԁеёһнііјкӏмортԛѕуүԝхпгөԍѵѡҽъ".unicodeScalars)
     static let greekLatinLookalikes: Set<Unicode.Scalar> = Set("αβεηικνορτυχωϲ".unicodeScalars)
 
     /// TLDs where an all-Cyrillic or all-Greek name is the norm.
@@ -176,7 +200,21 @@ public enum HostDisplay {
     /// Letters that have no place in a domain name or are known spoofs:
     /// ĸ (kra), ǀ ǁ ǂ ǃ (click letters that read as | and !), ʻ-like letters
     /// are already excluded as modifier letters.
-    static let blockedLetters: Set<UInt32> = [0x0138, 0x01C0, 0x01C1, 0x01C2, 0x01C3, 0x0251, 0x0261]
+    static let blockedLetters: Set<UInt32> = [0x0138, 0x01C0, 0x01C1, 0x01C2, 0x01C3, 0x0237]
+
+    /// Latin letters no language writes domains with that read as others:
+    /// IPA (ɑ ɡ ɪ ʟ), phonetic small capitals (ᴏ ᴄ ᴡ) and Latin Extended-D
+    /// (ꜱ ꞯ).
+    static let blockedRanges: [ClosedRange<UInt32>] = [0x0250...0x02AF, 0x1D00...0x1DBF, 0xA720...0xA7FF]
+
+    /// Hangul, Bopomofo, kana and Han characters that look like Latin
+    /// letters or a dash: shown only in labels without Latin.
+    static let cjkLatinLookalikes: Set<UInt32> = [
+        0x3163, 0x3147, 0x3161, 0x3134, 0x3131, 0x3137, 0x3139, 0x3141, 0x3142, 0x315C, // ㅣ ㅇ ㅡ ㄴ ㄱ ㄷ ㄹ ㅁ ㅂ ㅜ
+        0x3127, 0x3112, 0x3128, 0x3107, 0x3108, // ㄧ ㄒ ㄨ ㄇ ㄈ
+        0x4E28, 0x4E00, 0x53E3, 0x5DE5, 0x4E8C, 0x535C, 0x4E36, 0x4E3F, 0x3007, 0x5341, // 丨 一 口 工 二 卜 丶 丿 〇 十
+        0x30CE, 0x30BD, 0x30F3, 0x30CB, 0x30A8, 0x30ED, 0x30D8, 0x3078, 0x30A4, 0x30C8, 0x30CF, 0x30BB, // ノ ソ ン ニ エ ロ ヘ へ イ ト ハ セ
+    ]
 
     /// Modifier letters Japanese names need (ー, 々, ゝ ゞ, ヽ ヾ).
     static let japaneseMarks: [UInt32: Script] = [
@@ -222,10 +260,11 @@ public enum Punycode {
     /// or doesn't encode back to the same label (two spellings of a name
     /// must not exist).
     public static func decodeLabel(_ label: String) -> String? {
+        guard label.unicodeScalars.allSatisfy(\.isASCII) else { return nil }
         let lower = label.lowercased()
         guard lower.hasPrefix("xn--"), lower.count <= 63 else { return nil }
         let input = Array(lower.dropFirst(4).unicodeScalars)
-        guard !input.isEmpty, input.allSatisfy(\.isASCII) else { return nil }
+        guard !input.isEmpty else { return nil }
         var output: [Unicode.Scalar] = []
         var pos = 0
         if let d = input.lastIndex(of: "-") {
