@@ -362,8 +362,21 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   opened goes too) and Remove All… (asks first; Return and Escape cancel).
   Private windows' data is never listed: it goes when they close. Test
   modes use an in-memory store, so a test never lists the real sites.
-- Built-in tracker/ad blocking: a starter list compiled to `WKContentRuleList`
-  (runs inside WebKit; first page load waits for the rules). Site Info (the
+- Built-in tracker/ad blocking: a starter list and
+  [EasyPrivacy](https://easylist.to) (bundled as text with its license
+  header, GPLv3 / CC BY-SA 3.0) compiled to `WKContentRuleList` (runs inside
+  WebKit; first page load waits for the rules). EasyPrivacy's network
+  filters are converted in the app (`BrowserCore/FilterList.swift`) the first
+  time it runs with a new list file, off the main thread, and the
+  compiled list is reused on later launches (one that fails to compile isn't
+  retried until the file changes); filters WebKit can't express the same way
+  (regexes, `redirect`, `csp`, mixed `$domain=`, `ping`/`websocket`/`other`
+  alone, which WebKit only has together with fetch, element hiding) are
+  skipped, and like Adblock Plus a rule never blocks the page itself. Known
+  gaps: a filter without types doesn't block frames (WebKit's third-party
+  cookie blocking still applies there), and `$domain=`/`$third-party` are
+  judged against the top page, not the frame. `scripts/update-filter-lists.sh` refreshes the bundled list;
+  nothing is downloaded at run time. Site Info (the
   lock or ⓘ in the address bar) says how many trackers and ads it blocked on
   the page, and **Turn Off Blocking for This Site** lets a page that breaks
   load everything, then reloads it (Turn On puts it back); the toolbar's
@@ -443,7 +456,7 @@ python3 -I scripts/serve-test-pages.py Tests/PrivatePages 8791   # in another te
 python3 -I scripts/serve-test-pages.py Tests/FormPages 8803   # in another terminal (answers a POST with the count of POSTs to that path)
 .build/debug/ZeroBrowser --form-test out.png http://127.0.0.1:8803/index.html   # sending a form again: ⌘R/Back ask (Return/Escape cancel), Send Again sends once, a page can't re-send or loop the question, navigating, crashing, switching or closing the tab takes it away
 python3 -I scripts/serve-test-pages.py Tests/AudioPages 8805   # in another terminal (::1 too: the cross-site step uses localhost)
-.build/debug/ZeroBrowser --blocking-test out.png http://127.0.0.1:8807/index.html   # serve Tests/BlockingPages (localhost must reach it): a test rule blocks localhost's tracker.js; Site Info counts the blocked script, image and frame load; Turn Off reloads and lets the page and its frames load it; another site, and the excepted site embedded in it, stay blocked; back and a new tab stay unblocked; a private window starts blocked and its exception stays there; Turn On blocks again; View ▸ Reload Without Blocking unblocks this page once (greyed out while unblocked) and ⌘R blocks again
+.build/debug/ZeroBrowser --blocking-test out.png http://127.0.0.1:8807/index.html   # serve Tests/BlockingPages (localhost must reach it): a test rule blocks localhost's tracker.js and the bundled EasyPrivacy (compiled, over 40k rules) blocks the page's own /adobe-analytics.js (and lets it run with blocking off); Site Info counts the blocked script, image and frame load; Turn Off reloads and lets the page and its frames load it; another site, and the excepted site embedded in it, stay blocked; back and a new tab stay unblocked; a private window starts blocked and its exception stays there; Turn On blocks again; View ▸ Reload Without Blocking unblocks this page once (greyed out while unblocked) and ⌘R blocks again
 .build/debug/ZeroBrowser --audio-test out.png http://127.0.0.1:8805/index.html   # tab sound: speaker on tab and address bar, mute by click and tab menu, page can't unmute, kept across sites, sleep, ⌘⇧T and its pop-ups; another window playing: this window's speaker mutes it in one click (and only it), right-click Mute Tab / Mute Other Tabs / Unmute Other Tabs, ⌥-click mutes the others and keeps this one (plays a very quiet tone)
 python3 -I scripts/serve-test-pages.py Tests/PinPages 8806   # in another terminal (::1 too: links to localhost)
 .build/debug/ZeroBrowser --pin-test out.png http://127.0.0.1:8806/other.html   # pin/unpin from the tab menu, block order, new tabs and Duplicate after it, Close Other / to the Right keep pinned, ⌘⇧T, session keep and reorder, no sleep; links from a pinned tab: real clicks to another site open a tab (as the page's link, muted, within the pop-up budget), same site / script clicks / unpinned tabs stay

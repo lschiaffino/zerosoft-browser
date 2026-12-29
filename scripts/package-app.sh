@@ -30,7 +30,8 @@ cp "$BIN/ZeroBrowser" "$APP/Contents/MacOS/ZeroBrowser"
 # SwiftPM resource bundle can't sit at the app root, codesign rejects it.
 cp Sources/ZeroBrowser/Resources/blocklist.json \
    Sources/ZeroBrowser/Resources/snapshot.js \
-   Sources/ZeroBrowser/Resources/find.js "$APP/Contents/Resources/"
+   Sources/ZeroBrowser/Resources/find.js \
+   Sources/ZeroBrowser/Resources/easyprivacy.txt "$APP/Contents/Resources/"
 
 PLIST="$APP/Contents/Info.plist"
 cp Sources/ZeroBrowser/Info.plist "$PLIST"   # keeps the camera/microphone usage strings
