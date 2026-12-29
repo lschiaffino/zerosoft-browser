@@ -193,7 +193,8 @@ extension BrowserWindowController {
         let new = makeTab(selecting: true, at: index)
         new.nextNavigationCountable = true
         new.openerHost = entry.frameHost
-        new.load(url)
+        // A `user@` address asks first, like one the user typed (the new tab is in front).
+        if URLUserInfo.has(url), new === current { open(url, typed: false) } else { new.load(url) }
     }
 
     @objc func togglePopupException(_ sender: Any?) {

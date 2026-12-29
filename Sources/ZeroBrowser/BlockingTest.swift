@@ -206,7 +206,8 @@ final class BlockingTest {
         var c = URLComponents(url: url("127.0.0.1"), resolvingAgainstBaseURL: false)
         c?.user = "user"; c?.password = "pw"
         guard let top = c?.url else { check(false, "a credentialed address"); return finish() }
-        load(controller, top) { [self] in
+        // The user-name question (--userinfo-test) answered Continue: this suite is about blocking.
+        load(controller, nil, trigger: { [self] in controller.open(top, typed: true, userInfoApproved: true) }) { [self] in
             state(controller) { [self] loaded, _ in
                 check(controller.current?.blockingOff == false, "user:pw@ page: blocking is on")
                 check(loaded == false, "user:pw@ page: its tracker is still blocked")

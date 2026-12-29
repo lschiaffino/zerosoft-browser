@@ -107,6 +107,21 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   overrides or invisible text, on write and again on read), in a 0600 file in `~/Library/Application Support/ZeroBrowser`;
   back/forward history is not written to disk.
   Settings ▸ General turns it off and deletes the file (and any set-aside copy).
+- User names in addresses (`https://paypal.com@evil.com/` opens evil.com):
+  the address bar, tab tooltips and sheets never show the `user:password@`
+  part, and before such a page opens (typed, link, a page's script) a native
+  sheet names the real site and explains the trick. "Go Back" is the default
+  (Return, Escape). Not asked again while you stay on the same site with the
+  same user info (an intranet page's relative links); a page can't re-ask a
+  site you declined (3 declines and that tab stops asking). Continue on a
+  page's link makes the page navigate again (the request stays the page's,
+  so no SameSite=Strict cookies ride on a lure); a page's form POST, or an
+  embedded frame's `top.location`, to such an address is refused without
+  asking. Continue only takes clicks 0.5 s after the sheet appears, and a
+  page that takes the sheet away by loading something else counts as a
+  decline. Subresources at such addresses are blocked (see built-in
+  blocking). Bookmarks ⌘-clicked into a background tab and blocked pop-ups
+  opened from the menu ask in front.
 - HTTPS-only: every top-level http:// page on a public host is tried over
   https first. If that fails (no TLS, bad certificate, 421/525/526, or a
   redirect back to http) a native sheet asks before the page is loaded in the
@@ -485,6 +500,8 @@ python3 -I scripts/serve-test-pages.py Tests/PrivatePages 8791   # in another te
 .build/debug/ZeroBrowser --history-file /tmp/h.json --session-file /tmp/s.json --zoom-file /tmp/z.json --settings-test out.png http://127.0.0.1:8791/index.html   # same pages: ⌘, window, every switch applied live, history off deletes history and zoom, Remove history items (asks, expires pages, zoom and set-aside copies, hourly), Escape/Return, ⌘W
 python3 -I scripts/serve-test-pages.py Tests/FormPages 8803   # in another terminal (answers a POST with the count of POSTs to that path)
 .build/debug/ZeroBrowser --form-test out.png http://127.0.0.1:8803/index.html   # sending a form again: ⌘R/Back ask (Return/Escape cancel), Send Again sends once, a page can't re-send or loop the question, navigating, crashing, switching or closing the tab takes it away
+python3 -I scripts/serve-test-pages.py Tests/UserInfoPages 8809   # in another terminal (::1 too)
+.build/debug/ZeroBrowser --userinfo-test out.png http://127.0.0.1:8809/index.html   # addresses with a user name before the host (paypal.com@evil.com): a link and a page's script ask first with a sheet naming the real site, Return/Escape go back, a page can't re-ask a declined site, a typed one asks, Continue loads it, the bar and tab tooltip never show the user name or password, same-user-info relative links and plain addresses don't ask, a page's POST to one is refused without asking, Continue on a page's navigation loads it
 python3 -I scripts/serve-test-pages.py Tests/AudioPages 8805   # in another terminal (::1 too: the cross-site step uses localhost)
 .build/debug/ZeroBrowser --blocking-test out.png http://127.0.0.1:8807/index.html   # serve Tests/BlockingPages (localhost must reach it): a test rule blocks localhost's tracker.js and the bundled EasyPrivacy and EasyList (compiled, over 40k rules each) block the page's own /adobe-analytics.js and /jquery.popunder.js (and let them run with blocking off); Site Info counts the blocked script, image and frame load; Turn Off reloads and lets the page and its frames load it; another site, and the excepted site embedded in it, stay blocked; back and a new tab stay unblocked; a private window starts blocked and its exception stays there; Turn On blocks again; View ▸ Reload Without Blocking unblocks this page once (greyed out while unblocked) and ⌘R blocks again; EasyList's element hiding leaves the page's `.ad--300x250` box on 127.0.0.1 (EasyList's own exception for local addresses), hides it on `[::1]`, and Turn Off there shows it; a script and an image at `user:pw@` addresses are blocked (and load with Turn Off), except on a page opened at a `user:pw@` address; first, with the fresh store, the start page shows while the rules compile, a link clicked on a start page waits for them and the newest one loads blocked once they are in
 .build/debug/ZeroBrowser --audio-test out.png http://127.0.0.1:8805/index.html   # tab sound: speaker on tab and address bar, mute by click and tab menu, page can't unmute, kept across sites, sleep, ⌘⇧T and its pop-ups; another window playing: this window's speaker mutes it in one click (and only it), right-click Mute Tab / Mute Other Tabs / Unmute Other Tabs, ⌥-click mutes the others and keeps this one (plays a very quiet tone)

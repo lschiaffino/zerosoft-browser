@@ -424,6 +424,14 @@ final class Tab: NSObject {
     /// Limits how often a page can make this tab ask (see HTTPPromptGate).
     var httpPromptGate = HTTPPromptGate()
 
+    /// `https://paypal.com@evil.com`: the address the user chose to open
+    /// anyway (its next decision goes through once), a question waiting for
+    /// this tab to be selected (`typed` keeps a typed load's standing), and
+    /// the per-site limit on asking (a page can't loop the sheet).
+    var approvedUserInfoURL: URL?
+    var pendingUserInfoPrompt: (url: URL, typed: Bool)?
+    var userInfoPromptGate = HTTPPromptGate()
+
     /// True while this tab shows our own start page (local HTML). Cleared by
     /// the first navigation to anything else.
     var showsStartPage = false

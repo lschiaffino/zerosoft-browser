@@ -603,6 +603,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         syncChrome()
         if let request = tab.pendingHTTPPrompt {
             askHTTP(request, in: tab, httpsFailed: HTTPSOnlyPolicy.canUpgradeSilently(method: request.httpMethod))
+        } else if let waiting = tab.pendingUserInfoPrompt {
+            askUserInfo(waiting.url, in: tab, typed: waiting.typed)
         }
         // A download question this tab queued while in the background.
         DispatchQueue.main.async { DownloadManager.shared.askNext() }
@@ -613,7 +615,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// as the trusted start page.
     static func addressText(for tab: Tab) -> String? {
         if tab.showsStartPage { return nil }
-        return tab.url?.absoluteString
+        return tab.url.map(URLUserInfo.displayString)
     }
 
     /// The tab strip's buttons, in tab order.
@@ -646,7 +648,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             b.state = tab === current ? .on : .off
             b.font = .systemFont(ofSize: 12, weight: tab === current ? .semibold : .regular)
             b.lineBreakMode = .byTruncatingTail
-            b.toolTip = tab.url?.absoluteString
+            b.toolTip = tab.url.map(URLUserInfo.displayString)
             if tab.isPinned {
                 b.toolTip = tab.displayTitle + (b.toolTip.map { "\n" + $0 } ?? "")
                 b.setAccessibilityLabel("\(tab.displayTitle), pinned")
@@ -877,6 +879,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     func openInBackgroundTab(_ url: URL) {
         let at = (tabs.firstIndex { $0 === current } ?? tabs.count - 1) + 1
+        // `user@` addresses ask first, and only the front tab can ask.
+        if URLUserInfo.has(url) {
+            makeTab(selecting: true, at: at)
+            open(url, typed: true)
+            return
+        }
         makeTab(selecting: false, at: at).load(url)
     }
 
@@ -1122,10 +1130,20 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     }
 
     /// Loads `url` in the current tab from the address bar or History menu.
-    func open(_ url: URL, typed: Bool) {
+    func open(_ url: URL, typed: Bool, userInfoApproved: Bool = false) {
         suggestions.close()
         typedPrefix = ""
         guard let tab = current else { return }
+        // `paypal.com@evil.com` typed, pasted or picked: asked here, before
+        // anything loads (WebKit may move a browser load's user info out of
+        // the URL before the policy decision sees it).
+        if !userInfoApproved, URLUserInfo.needsConfirmation(to: url, from: tab.committedURL) {
+            askUserInfo(url, in: tab, typed: true)
+            address.reset(to: Self.addressText(for: tab))
+            syncChrome()
+            return
+        }
+        if userInfoApproved { tab.approvedUserInfoURL = url }
         // WebKit holds the load while a dialog waits for its answer.
         tab.flushSuppressedDialogs()
         tab.dialogThrottle.reset()
@@ -1264,7 +1282,32 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                 return
             }
             tab.pendingHTTPPrompt = nil // a newer navigation supersedes a queued question
+            tab.pendingUserInfoPrompt = nil
             let request = navigationAction.request
+            // `https://paypal.com@evil.com`: asks before the page loads (any
+            // kind of navigation: typed, link, script, redirect).
+            // The user's Continue covers only the very next decision.
+            let approved = tab.approvedUserInfoURL
+            tab.approvedUserInfoURL = nil
+            if let target = request.url, approved != target,
+               URLUserInfo.needsConfirmation(to: target, from: tab.committedURL) {
+                let source = navigationAction.value(forKey: "sourceFrame") as? WKFrameInfo
+                let typed = tab.typedAwaitingPolicy && tab.typedLoad != nil && source == nil
+                tab.typedAwaitingPolicy = false
+                decisionHandler(.cancel)
+                // Refused without asking: a page's form POST (or other
+                // non-GET), never replayed; and an embedded frame's (an ad
+                // setting top.location): Continue re-issues from the main
+                // frame, which would make the page the initiator and send its
+                // SameSite=Strict cookies.
+                let fromSubframe = source.map { !$0.isMainFrame } ?? false
+                if typed || ((request.httpMethod ?? "GET").uppercased() == "GET" && !fromSubframe) {
+                    askUserInfo(target, in: tab, typed: typed)
+                } else {
+                    tab.typedLoad = nil
+                }
+                return
+            }
             let userResend = tab.userResend?.matches(navigationAction.navigationType) ?? false
             tab.userResend = nil
             // Sending a form again (reload, back/forward to a POST result)
@@ -1320,6 +1363,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                     tab.nextNavigationCountable = countable
                     var secureRequest = request
                     secureRequest.url = secure
+                    // Passed the user-name check above: its https twin doesn't ask again.
+                    if URLUserInfo.has(url) { tab.approvedUserInfoURL = secure }
                     let retry = webView.load(secureRequest)
                     // A typed address keeps its "typed" standing over https.
                     if typedRequest {
@@ -1635,10 +1680,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         let risk = "Over HTTP, anyone on the network can read or change what you see and send, including passwords and forms."
         if httpsFailed {
             alert.messageText = "\(host) doesn't support a secure connection"
-            alert.informativeText = "zerosoft browser tried HTTPS and it failed. \(risk)\n\n\(url.absoluteString)"
+            alert.informativeText = "zerosoft browser tried HTTPS and it failed. \(risk)\n\n\(URLUserInfo.displayString(url))"
         } else {
             alert.messageText = "Send this form to \(host) without encryption?"
-            alert.informativeText = "The page wants to submit a form over HTTP. \(risk)\n\n\(url.absoluteString)"
+            alert.informativeText = "The page wants to submit a form over HTTP. \(risk)\n\n\(URLUserInfo.displayString(url))"
         }
         alert.addButton(withTitle: "Go Back")
         alert.addButton(withTitle: httpsFailed ? "Continue to HTTP Site" : "Send Unencrypted")
@@ -1650,6 +1695,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                 tab.httpsAttempts = [:]
                 tab.nextNavigationCountable = true // the user chose to go there
                 tab.flushSuppressedDialogs() // WebKit holds the load behind a waiting dialog
+                // It passed the user-name check before it got here.
+                if URLUserInfo.has(url) { tab.approvedUserInfoURL = url }
                 tab.webView.load(request)
             } else {
                 tab.httpPromptGate.declined(host: host)
@@ -1659,6 +1706,102 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             }
         }
     }
+
+    // MARK: User names in addresses
+
+    /// Native sheet (a page can't draw or click it) before a page with
+    /// `user@` before its host opens: names the real site. "Go Back" is the
+    /// default (Return, Escape). A background tab's question waits until the
+    /// tab is selected; a page that keeps trying a site the user declined is
+    /// refused without asking (only the user's own typing asks again).
+    /// Continue on a typed address loads it as the user's; on a page's
+    /// navigation the page itself navigates again, so the request keeps the
+    /// page as its initiator (no SameSite=Strict cookies for a cross-site
+    /// lure, unlike a browser-started load). Only GETs get here.
+    func askUserInfo(_ url: URL, in tab: Tab, typed: Bool) {
+        guard let window else { return }
+        let host = url.host?.lowercased() ?? ""
+        guard typed || tab.userInfoPromptGate.shouldAsk(host: host) else {
+            tab.typedLoad = nil
+            return
+        }
+        guard tab === current, window.attachedSheet == nil else { tab.pendingUserInfoPrompt = (url, typed); return }
+        tab.pendingUserInfoPrompt = nil
+        let page = tab.liveWebView
+        let q = URLUserInfo.question(for: url)
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = q.title
+        alert.informativeText = q.detail + "\n\n" + URLUserInfo.displayString(url)
+        let back = alert.addButton(withTitle: "Go Back")
+        let go = alert.addButton(withTitle: "Continue to \(PopupGate.host(URLUserInfo.displayHost(url) ?? host))")
+        go.hasDestructiveAction = true
+        // Escape is Go Back too (the first button here, not the helper's default second).
+        let escape = SheetKeys.escapeCancels(alert, on: window, with: .alertFirstButtonReturn)
+        userInfoAlertForTest = alert
+        userInfoQuestionTab = tab
+        alert.beginSheetModal(for: window) { [weak self, weak tab] response in
+            SheetKeys.remove(escape)
+            self?.userInfoAlertForTest = nil
+            self?.userInfoQuestionTab = nil
+            guard let self, let tab, self.tabs.contains(where: { $0 === tab }) else { return }
+            // Anything the page tried while the sheet was up is dropped, not asked later.
+            tab.pendingUserInfoPrompt = nil
+            switch response {
+            case .alertSecondButtonReturn:
+                tab.flushSuppressedDialogs() // WebKit holds the load behind a waiting dialog
+                if typed {
+                    if tab === self.current { self.open(url, typed: true, userInfoApproved: true) }
+                } else if let page, tab.liveWebView === page {
+                    tab.approvedUserInfoURL = url
+                    page.callAsyncJavaScript("location.href = u", arguments: ["u": url.absoluteString],
+                                             in: nil, in: Tab.agentWorld) { _ in }
+                    // Unused approval (the page can't navigate, a beforeunload
+                    // stayed): it lapses, so nothing later inherits it.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak tab] in
+                        if tab?.approvedUserInfoURL == url { tab?.approvedUserInfoURL = nil }
+                    }
+                }
+            case .alertFirstButtonReturn:
+                if !typed { tab.userInfoPromptGate.declined(host: host) }
+                tab.typedLoad = nil
+                tab.nextNavigationCountable = false
+                if tab.url == nil { tab.load(nil) } // nothing to go back to: start page
+                if tab === self.current { self.address.reset(to: Self.addressText(for: tab)); self.syncChrome() }
+            case .abort where !typed:
+                // Taken away by the page's own next load: counts as a
+                // decline, so a page can't flash the sheet up again and again.
+                tab.userInfoPromptGate.declined(host: host)
+                tab.typedLoad = nil
+                tab.nextNavigationCountable = false
+                if tab.url == nil { tab.load(nil) } // nothing to go back to: start page
+                if tab === self.current { self.address.reset(to: Self.addressText(for: tab)); self.syncChrome() }
+            default:
+                break // taken away (the tab closed or moved on): neither answer
+            }
+        }
+        // NSAlert assigns key equivalents while laying out: Return is Go Back,
+        // Continue has no key.
+        go.keyEquivalent = ""
+        back.keyEquivalent = "\r"
+        // A click meant for the page can't land on Continue as the sheet appears.
+        go.isEnabled = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak go] in go?.isEnabled = true }
+    }
+
+    /// Takes the user-name question away when its page moves on, crashes,
+    /// goes to the background or closes: neither Continue nor a decline.
+    func dismissUserInfoQuestion(for tab: Tab) {
+        tab.pendingUserInfoPrompt = nil
+        guard userInfoQuestionTab === tab, let alert = userInfoAlertForTest, let window,
+              window.attachedSheet === alert.window else { return }
+        window.endSheet(alert.window, returnCode: .abort)
+    }
+
+    /// The tab the user-name question on screen is about.
+    private weak var userInfoQuestionTab: Tab?
+    /// Test aid (--userinfo-test): the user-name question on screen, if any.
+    private(set) var userInfoAlertForTest: NSAlert?
 
     // MARK: Sending a form again
 
@@ -1714,6 +1857,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// Takes a tab's re-send question away (tab closing, another load
     /// started, its page crashed): the answer is "don't send".
     func dismissResubmitQuestion(for tab: Tab) {
+        dismissUserInfoQuestion(for: tab) // same moments: the page it asked about moved on
         guard tab.pendingResubmit != nil else { return }
         if let alert = resubmitAlertForTest, let window, window.attachedSheet === alert.window {
             window.endSheet(alert.window, returnCode: .cancel) // its handler cancels
