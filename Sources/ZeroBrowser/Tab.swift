@@ -154,6 +154,11 @@ final class Tab: NSObject {
     /// commits (a same-document navigation decided meanwhile can't overwrite
     /// the decision for the page that is loading).
     var pendingBlocking: [String: Bool] = [:]
+    /// View ▸ Reload Without Blocking: the next load of this site in this
+    /// tab goes without blocking, once (Safari's "Reload Without Content
+    /// Blockers"). Only a `.reload` decision takes it, and any reload
+    /// decision drops it; also dropped when a page commits.
+    var skipBlockingSite: String?
     /// The page opened this tab (window.open, target=_blank): only such a
     /// tab may be closed by its page's window.close().
     var openedByPage = false
@@ -245,6 +250,7 @@ final class Tab: NSObject {
         }
         blockingOff = false // a new web view starts with nothing loaded
         pendingBlocking = [:]
+        skipBlockingSite = nil
         config.websiteDataStore = dataStore
         config.preferences.javaScriptCanOpenWindowsAutomatically = PopupBlocker.letsWebKitAsk
         config.preferences.isFraudulentWebsiteWarningEnabled = true
@@ -591,6 +597,7 @@ final class Tab: NSObject {
     func blockingCommitted() {
         blockingOff = BlockingExceptions.site(committedURL).flatMap { pendingBlocking[$0] } ?? false
         pendingBlocking = [:]
+        skipBlockingSite = nil
     }
 
     /// Loads local HTML (benchmark pages) once the blocker rules are attached.

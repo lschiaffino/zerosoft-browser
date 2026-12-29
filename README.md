@@ -371,7 +371,7 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   loaded, never to the one still on screen, and goes by the
   page's site: that site embedded in another site's page stays blocked, and
   a page can't turn its own blocking off. Kept in memory until you quit; a
-  private window starts with blocking on everywhere and keeps its own.
+  private window starts with blocking on everywhere and keeps its own. View ▸ Reload Without Blocking (Safari's Reload Without Content Blockers) does it once, for this page only; the next load is blocked again.
 - Agent sidebar (⌘E): reads a snapshot of the current tab from an isolated
   `WKContentWorld`, drops text a human can't see (hidden, transparent, tiny,
   off-screen), strips invisible/bidi/tag characters, and shows it as
@@ -443,7 +443,7 @@ python3 -I scripts/serve-test-pages.py Tests/PrivatePages 8791   # in another te
 python3 -I scripts/serve-test-pages.py Tests/FormPages 8803   # in another terminal (answers a POST with the count of POSTs to that path)
 .build/debug/ZeroBrowser --form-test out.png http://127.0.0.1:8803/index.html   # sending a form again: ⌘R/Back ask (Return/Escape cancel), Send Again sends once, a page can't re-send or loop the question, navigating, crashing, switching or closing the tab takes it away
 python3 -I scripts/serve-test-pages.py Tests/AudioPages 8805   # in another terminal (::1 too: the cross-site step uses localhost)
-.build/debug/ZeroBrowser --blocking-test out.png http://127.0.0.1:8807/index.html   # serve Tests/BlockingPages (localhost must reach it): a test rule blocks localhost's tracker.js; Site Info counts the blocked script, image and frame load; Turn Off reloads and lets the page and its frames load it; another site, and the excepted site embedded in it, stay blocked; back and a new tab stay unblocked; a private window starts blocked and its exception stays there; Turn On blocks again
+.build/debug/ZeroBrowser --blocking-test out.png http://127.0.0.1:8807/index.html   # serve Tests/BlockingPages (localhost must reach it): a test rule blocks localhost's tracker.js; Site Info counts the blocked script, image and frame load; Turn Off reloads and lets the page and its frames load it; another site, and the excepted site embedded in it, stay blocked; back and a new tab stay unblocked; a private window starts blocked and its exception stays there; Turn On blocks again; View ▸ Reload Without Blocking unblocks this page once (greyed out while unblocked) and ⌘R blocks again
 .build/debug/ZeroBrowser --audio-test out.png http://127.0.0.1:8805/index.html   # tab sound: speaker on tab and address bar, mute by click and tab menu, page can't unmute, kept across sites, sleep, ⌘⇧T and its pop-ups; another window playing: this window's speaker mutes it in one click (and only it), right-click Mute Tab / Mute Other Tabs / Unmute Other Tabs, ⌥-click mutes the others and keeps this one (plays a very quiet tone)
 python3 -I scripts/serve-test-pages.py Tests/PinPages 8806   # in another terminal (::1 too: links to localhost)
 .build/debug/ZeroBrowser --pin-test out.png http://127.0.0.1:8806/other.html   # pin/unpin from the tab menu, block order, new tabs and Duplicate after it, Close Other / to the Right keep pinned, ⌘⇧T, session keep and reorder, no sleep; links from a pinned tab: real clicks to another site open a tab (as the page's link, muted, within the pop-up budget), same site / script clicks / unpinned tabs stay

@@ -88,10 +88,19 @@ extension BrowserWindowController {
                  decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
         let url = navigationAction.request.url
         let isMain = navigationAction.targetFrame?.isMainFrame == true
+        let isReload = navigationAction.navigationType == .reload
         self.webView(webView, decidePolicyFor: navigationAction) { [weak self, weak webView] policy in
-            if policy == .allow, isMain, let self, let webView,
-               let tab = self.tabs.first(where: { $0.liveWebView === webView }) {
-                let off = Self.canTurnOffBlocking && self.exceptions.blocking.isOff(forPage: url)
+            if isMain, let self, let webView, let tab = self.tabs.first(where: { $0.liveWebView === webView }) {
+                // A Reload Without Blocking that doesn't load (form question
+                // declined, cancelled) is not kept for a later load.
+                guard policy == .allow else { tab.skipBlockingSite = nil; return decisionHandler(policy, preferences) }
+                let site = BlockingExceptions.site(url)
+                // Only the reload itself takes it, and uses it up: a page's
+                // own navigation racing it (or waiting behind a form
+                // question) is blocked as usual.
+                let once = isReload && site != nil && tab.skipBlockingSite == site
+                if isReload { tab.skipBlockingSite = nil }
+                let off = Self.canTurnOffBlocking && (once || self.exceptions.blocking.isOff(forPage: url))
                 Self.setContentBlockers(enabled: !off, in: preferences)
                 if let site = BlockingExceptions.site(url) { tab.pendingBlocking[site] = off }
             }
@@ -155,6 +164,34 @@ extension BrowserWindowController {
         NotificationCenter.default.post(name: SiteInfo.exceptionsChanged, object: nil)
         // The ⌘R path: a form result asks before sending again (the user's
         // reload), a crashed or frozen page is handled as it is there.
-        if tab === current { reload(nil) } else { tab.liveWebView?.reload() }
+        reloadPage(tab)
+    }
+
+    /// View ▸ Reload Without Blocking: this page once, with everything
+    /// allowed; the next load (⌘R included) is blocked again. The site's
+    /// setting doesn't change.
+    @objc func reloadWithoutBlocking(_ sender: Any?) {
+        guard let tab = current, canReloadWithoutBlocking(tab), let site = BlockingExceptions.site(tab.committedURL) else { return }
+        siteInfoPopoverClose()
+        tab.skipBlockingSite = site
+        reloadPage(tab)
+    }
+
+    /// Offered for a web page that loaded with blocking on (not a crashed or
+    /// frozen one: those reload through their own panel or bar).
+    func canReloadWithoutBlocking(_ tab: Tab) -> Bool {
+        guard tab.crashNotice == nil, !tab.unresponsive.isUnresponsive, let info = blockingInfo(for: tab) else { return false }
+        return !info.off
+    }
+
+    /// Reloads for a blocking change: the ⌘R path (a form result asks
+    /// before sending again; a crashed or frozen page takes its own way),
+    /// but a page still loading is loaded again, not stopped.
+    func reloadPage(_ tab: Tab) {
+        if tab === current, tab.crashNotice != nil || tab.unresponsive.isUnresponsive { reload(nil); return }
+        guard let wv = tab.liveWebView else { return }
+        tab.flushSuppressedDialogs()
+        tab.userResend = .init(kind: .reload)
+        wv.reload()
     }
 }

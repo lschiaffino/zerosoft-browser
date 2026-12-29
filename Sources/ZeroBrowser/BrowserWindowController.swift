@@ -1517,6 +1517,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
            HTTPSOnly.shouldOfferHTTP(after: error) {
             askHTTP(original, in: tab, httpsFailed: true)
         }
+        // A Reload Without Blocking that failed is not kept for a later load
+        // (unless a newer load, already decided, is under way).
+        if let tab = tabs.first(where: { $0.liveWebView === webView }), !webView.isLoading { tab.skipBlockingSite = nil }
         syncChrome()
         if let tab = tabs.first(where: { $0.liveWebView === webView }) { onFinishLoad?(tab) }
     }

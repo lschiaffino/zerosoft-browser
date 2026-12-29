@@ -216,7 +216,45 @@ final class BlockingTest {
                 state(controller) { [self] loaded, frame in
                     check(loaded == false, "turned on: the tracker is blocked again")
                     check(frame == false, "turned on: the frame's tracker too")
-                    finish()
+                    reloadOnce(tab)
+                }
+            }
+        }
+    }
+
+    /// View ▸ Reload Without Blocking: once, then ⌘R blocks again.
+    private func reloadOnce(_ tab: Tab) {
+        let item = NSMenuItem(title: "Reload Without Blocking", action: #selector(BrowserWindowController.reloadWithoutBlocking(_:)), keyEquivalent: "")
+        check(controller.validateMenuItem(item), "View ▸ Reload Without Blocking is offered on a blocked page")
+        // A same-site navigation that isn't the reload never takes the one-shot.
+        tab.skipBlockingSite = BlockingExceptions.site(tab.committedURL)
+        load(controller, url("127.0.0.1")) { [self] in
+            check(!tab.blockingOff, "a same-site load that isn't the reload stays blocked")
+            check(tab.skipBlockingSite == nil, "and its commit drops the one-shot")
+            reloadOnceForReal(tab, item)
+        }
+    }
+
+    private func reloadOnceForReal(_ tab: Tab, _ item: NSMenuItem) {
+        load(controller, nil, trigger: { [self] in controller.reloadWithoutBlocking(nil) }) { [self] in
+            check(tab.blockingOff && controller.exceptions.blocking.sites.isEmpty, "reloaded once without blocking; the site's setting unchanged")
+            check(!controller.validateMenuItem(item), "greyed out while the page is unblocked")
+            check(controller.shieldLabel.stringValue == "shield off", "the toolbar shield says off")
+            state(controller) { [self] loaded, frame in
+                check(loaded == true && frame == true, "once: the page and its frame load the tracker")
+                popover { [self] summary, button in
+                    check(summary == "Blocking is off on this page until it reloads.", "Site Info says it's this page only: \(summary ?? "nil")")
+                    check(button?.title == "Turn On Blocking for This Site", "and offers Turn On")
+                    shoot("-once") { [self] in
+                        controller.siteInfoPopoverClose()
+                        load(controller, nil, trigger: { [self] in controller.reload(nil) }) { [self] in
+                            check(!tab.blockingOff, "⌘R after it: blocked again")
+                            state(controller) { [self] loaded, _ in
+                                check(loaded == false, "⌘R after it: the tracker is blocked")
+                                finish()
+                            }
+                        }
+                    }
                 }
             }
         }
