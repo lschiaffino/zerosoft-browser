@@ -450,6 +450,8 @@ enum MainMenu {
         // ⌥⌘R, as in Safari: reloads without the cache (same form question).
         view.addItem(withTitle: "Reload Page From Origin", action: #selector(BrowserWindowController.reloadFromOrigin(_:)), keyEquivalent: "r")
             .keyEquivalentModifierMask = [.command, .option]
+        // Safari's Reload Without Content Blockers: once, for a page that breaks.
+        view.addItem(withTitle: "Reload Without Blocking", action: #selector(BrowserWindowController.reloadWithoutBlocking(_:)), keyEquivalent: "")
         view.addItem(withTitle: "Toggle Agent", action: #selector(BrowserWindowController.toggleAgent(_:)), keyEquivalent: "e")
         let downloads = view.addItem(withTitle: "Show Downloads", action: #selector(BrowserWindowController.showDownloads(_:)), keyEquivalent: "l")
         downloads.keyEquivalentModifierMask = [.command, .option]

@@ -191,6 +191,7 @@ extension BrowserWindowController: NSMenuItemValidation {
         if item.action == #selector(moveTabLeft(_:)) { return canMoveCurrentTab(by: -1) }
         if item.action == #selector(moveTabRight(_:)) { return canMoveCurrentTab(by: 1) }
         if item.action == #selector(mergeAllWindows(_:)) { return canMergeAllWindows }
+        if item.action == #selector(reloadWithoutBlocking(_:)) { return current.map(canReloadWithoutBlocking) ?? false }
         if item.action == #selector(printPage(_:)) || item.action == #selector(exportPDF(_:)) {
             return printableWebView != nil
         }
