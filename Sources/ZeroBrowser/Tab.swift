@@ -427,6 +427,10 @@ final class Tab: NSObject {
     /// True while this tab shows our own start page (local HTML). Cleared by
     /// the first navigation to anything else.
     var showsStartPage = false
+    /// Bumped by every load the tab starts and every navigation decision held
+    /// for the blocker's rules: when the rules come in, only the newest of
+    /// them goes ahead (a typed address beats a link clicked before it).
+    var navigationTicket = 0
     /// URL of the page actually on screen (set when a main-frame navigation
     /// commits). `url` already points at an in-flight navigation, while
     /// `hasOnlySecureContent` and `serverTrust` still describe this page.
@@ -572,24 +576,44 @@ final class Tab: NSObject {
         savedState = nil
         // Local HTML (start page) has no URL to come back to: show the start page.
         let isWebPage = url.map { ["http", "https"].contains($0.scheme?.lowercased() ?? "") } ?? false
+        showsStartPage = !isWebPage
+        guard isWebPage else { showStartPage(in: wv); return wv }
         ContentBlocker.shared.attach(to: wv.configuration.userContentController) { [weak self, weak wv] in
             guard let self, let wv, self.liveWebView === wv else { return }
-            if isWebPage, let state { wv.interactionState = state }
-            else if isWebPage, let url { wv.load(URLRequest(url: url)) }
-            else { wv.loadHTMLString(StartPage.html(rules: ContentBlocker.shared.totalRuleCount, isPrivate: isPrivate), baseURL: nil) }
+            if let state { wv.interactionState = state }
+            else if let url { wv.load(URLRequest(url: url)) }
         }
-        showsStartPage = !isWebPage
         return wv
     }
 
     func load(_ url: URL?) {
         flushSuppressedDialogs() // WebKit holds the load behind a waiting dialog
         let wv = webView
-        ContentBlocker.shared.attach(to: wv.configuration.userContentController) {
-            if let url { wv.load(URLRequest(url: url)) }
-            else { wv.loadHTMLString(StartPage.html(rules: ContentBlocker.shared.totalRuleCount, isPrivate: self.isPrivate), baseURL: nil) }
-        }
         showsStartPage = url == nil
+        guard let url else { return showStartPage(in: wv) }
+        navigationTicket += 1
+        let ticket = navigationTicket
+        ContentBlocker.shared.attach(to: wv.configuration.userContentController) { [weak self, weak wv] in
+            guard let self, let wv, self.liveWebView === wv, self.navigationTicket == ticket else { return }
+            wv.load(URLRequest(url: url))
+        }
+    }
+
+    /// The start page (local HTML, nothing from the network: its CSP allows
+    /// no loads) shows at once, also while the blocker's rules compile; it
+    /// then says how many rules are in. Web loads wait for the rules
+    /// (`load`, and `BlockingGate` for the page's own links).
+    private func showStartPage(in wv: WKWebView) {
+        let ready = ContentBlocker.shared.isReady
+        navigationTicket += 1 // a load or a link still waiting for the rules is dropped
+        wv.loadHTMLString(StartPage.html(rules: ready ? ContentBlocker.shared.totalRuleCount : nil, isPrivate: isPrivate), baseURL: nil)
+        ContentBlocker.shared.attach(to: wv.configuration.userContentController) { [weak self, weak wv] in
+            guard !ready, let self, let wv, self.liveWebView === wv, self.showsStartPage else { return }
+            let args = [StartPage.rulesID, StartPage.rulesText(ContentBlocker.shared.totalRuleCount)]
+            guard let data = try? JSONSerialization.data(withJSONObject: args) else { return }
+            let js = "var a = \(String(decoding: data, as: UTF8.self)); var e = document.getElementById(a[0]); if (e && document.URL === \"about:blank\") e.textContent = a[1];"
+            wv.evaluateJavaScript(js, in: nil, in: .defaultClient) { _ in }
+        }
     }
 
     /// A main-frame navigation committed: the page now on screen is the one

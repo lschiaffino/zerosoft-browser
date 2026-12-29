@@ -244,6 +244,27 @@ extension BrowserWindowController {
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  preferences: WKWebpagePreferences,
                  decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
+        // The start page shows before the rules are compiled; a link on it
+        // (or any load but about:) is decided once they're in the web view.
+        if BlockingGate.mustWait(navigationAction.request.url, rulesReady: ContentBlocker.shared.isReady) {
+            // Only the newest thing the tab was asked to load goes ahead: a
+            // typed address, the start page, or another link since
+            // this one cancels it; so does closing the tab.
+            guard let tab = tabs.first(where: { $0.liveWebView === webView }) else { return decisionHandler(.cancel, preferences) }
+            tab.navigationTicket += 1
+            let ticket = tab.navigationTicket
+            ContentBlocker.shared.attach(to: webView.configuration.userContentController) { [weak self, weak webView, weak tab] in
+                guard let self, let webView, let tab, tab.navigationTicket == ticket, tab.liveWebView === webView,
+                      self.tabs.contains(where: { $0 === tab }) else { return decisionHandler(.cancel, preferences) }
+                self.decide(webView, navigationAction, preferences, decisionHandler)
+            }
+            return
+        }
+        decide(webView, navigationAction, preferences, decisionHandler)
+    }
+
+    private func decide(_ webView: WKWebView, _ navigationAction: WKNavigationAction, _ preferences: WKWebpagePreferences,
+                        _ decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
         let url = navigationAction.request.url
         let isMain = navigationAction.targetFrame?.isMainFrame == true
         let isReload = navigationAction.navigationType == .reload
