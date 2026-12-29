@@ -68,15 +68,35 @@ final class FormTest {
     }
 
     private func escapeCancels() {
-        controller.reloadFromOrigin(nil) // ⌥⌘R
+        controller.reload(nil)
         after(0.8) { [self] in
-            guard let sheet else { check(false, "⌥⌘R (Reload Page From Origin) asks too, after a Cancel"); return finish() }
-            check(true, "⌥⌘R (Reload Page From Origin) asks too, after a Cancel")
+            guard let sheet else { check(false, "⌘R asks again after a Cancel (the user's own reload always asks)"); return finish() }
+            check(true, "⌘R asks again after a Cancel (the user's own reload always asks)")
             press("\u{1b}", 53, sheet)
             after(0.8) { [self] in
                 check(self.sheet == nil, "Escape closes the question")
                 count { [self] n in
                     check(n == 1 && onResult, "Escape: not sent (got \(n))")
+                    originAsks()
+                }
+            }
+        }
+    }
+
+    /// ⌥⌘R (Reload Page From Origin), pressed as a key: asks like ⌘R. The
+    /// key goes through the app's key monitor, before the page could take it.
+    private func originAsks() {
+        let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .option], timestamp: ProcessInfo.processInfo.systemUptime,
+                                 windowNumber: controller.window?.windowNumber ?? 0, context: nil,
+                                 characters: "®", charactersIgnoringModifiers: "r", isARepeat: false, keyCode: 15)
+        if let e, !AppDelegate.handleTabKey(e, in: controller) { check(false, "⌥⌘R is taken before the page"); return finish() }
+        after(0.8) { [self] in
+            guard let sheet else { check(false, "⌥⌘R (Reload Page From Origin) asks too"); return finish() }
+            check(true, "⌥⌘R (Reload Page From Origin) asks too")
+            press("\u{1b}", 53, sheet)
+            after(0.8) { [self] in
+                count { [self] n in
+                    check(sheet.isVisible == false && n == 1 && onResult, "Escape: not sent (got \(n))")
                     sendAgain()
                 }
             }

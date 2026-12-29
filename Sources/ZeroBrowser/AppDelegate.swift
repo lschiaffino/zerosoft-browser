@@ -328,6 +328,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Held down, it toggles once (not every window flickering per repeat).
         if key == "b", mods == [.command, .shift] { if !event.isARepeat { wc.toggleBookmarksBar(nil) }; return true }
         if key == "f", mods == .command { wc.showFind(nil); return true }
+        // ⌥⌘R and ⌘. too: a page can't swallow Reload From Origin or Stop
+        // (a frozen one would hold them). ⌘. only while a page loads and no
+        // sheet is up; otherwise it stays Cancel for text fields and sheets.
+        if (key == "r" || event.keyCode == 15), mods == [.command, .option] { wc.reloadFromOrigin(nil); return true }
+        if (key == "." || event.keyCode == 47), mods == .command, wc.canStopLoading { wc.stopLoading(nil); return true }
         if key == "g", mods == .command || mods == [.command, .shift] {
             mods.contains(.shift) ? wc.findPrevious(nil) : wc.findNext(nil); return true
         }

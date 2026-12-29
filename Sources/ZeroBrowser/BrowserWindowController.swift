@@ -726,8 +726,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     /// ⌘. (View ▸ Stop): stops the page loading. A frozen page gets the
     /// toolbar X's Stop Page (WebKit can't stop a load its process holds).
+    /// Stop applies: a page is loading and no sheet is up (a sheet's own
+    /// answer must not be cut short by stopping its page).
+    var canStopLoading: Bool { current?.liveWebView?.isLoading == true && window?.attachedSheet == nil }
+
     @objc func stopLoading(_ sender: Any?) {
-        guard let tab = current, tab.liveWebView?.isLoading == true else { return }
+        guard let tab = current, canStopLoading else { return }
         if tab.unresponsive.isUnresponsive { stopUnresponsivePage(sender, askIfShared: true); return }
         tab.webView.stopLoading()
     }

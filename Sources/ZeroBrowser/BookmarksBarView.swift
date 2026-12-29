@@ -187,7 +187,7 @@ extension BrowserWindowController: NSMenuItemValidation {
             item.title = BookmarksBarSetting.isShown ? "Hide Bookmarks Bar" : "Show Bookmarks Bar"
         }
         if item.action == #selector(closeOtherTabs(_:)) { return tabs.count > 1 }
-        if item.action == #selector(stopLoading(_:)) { return current?.liveWebView?.isLoading == true }
+        if item.action == #selector(stopLoading(_:)) { return canStopLoading }
         if item.action == #selector(printPage(_:)) || item.action == #selector(exportPDF(_:)) {
             return printableWebView != nil
         }

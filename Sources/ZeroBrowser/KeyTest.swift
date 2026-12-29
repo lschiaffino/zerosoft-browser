@@ -265,10 +265,17 @@ final class KeyTest {
             if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
                                         windowNumber: controller.window?.windowNumber ?? 0, context: nil,
                                         characters: ".", charactersIgnoringModifiers: ".", isARepeat: false, keyCode: 47) {
-                if NSApp.keyWindow != nil { NSApp.postEvent(e, atStart: false) } else { controller.stopLoading(nil) }
+                // The app's key monitor takes it before the page (which could swallow it).
+                check(AppDelegate.handleTabKey(e, in: controller), "⌘. is taken before the page while it loads")
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [self] in
                 check(wv?.isLoading == false, "⌘. stops it")
+                // Nothing loading: ⌘. is left alone (Cancel in text fields and sheets).
+                if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+                                            windowNumber: controller.window?.windowNumber ?? 0, context: nil,
+                                            characters: ".", charactersIgnoringModifiers: ".", isARepeat: false, keyCode: 47) {
+                    check(!AppDelegate.handleTabKey(e, in: controller), "with nothing loading, ⌘. is left to the focused field")
+                }
                 finish()
             }
         }
