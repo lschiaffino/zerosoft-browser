@@ -44,22 +44,33 @@ import Testing
 
     @Test func subresourcesAndFramesNotPages() throws {
         let rules = EmbeddedCredentials.rules
-        #expect(rules.count == 2)
-        for rule in rules {
+        #expect(rules.count == 4)
+        let triggers = try rules.map { try #require($0["trigger"] as? [String: Any]) }
+        for (rule, trigger) in zip(rules, triggers) {
             #expect((rule["action"] as? [String: String])?["type"] == "block")
-            let trigger = try #require(rule["trigger"] as? [String: Any])
             #expect(trigger["url-filter"] as? String == EmbeddedCredentials.urlFilter)
-            #expect(trigger["if-domain"] == nil && trigger["unless-domain"] == nil && trigger["load-type"] == nil,
-                    "on every site, first or third party")
-            #expect(trigger["unless-top-url"] as? [String] == [EmbeddedCredentials.urlFilter],
-                    "except on a page whose own address has them (its relative addresses inherit them)")
+            #expect(trigger["if-domain"] == nil && trigger["unless-domain"] == nil, "on every site")
+            switch trigger["load-type"] as? [String] {
+            case ["third-party"]?:
+                #expect(trigger["unless-top-url"] == nil && trigger["if-top-url"] == nil,
+                        "other sites' loads always: a page can send itself to a user@ address of its own")
+            case ["first-party"]?:
+                #expect(trigger["unless-top-url"] as? [String] == [EmbeddedCredentials.urlFilter],
+                        "the page's own site, except on a page whose address has them (its relative addresses inherit them)")
+            default:
+                Issue.record("load-type must be first- or third-party: \(String(describing: trigger["load-type"]))")
+            }
         }
-        let sub = try #require(rules[0]["trigger"] as? [String: Any])
-        #expect(Set(sub["resource-type"] as? [String] ?? []) == ["font", "image", "media", "raw", "script", "style-sheet", "svg-document"])
-        #expect(sub["load-context"] == nil)
-        let frame = try #require(rules[1]["trigger"] as? [String: Any])
-        #expect(frame["resource-type"] as? [String] == ["document"])
-        #expect(frame["load-context"] as? [String] == ["child-frame"], "a frame, never the page in the tab")
+        // Both load types for each kind of load.
+        for t in triggers[0...1] {
+            #expect(Set(t["resource-type"] as? [String] ?? []) == ["font", "image", "media", "raw", "script", "style-sheet", "svg-document"])
+            #expect(t["load-context"] == nil)
+        }
+        for t in triggers[2...3] {
+            #expect(t["resource-type"] as? [String] == ["document"])
+            #expect(t["load-context"] as? [String] == ["child-frame"], "a frame, never the page in the tab")
+        }
+        #expect(Set(triggers.map { ($0["load-type"] as? [String])?.first ?? "" }) == ["first-party", "third-party"])
         // It serializes to the JSON WebKit compiles.
         let json = try JSONSerialization.data(withJSONObject: rules)
         #expect(String(decoding: json, as: UTF8.self).contains("child-frame"))

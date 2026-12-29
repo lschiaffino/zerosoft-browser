@@ -382,8 +382,9 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   them, and they slipped past every host rule (`||tracker.com^`), or
   matched an exception through the user name
   (`https://cdn.com:x@tracker.com/`). The rule sits in the starter list,
-  where no filter list's exception reaches it, and stands aside on a page
-  whose own address carries them (its relative addresses inherit them).
+  where no filter list's exception reaches it, and lets a page whose own
+  address carries them load from its own site (its relative addresses
+  inherit them); other sites' stay blocked there.
   EasyList's element hiding (`##`, so a blocked ad doesn't leave an empty
   box) becomes WebKit `css-display-none` rules in a compiled list of its
   own (`BrowserCore/CosmeticFilters.swift`, one rule per selector). The

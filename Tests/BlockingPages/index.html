@@ -29,6 +29,9 @@
   credImg.onload = () => { window.credImage = true; };
   credImg.onerror = () => { window.credImage = false; };
   credImg.src = "http://user@" + location.host + "/cred.svg?" + Math.random();
+  // And from the other host: another site's credentialed load.
+  window.cred3pLoaded = false;
+  document.write('<script src="http://user@' + other + ':' + port + '/cred3p.js?' + Math.random() + '"><\/script>');
   document.write('<iframe width="320" height="60" src="http://' + other + ':' + port + '/frame.html?' + Math.random() + '"></iframe>');
 </script>
 <script>
