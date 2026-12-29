@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var siteDataTest: SiteDataTest?
     var settingsTest: SettingsTest?
     var printTest: PrintTest?
+    var formTest: FormTest?
 
     /// Back from ⌘H: front tabs whose process died meanwhile reload now.
     func applicationDidUnhide(_ notification: Notification) {
@@ -30,7 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = CommandLine.arguments
-        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test", "--sitedata-test", "--settings-test", "--print-test"].contains { args.contains($0) }
+        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test", "--sitedata-test", "--settings-test", "--print-test", "--form-test"].contains { args.contains($0) }
         // First, before anything reads a setting: tests never see or change
         // the user's real settings.
         if testMode {
@@ -165,6 +166,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             printTest = PrintTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page,
                                   dir: URL(fileURLWithPath: args[d + 1], isDirectory: true))
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.printTest?.run() }
+        } else if let i = args.firstIndex(of: "--form-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
+            let wc = BrowserWindowController(initialURL: nil)
+            windows.append(wc)
+            wc.showWindow(nil)
+            formTest = FormTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.formTest?.run() }
         } else if let i = args.firstIndex(of: "--zoom-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
             let wc = BrowserWindowController(initialURL: nil)
             windows.append(wc)

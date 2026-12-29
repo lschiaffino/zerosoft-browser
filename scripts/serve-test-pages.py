@@ -10,14 +10,19 @@ ports (8791: hang, bookmark, private); with plain http.server, WebKit's disk
 cache kept one suite's pages and the server answered its If-Modified-Since
 with 304, so the next suite on that port got the wrong index.html or
 other.html. Only 127.0.0.1 and ::1 are bound, never the network
-(http.server's `--bind ::` listens on every interface).
+(http.server's `--bind ::` listens on every interface). A POST to any path
+answers with a page counting the POSTs that reached that path.
 """
 import errno
 import functools
+import html
 import http.server
 import socket
 import sys
 import threading
+
+POSTS = {}
+POSTS_LOCK = threading.Lock()
 
 
 class NoStoreHandler(http.server.SimpleHTTPRequestHandler):
@@ -38,6 +43,24 @@ class NoStoreHandler(http.server.SimpleHTTPRequestHandler):
         for h in ("If-Modified-Since", "If-None-Match"):
             del self.headers[h]
         return super().send_head()
+
+    def do_POST(self):
+        # A form result page that says how many POSTs reached this path, so
+        # a suite can see whether a form was sent again (--form-test).
+        length = min(int(self.headers.get("Content-Length") or 0), 65536)
+        self.rfile.read(length)
+        path = self.path.split("?", 1)[0]
+        with POSTS_LOCK:
+            POSTS[path] = POSTS.get(path, 0) + 1
+            n = POSTS[path]
+        body = (f"<!doctype html><title>Form result</title>"
+                f"<p>POST <span id=n>{n}</span> to {html.escape(path)}</p>"
+                f"<p><a id=other href=/other.html>Other page</a></p>").encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def log_message(self, *args):
         pass
