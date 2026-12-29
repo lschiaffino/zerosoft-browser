@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var zoomTest: ZoomTest?
     var audioTest: AudioTest?
     var blockingTest: BlockingTest?
+    var trackerBench: TrackerBench?
     var pinTest: PinTest?
     var reorderTest: ReorderTest?
     var privateTest: PrivateTest?
@@ -35,7 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = CommandLine.arguments
-        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test", "--sitedata-test", "--settings-test", "--print-test", "--form-test", "--audio-test", "--pin-test", "--reorder-test", "--blocking-test"].contains { args.contains($0) }
+        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test", "--sitedata-test", "--settings-test", "--print-test", "--form-test", "--audio-test", "--pin-test", "--reorder-test", "--blocking-test", "--tracker-bench"].contains { args.contains($0) }
         // First, before anything reads a setting: tests never see or change
         // the user's real settings.
         if testMode {
@@ -49,6 +50,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = MainMenu.build()
         installTabKeyMonitor()
         if args.contains("--blocking-test") { ContentBlocker.shared.testRules = [BlockingTest.rule] }
+        if let i = args.firstIndex(of: "--tracker-bench") {
+            // Bad arguments stop here, before any window: a mistyped run never
+            // falls through to a normal window with rules left out.
+            guard let level = TrackerBench.level(args), i + 2 < args.count, !args[i + 1].hasPrefix("--"), !args[i + 2].hasPrefix("--") else {
+                print("usage: ZeroBrowser --tracker-bench out.json sites.txt [--blocking none|starter|all]"); exit(2)
+            }
+            ContentBlocker.shared.skipStarter = level == .none
+            ContentBlocker.shared.skipFilterLists = level != .all
+        }
         ContentBlocker.shared.prepare()
         TabSuspender.shared.windows = { [weak self] in self?.windows.filter { !$0.tabs.isEmpty } ?? [] } // includes minimized windows
         TabSuspender.shared.start()
@@ -163,6 +173,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             wc.showWindow(nil)
             reorderTest = ReorderTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.reorderTest?.run() }
+        } else if let i = args.firstIndex(of: "--tracker-bench"), i + 2 < args.count {
+            guard let list = try? String(contentsOfFile: args[i + 2], encoding: .utf8), let level = TrackerBench.level(args) else {
+                print("tracker-bench: FAIL can't read \(args[i + 2])"); exit(2)
+            }
+            // A private window: an in-memory store, nothing kept or shared with the profile.
+            let wc = BrowserWindowController(initialURL: nil, mode: .private)
+            windows.append(wc)
+            wc.showWindow(nil)
+            trackerBench = TrackerBench(controller: wc, sites: TrackerReport.sites(fromList: list),
+                                        output: URL(fileURLWithPath: args[i + 1]), level: level)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.trackerBench?.run() }
         } else if let i = args.firstIndex(of: "--blocking-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
             let wc = BrowserWindowController(initialURL: nil)
             windows.append(wc)

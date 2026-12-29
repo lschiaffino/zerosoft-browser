@@ -431,6 +431,7 @@ swift build
 .build/debug/ZeroBrowser --selftest out.png [url]   # load, read snapshot, screenshot, quit
 scripts/bench.sh [runs] [tab counts] [--suspend]   # memory footprint + startup, results in PERF.md
 BENCH_URL=http://127.0.0.1:8765/page.html scripts/bench.sh 3 8 --restore   # restored-session footprint
+.build/debug/ZeroBrowser --tracker-bench out.json bench/tracker-sites.txt --blocking none|starter|all   # NETWORK: loads the public sites in the list in a private window, counts requests to other sites and blocked loads per page (results in PERF.md); none = no rules, the stand-in for a browser without blocking
 .build/debug/ZeroBrowser --session-file f.json --session-shot out.png      # restore f.json, screenshot, quit (saves back)
 .build/debug/ZeroBrowser --keytest out.png [url]   # drive the tab shortcuts, PASS/FAIL per key
 .build/debug/ZeroBrowser --injection-suite Tests/InjectionPages/hidden-text.html   # hidden-instruction leaks (exit 0 = none)

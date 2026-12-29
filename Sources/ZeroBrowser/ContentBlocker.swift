@@ -45,9 +45,16 @@ final class ContentBlocker {
     private(set) var filterInfo: [String: (rules: Int, skipped: Int?)] = [:]
     private var remaining = 0
 
+    /// `--tracker-bench --blocking none|starter`: which lists to compile
+    /// (a measurement only; the app always compiles them all).
+    var skipStarter = false
+    var skipFilterLists = false
+
     func prepare() {
-        remaining = 1 + Self.filterLists.count
-        for name in Self.filterLists { prepareFilterList(name) }
+        let filters = skipFilterLists ? [] : Self.filterLists
+        remaining = 1 + filters.count
+        for name in filters { prepareFilterList(name) }
+        if skipStarter { return listDone() }
         guard let url = AppResources.url(forResource: "blocklist", withExtension: "json"),
               let json = try? String(contentsOf: url, encoding: .utf8) else {
             lastError = "blocklist.json missing"; NSLog("content blocker: blocklist.json missing")

@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-29 | Tracker bench (`--tracker-bench`, a developer mode; two flags read at launch, nothing on the load path). Flat against #58 | 80.9 | 203.7 | n/a | 263 (5-tab runs: 268) | 699 |
 | 2026-12-29 | EasyPrivacy in the built-in blocker (57,641 more rules, compiled once per list file and looked up afterwards; the compiled list is mapped into each WebContent process). Main measured in the same session at 79.6 / 202.3 MB, startup 270 (5-tab runs: 263), first load 764 (5 tabs: 2014): +1.8 / +1.3 MB, startup +35 ms with 1 tab and flat with 5 (under the 20% bar), first load +36 ms (the lookup the first page waits for). The first launch with a new list file converts and compiles it before the first page loads: first load 5314 ms in that run (compile 1.9 s, conversion ~1.5 s off the main thread) | 81.4 | 203.6 | n/a | 305 (5-tab runs: 266) | 800 |
 | 2026-12-29 | View ▸ Reload Without Blocking (one menu item, one flag per tab, read in the main-frame decision). Machine busier than for #56: main (#56) measured in the same session at 83.8 / 213.5 MB, startup 338, first load 929, so flat | 84.6 | 214.8 | n/a | 338 (5-tab runs: 316) | 868 |
 | 2026-12-29 | Turn off blocking per site, blocked count (one preferences flag per main-frame decision, one counter bump per blocked load). Machine busy with other jobs: main measured in the same session at 79.7 / 212.1 MB, startup 299, first load 801, so flat | 79.9 | 203.4 | n/a | 273 (5-tab runs: 277) | 776 |
@@ -115,6 +116,22 @@ web view (capture state, which changes only when a page starts, pauses or
 stops a device) and one symbol image per capturing tab when the strip is
 redrawn. Footprint and startup flat against #29 (−0.4 MB / −0.8 MB, within
 run-to-run spread).
+
+## Trackers on real sites (`--tracker-bench`)
+
+`ZeroBrowser --tracker-bench out.json bench/tracker-sites.txt --blocking none|starter|all`:
+20 public home pages, a private window, one sample per site per level, top
+frame's requests only. "Other sites" is by site (a site's own CDN on another
+domain counts). `none` (no rules) stands in for a browser without built-in
+blocking; WebKit's tracking prevention is still on.
+
+| Date | Level | Rules | Sites | Requests | To other sites | Blocked loads | Other sites (per page, summed) |
+|---|---|---|---|---|---|---|---|
+| 2026-12-29 | none | 0 | 19 | 3,108 | 2,027 | 0 | 349 |
+| 2026-12-29 | starter | 57 | 19 | 2,367 | 1,351 (−33%) | 128 | 147 |
+| 2026-12-29 | all (+ EasyPrivacy) | 57,700 | 19 | 2,227 | 1,256 (−38%) | 307 | 86 (−75%) |
+
+Same 19 sites in every row (one returned an error page in the `all` run).
 
 Camera and microphone (#29): nothing on the page-load path; one dictionary
 lookup per getUserMedia request. The embedded Info.plist (a few hundred
