@@ -158,6 +158,9 @@ import Testing
         #expect(urls.count == 2)
         #expect(matches(urls[0], "https://imasdk.googleapis.com/js/core/bridge3.html") && matches(urls[0], "https://x.imasdk.googleapis.com:443/"))
         #expect(!matches(urls[0], "https://evil.com/imasdk.googleapis.com/") && !matches(urls[0], "https://notimasdk.googleapis.com.evil.com/"))
+        // The site as a user name is a frame on another site.
+        #expect(!matches(urls[0], "https://imasdk.googleapis.com:x@evil.com/") && !matches(urls[0], "https://a.imasdk.googleapis.com:1@evil.com/ad.html"))
+        #expect(!matches(urls[0], "https://u@evil.com.imasdk.googleapis.com.x/") && matches(urls[0], "https://imasdk.googleapis.com:8443/x"))
         // Block rules and exceptions excluding sites keep the top page only.
         #expect(rules("||ads.example^$domain=a.com").allSatisfy { trigger($0)["if-frame-url"] == nil })
         #expect(rules("@@||ads.example^$domain=~a.com").allSatisfy { trigger($0)["if-frame-url"] == nil })
@@ -202,15 +205,20 @@ import Testing
 
     /// Each bundled list converts within WebKit's limit, mostly intact, in
     /// reasonable time (it runs once per list version, off the main thread).
-    @Test(arguments: [("easyprivacy", "EasyPrivacy", 1_000), ("easylist", "EasyList", 5_000)])
-    func bundledList(name: String, title: String, maxSkipped: Int) throws {
-        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../Sources/ZeroBrowser/Resources/\(name).txt").standardizedFileURL
-        let text = try String(contentsOf: url, encoding: .utf8)
+    /// Measured as the app compiles it: with the other list's exceptions.
+    @Test(arguments: [("easyprivacy", "EasyPrivacy", "easylist", 1_000), ("easylist", "EasyList", "easyprivacy", 5_000)])
+    func bundledList(name: String, title: String, peer: String, maxSkipped: Int) throws {
+        func bundled(_ name: String) throws -> String {
+            let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+                .appendingPathComponent("../../Sources/ZeroBrowser/Resources/\(name).txt").standardizedFileURL
+            return try String(contentsOf: url, encoding: .utf8)
+        }
+        let text = try bundled(name)
         #expect(text.contains("! Licence: https://easylist.to/pages/licence.html"), "the license header is kept")
         #expect(text.contains("! Title: \(title)\n"))
+        let peerText = try bundled(peer)
         let started = Date()
-        let result = FilterList.convert(text)
+        let result = FilterList.convert(text, sharingExceptionsOf: [peerText])
         let elapsed = Date().timeIntervalSince(started)
         #expect(result.rules.count > 40_000 && result.rules.count < FilterList.maxRules, "\(result.rules.count) rules")
         #expect(result.skipped < maxSkipped, "skipped \(result.skipped)")

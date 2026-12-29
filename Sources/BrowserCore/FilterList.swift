@@ -28,7 +28,7 @@ import Foundation
 /// is never the top page (`domain=imasdk.googleapis.com`, a video player).
 public enum FilterList {
     /// Bump when the conversion changes, so a cached compiled list is rebuilt.
-    public static let converterVersion = 4
+    public static let converterVersion = 5
 
     /// WebKit refuses a list with more rules than this.
     public static let maxRules = 150_000
@@ -153,10 +153,12 @@ public enum FilterList {
     }
 
     /// `*example.com` (an if-domain entry) as an if-frame-url regex: a frame
-    /// on that site or a subdomain.
+    /// on that site or a subdomain. The host must end the authority (only a
+    /// port may follow): `https://site.com:x@evil.com/` is a frame on
+    /// evil.com, with site.com as its user name.
     static func frameURL(_ domain: String) -> String {
         let host = domain.hasPrefix("*") ? String(domain.dropFirst()) : domain
-        return "^[^:]+://+([^/]+\\.)?" + host.replacingOccurrences(of: ".", with: "\\.") + "[:/]"
+        return "^[^:]+://+([^/:@]+\\.)?" + host.replacingOccurrences(of: ".", with: "\\.") + "(:[0-9]+)?/"
     }
 
     static func isCosmetic(_ line: String) -> Bool {
