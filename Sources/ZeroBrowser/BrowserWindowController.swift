@@ -615,7 +615,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// as the trusted start page.
     static func addressText(for tab: Tab) -> String? {
         if tab.showsStartPage { return nil }
-        return tab.url.map(URLUserInfo.displayString)
+        return tab.url.map(HostDisplay.displayString)
     }
 
     /// The tab strip's buttons, in tab order.
@@ -648,7 +648,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             b.state = tab === current ? .on : .off
             b.font = .systemFont(ofSize: 12, weight: tab === current ? .semibold : .regular)
             b.lineBreakMode = .byTruncatingTail
-            b.toolTip = tab.url.map(URLUserInfo.displayString)
+            b.toolTip = tab.url.map(HostDisplay.displayString)
             if tab.isPinned {
                 b.toolTip = tab.displayTitle + (b.toolTip.map { "\n" + $0 } ?? "")
                 b.setAccessibilityLabel("\(tab.displayTitle), pinned")
@@ -1680,10 +1680,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         let risk = "Over HTTP, anyone on the network can read or change what you see and send, including passwords and forms."
         if httpsFailed {
             alert.messageText = "\(host) doesn't support a secure connection"
-            alert.informativeText = "zerosoft browser tried HTTPS and it failed. \(risk)\n\n\(URLUserInfo.displayString(url))"
+            alert.informativeText = "zerosoft browser tried HTTPS and it failed. \(risk)\n\n\(HostDisplay.displayString(url))"
         } else {
             alert.messageText = "Send this form to \(host) without encryption?"
-            alert.informativeText = "The page wants to submit a form over HTTP. \(risk)\n\n\(URLUserInfo.displayString(url))"
+            alert.informativeText = "The page wants to submit a form over HTTP. \(risk)\n\n\(HostDisplay.displayString(url))"
         }
         alert.addButton(withTitle: "Go Back")
         alert.addButton(withTitle: httpsFailed ? "Continue to HTTP Site" : "Send Unencrypted")
@@ -1732,7 +1732,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = q.title
-        alert.informativeText = q.detail + "\n\n" + URLUserInfo.displayString(url)
+        alert.informativeText = q.detail + "\n\n" + HostDisplay.displayString(url)
         let back = alert.addButton(withTitle: "Go Back")
         let go = alert.addButton(withTitle: "Continue to \(PopupGate.host(URLUserInfo.displayHost(url) ?? host))")
         go.hasDestructiveAction = true

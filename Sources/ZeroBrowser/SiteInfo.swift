@@ -61,13 +61,13 @@ enum SiteInfo {
         if let s = state.symbol { icon.image = NSImage(systemSymbolName: s, accessibilityDescription: state.accessibilityLabel) }
         icon.contentTintColor = state.isWarning ? .systemRed : .secondaryLabelColor
         icon.symbolConfiguration = .init(pointSize: 18, weight: .regular)
-        let headline = NSTextField(wrappingLabelWithString: state.headline(host: host))
+        let headline = NSTextField(wrappingLabelWithString: state.headline(host: HostDisplay.displayHost(host)))
         headline.font = .boldSystemFont(ofSize: 13)
         headline.preferredMaxLayoutWidth = 270
         let top = NSStackView(views: [icon, headline])
         top.spacing = 8
 
-        let detail = NSTextField(wrappingLabelWithString: state.detail(host: host))
+        let detail = NSTextField(wrappingLabelWithString: state.detail(host: HostDisplay.displayHost(host)))
         detail.textColor = .secondaryLabelColor
         detail.font = .systemFont(ofSize: 12)
         detail.preferredMaxLayoutWidth = 300

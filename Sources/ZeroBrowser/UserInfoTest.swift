@@ -11,7 +11,8 @@ import BrowserCore
 /// page was refused); Continue loads it and the address bar and tab tooltip
 /// show no user name or password; the page's own relative links (same user
 /// info) don't ask; a page can't make a declined site ask again; plain
-/// addresses never ask. PASS/FAIL per check, exit 0 only if all pass.
+/// addresses never ask; international names show in Unicode unless they
+/// could pass for another site. PASS/FAIL per check, exit 0 only if all pass.
 final class UserInfoTest {
     let controller: BrowserWindowController
     let output: URL
@@ -184,10 +185,37 @@ final class UserInfoTest {
                       "Continue: the page's navigation loads (\(tab?.liveWebView?.url?.absoluteString ?? "nil"))")
                 check(sheet.isVisible == false && self.sheet == nil, "no second question")
                 check(controller.addressBarText == "http://localhost:\(port)/index.html", "the bar shows localhost only (\(controller.addressBarText))")
-                finish()
+                idnShown()
             }
             if let b = alert.buttons.first(where: { $0.title.hasPrefix("Continue") }) { b.performClick(nil) }
         }
+    }
+
+    /// International names (no network: WebKit commits a simulated
+    /// response at the address): a safe one shows in Unicode in the bar and
+    /// the tab tooltip, a lookalike stays in its `xn--` form.
+    private func idnShown() {
+        simulate("https://xn--mnchen-3ya.de/stadt?q=1") { [self] in
+            let bar = controller.addressBarText
+            check(bar == "https://münchen.de/stadt?q=1", "a safe international name reads in Unicode (\(bar))")
+            let tip = controller.tabButtons.first { $0.state == .on }?.toolTip ?? ""
+            check(tip == "https://münchen.de/stadt?q=1", "and so does the tab tooltip (\(tip))")
+            let shot = URL(fileURLWithPath: output.deletingPathExtension().path + "-idn.png")
+            SelfTest.writeWindowPNG(of: controller, to: shot) { [self] _ in
+                simulate("https://xn--pple-43d.com/login") { [self] in
+                    let bar = controller.addressBarText
+                    check(bar == "https://xn--pple-43d.com/login", "a Cyrillic-a apple.com stays in punycode (\(bar))")
+                    let shot = URL(fileURLWithPath: output.deletingPathExtension().path + "-idn-spoof.png")
+                    SelfTest.writeWindowPNG(of: controller, to: shot) { [self] _ in finish() }
+                }
+            }
+        }
+    }
+
+    private func simulate(_ address: String, then: @escaping () -> Void) {
+        waitLoad(then)
+        let html = "<!doctype html><title>IDN</title><h1 style='font: 32px -apple-system'>International name</h1>"
+        tab?.liveWebView?.loadSimulatedRequest(URLRequest(url: URL(string: address)!), responseHTML: html)
     }
 
     private func finish() {
