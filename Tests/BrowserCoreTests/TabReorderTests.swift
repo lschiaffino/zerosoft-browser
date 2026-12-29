@@ -71,6 +71,47 @@ import Testing
         #expect(TabReorder.isDrag(dx: -3, dy: -3))
     }
 
+    @Test func tearOffOnlyWellAwayFromTheStrip() {
+        // Strip from y 790 to 812 (window coordinates, y up).
+        #expect(!TabReorder.isTearOff(pointerY: 800, stripMinY: 790, stripMaxY: 812))
+        #expect(!TabReorder.isTearOff(pointerY: 760, stripMinY: 790, stripMaxY: 812), "a sloppy drag just below the strip still reorders")
+        #expect(!TabReorder.isTearOff(pointerY: 750, stripMinY: 790, stripMaxY: 812))
+        #expect(TabReorder.isTearOff(pointerY: 749, stripMinY: 790, stripMaxY: 812))
+        #expect(TabReorder.isTearOff(pointerY: 300, stripMinY: 790, stripMaxY: 812))
+        #expect(!TabReorder.isTearOff(pointerY: 852, stripMinY: 790, stripMaxY: 812))
+        #expect(TabReorder.isTearOff(pointerY: 853, stripMinY: 790, stripMaxY: 812), "above the window too")
+    }
+
+    let screen = (minX: 0.0, minY: 0.0, maxX: 1440.0, maxY: 875.0)  // visible area under a 25 pt menu bar
+
+    func torn(_ x: Double, _ y: Double, w: Double = 1280, h: Double = 820) -> (x: Double, y: Double, width: Double, height: Double) {
+        TabReorder.tornOffFrame(pointerX: x, pointerY: y, size: (w, h), minSize: (640, 420), stripFromTop: 16,
+                                stripFromLeft: 120, visible: screen)
+    }
+
+    @Test func tornOffWindowPutsItsStripUnderThePointer() {
+        let f = torn(130, 850)
+        #expect(f.x == 10 && f.y + f.height == 866 && f.width == 1280 && f.height == 820)
+    }
+
+    @Test func tornOffWindowStaysOnScreen() {
+        // Near the top: never under the menu bar.
+        #expect(torn(400, 870).y + torn(400, 870).height == 875)
+        // Low: shrunk to keep the bottom on screen, top still at the pointer.
+        let low = torn(400, 500)
+        #expect(low.y == 0 && low.y + low.height == 516 && low.height == 516)
+        // Very low: not below the minimum height, moved up instead.
+        let floor = torn(400, 100)
+        #expect(floor.height == 420 && floor.y == 0)
+        // Right edge and left edge.
+        #expect(torn(1430, 850).x == 1440 - 1280)
+        #expect(torn(5, 850).x == 0)
+        // A small second screen: the window is shrunk to fit it.
+        let small = TabReorder.tornOffFrame(pointerX: 100, pointerY: 500, size: (1280, 820), minSize: (640, 420), stripFromTop: 16,
+                                            stripFromLeft: 120, visible: (0, 0, 800, 600))
+        #expect(small.width == 800 && small.x == 0 && small.y >= 0 && small.y + small.height <= 600)
+    }
+
     @Test func moveToNewWindowOnlyFromNormalWindowsWithAnotherTab() {
         #expect(TabReorder.canMoveToNewWindow(mode: .normal, tabCount: 2, sheetShown: false, closing: false))
         #expect(!TabReorder.canMoveToNewWindow(mode: .private, tabCount: 5, sheetShown: false, closing: false), "private: never")

@@ -294,6 +294,89 @@ final class ReorderTest {
         check(p.tabs.count == 2 && menu(a, "Move Tab to New Window", in: p)?.isEnabled == false && p.moveToNewWindow(a) == nil && p.tabs.count == 2,
               "in a private window it is greyed out and does nothing")
         p.tabs.forEach { p.close($0, remember: false) }
+        tearing()
+    }
+
+    // MARK: Tearing a tab off the strip
+
+    /// Like `drag`, with a height per step (window coordinates).
+    private func dragPath(_ t: Tab, in w: BrowserWindowController, _ path: [NSPoint], escape: Bool = false) {
+        guard let b = w.tabButtons.compactMap({ $0 as? TabButton }).first(where: { $0.tab === t }), let win = w.window else {
+            check(false, "a button for the tab"); return
+        }
+        let r = b.convert(b.bounds, to: nil)
+        func ev(_ type: NSEvent.EventType, _ p: NSPoint) -> NSEvent? {
+            NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                               windowNumber: win.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                               pressure: type == .leftMouseUp ? 0 : 1)
+        }
+        for p in path { if let e = ev(.leftMouseDragged, p) { NSApp.postEvent(e, atStart: false) } }
+        if escape, let k = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                           windowNumber: win.windowNumber, context: nil, characters: "\u{1b}",
+                                           charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) {
+            NSApp.postEvent(k, atStart: false)
+        }
+        if let up = ev(.leftMouseUp, path.last ?? NSPoint(x: r.midX, y: r.midY)) { NSApp.postEvent(up, atStart: false) }
+        if let down = ev(.leftMouseDown, NSPoint(x: r.midX, y: r.midY)) { b.mouseDown(with: down) }
+    }
+
+    private func tearing() {
+        let windows = { (NSApp.delegate as? AppDelegate)?.windows.count ?? 0 }
+        guard controller.tabs.count >= 3, let t = controller.tabs.last, let b = controller.tabButtons.last else {
+            check(false, "three tabs to tear from (\(controller.tabs.count))"); return shootMoved()
+        }
+        let r = b.convert(b.bounds, to: nil)
+        let count = controller.tabs.count, before = windows()
+        // Just below the strip (sloppy reorder): stays.
+        dragPath(t, in: controller, [NSPoint(x: r.midX, y: r.midY - 10), NSPoint(x: r.midX, y: r.minY - 30)])
+        check(controller.tabs.count == count && windows() == before, "dragged 30 pt below the strip: stays in the strip")
+        // Far down, then back to the strip before letting go: stays.
+        dragPath(t, in: controller, [NSPoint(x: r.midX, y: r.midY - 10), NSPoint(x: r.midX, y: r.minY - 200), NSPoint(x: r.midX, y: r.midY)])
+        check(controller.tabs.count == count && windows() == before, "dragged off and back onto the strip: stays")
+        // Sideways (it moves), far down, Escape, let go: stays, back in its place.
+        let moves = controller.tabDragMovesForTest
+        let left = controller.tabButtons[controller.tabButtons.count - 2]
+        let lx = left.convert(left.bounds, to: nil).minX
+        dragPath(t, in: controller, [NSPoint(x: r.midX - 10, y: r.midY), NSPoint(x: lx + 2, y: r.midY), NSPoint(x: lx + 2, y: r.minY - 200)],
+                 escape: true)
+        check(controller.tabDragMovesForTest > moves && controller.tabs.count == count && controller.tabs.last === t && windows() == before,
+              "moved sideways, torn off, Escape: stays, back in its place")
+        check(controller.tabButtons.allSatisfy { $0.alphaValue == 1 } && controller.liftedTab == nil, "no tab left dimmed")
+        // Far down and let go: a new window at the pointer. Lifted (dimmed) on the way.
+        // Left of the middle: the new window fits without being pushed in from the right edge.
+        let drop = NSPoint(x: 400, y: r.minY - 250)
+        let wv = t.liveWebView
+        var lifts: [Bool] = [], dimmed = false
+        controller.onTabLiftForTest = { [self] tab, up in
+            guard tab === t else { return }
+            lifts.append(up)
+            if up { dimmed = controller.tabButtons.contains { ($0 as? TabButton)?.tab === t && $0.alphaValue < 1 } }
+        }
+        dragPath(t, in: controller, [NSPoint(x: r.midX, y: r.midY - 10), drop])
+        controller.onTabLiftForTest = nil
+        check(lifts == [true, false] && dimmed, "off the strip the tab is lifted (dimmed), and set down after (\(lifts))")
+        let wc = (NSApp.delegate as? AppDelegate)?.windows.last
+        check(windows() == before + 1 && wc !== controller && wc?.current === t && wc?.tabs.count == 1 && wv != nil && t.liveWebView === wv
+              && !controller.tabs.contains { $0 === t } && controller.tabs.count == count - 1,
+              "dragged well below the strip and let go: its own new window, same page")
+        if let wc, let w = wc.window, let src = controller.window, let b0 = wc.tabButtons.first {
+            let pointer = src.convertPoint(toScreen: drop)
+            w.contentView?.layoutSubtreeIfNeeded()
+            let tabOnScreen = w.convertToScreen(b0.convert(b0.bounds, to: nil))
+            let visible = (w.screen ?? NSScreen.main)?.visibleFrame ?? .zero
+            check(abs(tabOnScreen.midY - pointer.y) < 3 && tabOnScreen.minX < pointer.x && pointer.x < tabOnScreen.maxX + 40,
+                  "the new window opens with its tab under the pointer (tab \(tabOnScreen), pointer \(pointer))")
+            check(visible.contains(w.frame), "and fully on screen, under the menu bar (\(w.frame) in \(visible))")
+        }
+        check(controller.tabButtons.allSatisfy { $0.alphaValue == 1 } && controller.liftedTab == nil, "the old strip isn't left dimmed")
+        // A window's only tab can't be torn off.
+        if let wc, let w = wc.window {
+            let only = wc.tabs.first!
+            let rb = wc.tabButtons.first!.convert(wc.tabButtons.first!.bounds, to: nil)
+            dragPath(only, in: wc, [NSPoint(x: rb.midX, y: rb.midY - 10), NSPoint(x: rb.midX, y: rb.minY - 250)])
+            check(wc.tabs.count == 1 && windows() == before + 1 && w.isVisible, "a window's only tab doesn't tear off")
+            wc.tabs.forEach { wc.close($0, remember: false) }
+        }
         shootMoved()
     }
 

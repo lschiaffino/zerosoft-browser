@@ -49,6 +49,34 @@ public enum TabReorder {
         dx * dx + dy * dy >= dragThreshold * dragThreshold
     }
 
+    /// Dragged this far (points) above or below the tab strip, a tab is
+    /// torn off: let go there and it moves to a new window of its own.
+    public static let tearOffDistance = 40.0
+
+    public static func isTearOff(pointerY y: Double, stripMinY: Double, stripMaxY: Double) -> Bool {
+        y < stripMinY - tearOffDistance || y > stripMaxY + tearOffDistance
+    }
+
+    /// A torn-off tab's new window: its tab strip under the pointer
+    /// (`stripFromTop` / `stripFromLeft`: where the strip's first tab sits
+    /// in the window, from its top-left corner), then kept on the screen's
+    /// visible area: never under the menu bar or off an edge, shrunk to fit
+    /// (not below `minSize`). Rectangles in screen points, y up.
+    public static func tornOffFrame(pointerX: Double, pointerY: Double, size: (width: Double, height: Double),
+                                    minSize: (width: Double, height: Double), stripFromTop: Double, stripFromLeft: Double,
+                                    visible: (minX: Double, minY: Double, maxX: Double, maxY: Double))
+        -> (x: Double, y: Double, width: Double, height: Double) {
+        let width = max(min(size.width, visible.maxX - visible.minX), min(minSize.width, visible.maxX - visible.minX))
+        var top = min(pointerY + stripFromTop, visible.maxY)
+        var height = size.height
+        // Shrink to keep the bottom on screen, then move up if still needed.
+        if top - height < visible.minY { height = max(top - visible.minY, minSize.height) }
+        height = min(height, visible.maxY - visible.minY)
+        if top - height < visible.minY { top = visible.minY + height }
+        let x = min(max(pointerX - stripFromLeft, visible.minX), visible.maxX - width)
+        return (x, top - height, width, height)
+    }
+
     /// Move Tab to New Window: normal windows only (a private window's tabs
     /// share its own in-memory store, which no other window has), never a
     /// window's only tab, not while a sheet is up (it belongs to a tab), and

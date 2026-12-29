@@ -27,37 +27,63 @@ final class TabButton: NSButton {
 extension BrowserWindowController {
     /// Follows the pointer until the mouse button goes up. Escape puts the
     /// tab back next to the tab it was after and ignores the rest of the
-    /// drag. The loop also ends if the button is no longer down (the
+    /// drag. Dragged well above or below the strip (`TabReorder.isTearOff`),
+    /// the tab looks lifted (dimmed) and stops reordering; let go there and
+    /// it moves to a new window at the pointer, page still running (only
+    /// where Move Tab to New Window is allowed). The loop also ends if the button is no longer down (the
     /// release went elsewhere), a sheet appears or the window goes away.
     func trackTabDrag(_ tab: Tab, from down: NSEvent, in window: NSWindow) {
         guard let start = tabs.firstIndex(where: { $0 === tab }) else { return }
         // A neighbour, not an index: a page may close a tab meanwhile.
         let leftNeighbour = start > 0 ? tabs[start - 1] : nil
         let origin = down.locationInWindow
-        var dragging = false, cancelled = false, moved = false
+        var dragging = false, cancelled = false, moved = false, outside = false, released = false
+        var lastPointer = origin
         while window.isVisible, window.attachedSheet == nil {
             guard let e = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp, .keyDown],
                                            until: Date(timeIntervalSinceNow: 0.1), inMode: .eventTracking, dequeue: true) else {
                 if NSEvent.pressedMouseButtons & 1 == 0 { break }
                 continue
             }
-            if e.type == .leftMouseUp { break }
+            if e.type == .leftMouseUp { released = true; lastPointer = e.locationInWindow; break }
             if e.type == .keyDown {
                 if e.keyCode == 53, !cancelled { // Escape
                     cancelled = true
+                    outside = false
+                    liftTabButton(tab, false)
                     putBack(tab, after: leftNeighbour)
                 }
                 continue
             }
             if cancelled { continue }
             let p = e.locationInWindow
+            lastPointer = p
             if !dragging {
                 guard TabReorder.isDrag(dx: p.x - origin.x, dy: p.y - origin.y) else { continue }
                 dragging = true
             }
+            let strip = tabStripView.convert(tabStripView.bounds, to: nil)
+            let away = canMoveToNewWindow(tab)
+                && TabReorder.isTearOff(pointerY: Double(p.y), stripMinY: Double(strip.minY), stripMaxY: Double(strip.maxY))
+            if away != outside { outside = away; liftTabButton(tab, away) }
+            if outside { continue }
             if dragTab(tab, toWindowX: p.x) { moved = true }
         }
+        liftTabButton(tab, false)
+        // Only a real release out there tears off (not a lost mouse-up or a sheet).
+        // (Still allowed: the page may have closed a tab meanwhile.)
+        if outside, released, !cancelled, canMoveToNewWindow(tab) {
+            moveToNewWindow(tab, tornOffAt: window.convertPoint(toScreen: lastPointer))
+            return
+        }
         if moved, !cancelled { announcePlace(of: tab) }
+    }
+
+    /// The dragged tab looks lifted while it would tear off.
+    private func liftTabButton(_ tab: Tab, _ lifted: Bool) {
+        liftedTab = lifted ? tab : nil
+        tabButtons.first { ($0 as? TabButton)?.tab === tab }?.alphaValue = lifted ? 0.45 : 1
+        onTabLiftForTest?(tab, lifted)
     }
 
     /// Escape during a drag: right after `neighbour` (first in its range

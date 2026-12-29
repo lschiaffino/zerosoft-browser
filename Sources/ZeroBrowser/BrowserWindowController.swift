@@ -460,14 +460,29 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     }
 
     @discardableResult
-    func moveToNewWindow(_ tab: Tab) -> BrowserWindowController? {
+    /// `tornOffAt`: a tab dragged off the strip and let go at this screen
+    /// point; the new window opens there with its strip under the pointer.
+    func moveToNewWindow(_ tab: Tab, tornOffAt pointer: NSPoint? = nil) -> BrowserWindowController? {
         // The app keeps every window: without it the moved tab would be lost.
-        guard let app = NSApp.delegate as? AppDelegate, canMoveToNewWindow(tab), detach(tab) else { NSSound.beep(); return nil }
+        guard let app = NSApp.delegate as? AppDelegate, canMoveToNewWindow(tab) else { NSSound.beep(); return nil }
+        // Measured before the tab leaves (where the first tab sits in this window).
+        let strip = tabButtons.first.map { $0.convert($0.bounds, to: nil) } ?? tabStrip.convert(tabStrip.bounds, to: nil)
+        guard detach(tab) else { NSSound.beep(); return nil }
         let wc = BrowserWindowController(initialURL: nil, mode: mode, adopting: tab)
         if let to = wc.window {
             // A real window, also from full screen (macOS would make it a tab there).
             to.tabbingMode = .disallowed
-            if let from = window?.frame, window?.styleMask.contains(.fullScreen) == false {
+            let fullScreen = window?.styleMask.contains(.fullScreen) == true
+            let size = (!fullScreen ? window?.frame.size : nil) ?? to.frame.size
+            if let pointer, let src = window,
+               let screen = NSScreen.screens.first(where: { NSMouseInRect(pointer, $0.frame, false) }) ?? src.screen ?? NSScreen.main {
+                let v = screen.visibleFrame
+                let f = TabReorder.tornOffFrame(pointerX: pointer.x, pointerY: pointer.y, size: (size.width, size.height),
+                                                minSize: (to.minSize.width, to.minSize.height),
+                                                stripFromTop: src.frame.height - strip.midY, stripFromLeft: strip.minX + 20,
+                                                visible: (v.minX, v.minY, v.maxX, v.maxY))
+                to.setFrame(NSRect(x: f.x, y: f.y, width: f.width, height: f.height), display: false)
+            } else if let from = window?.frame, !fullScreen {
                 to.setFrame(from, display: false)
                 to.setFrameTopLeftPoint(to.cascadeTopLeft(from: NSPoint(x: from.minX, y: from.maxY)))
             }
@@ -560,6 +575,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     var tabStripView: NSView { tabStrip }
     /// Test aid (--reorder-test): tab moves made by drags so far.
     var tabDragMovesForTest = 0
+    /// A tab being dragged off the strip (drawn dimmed until let go).
+    weak var liftedTab: Tab?
+    /// Test aid (--reorder-test): called when a dragged tab is lifted or set down.
+    var onTabLiftForTest: ((Tab, Bool) -> Void)?
 
     func renderTabs() {
         tabStrip.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -592,6 +611,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             Self.markCapture(b, status: tab.captureStatus)
             Self.markAudio(b, audio: tab.audio)
             b.widthAnchor.constraint(lessThanOrEqualToConstant: 220).isActive = true
+            if tab === liftedTab { b.alphaValue = 0.45 }
             tabStrip.addArrangedSubview(b)
         }
         // Every tab change (open, close, select, navigate, title) passes here.
