@@ -211,12 +211,97 @@ final class KeyTest {
                             check(controller.tabs.count == 2 && controller.tabs.first === back && back?.displayTitle == firstTab?.displayTitle,
                                   "⌘⇧T brings back the last one closed, the first tab, in its place (\(back?.displayTitle ?? "-"))")
                             if let t0 = controller.current { controller.close(t0, remember: false) }
-                            finish()
+                            menus()
                         }
                     }
                 }
             }
         }
+    }
+
+    /// The standard items Safari has, with its keys; no key on two items.
+    private func menus() {
+        let all = Self.allItems(NSApp.mainMenu)
+        func has(_ title: String, _ key: String, _ mods: NSEvent.ModifierFlags) {
+            let found = all.filter { $0.title == title }
+            check(found.count == 1 && found[0].keyEquivalent == key
+                  && found[0].keyEquivalentModifierMask.intersection([.command, .option, .control, .shift]) == mods,
+                  "menu has \(title) \(key.isEmpty ? "(no key)" : "key \(key.debugDescription)")")
+        }
+        has("Hide Others", "h", [.command, .option])
+        has("Show All", "", [.command])
+        has("Close Window", "W", [.command])
+        has("Paste and Match Style", "V", [.command, .option, .shift])
+        has("Stop", ".", [.command])
+        has("Reload Page From Origin", "r", [.command, .option])
+        has("Zoom", "", [.command])
+        has("Bring All to Front", "", [.command])
+        // View ▸ Enter Full Screen: ours is ⌃⌘F, as in Safari. AppKit shows
+        // it as fn-F (the globe key) and keeps ⌃⌘F on a hidden twin.
+        let view = NSApp.mainMenu?.items.first { $0.submenu?.title == "View" }?.submenu
+        let fs = Self.allItems(view).filter { $0.action == #selector(NSWindow.toggleFullScreen(_:)) }
+        let mods: (NSMenuItem) -> NSEvent.ModifierFlags = { $0.keyEquivalentModifierMask.intersection([.command, .option, .control, .shift]) }
+        check(fs.filter { !$0.isHidden }.count == 1 && fs.contains { $0.keyEquivalent == "f" && mods($0) == [.command, .control] },
+              "View has one Enter Full Screen and ⌃⌘F reaches it (\(fs.map { "\($0.keyEquivalent) \($0.keyEquivalentModifierMask.rawValue) hidden=\($0.isHidden)" }))")
+        // No shortcut on two items: (key with implied shift, modifiers).
+        var seen: [String: String] = [:]
+        var dupes: [String] = []
+        for item in all where !item.keyEquivalent.isEmpty {
+            let k = item.keyEquivalent
+            var mods = item.keyEquivalentModifierMask.intersection([.command, .option, .control, .shift])
+            if k != k.lowercased() || "{}".contains(k) { mods.insert(.shift) }
+            let id = "\(k.lowercased())/\(mods.rawValue)"
+            if let other = seen[id] { dupes.append("\(other) = \(item.title)") } else { seen[id] = item.title }
+        }
+        check(dupes.isEmpty, "no shortcut on two menu items \(dupes)")
+        let stop = all.first { $0.action == #selector(BrowserWindowController.stopLoading(_:)) }
+        check(stop.map { !controller.validateMenuItem($0) } == true, "Stop is greyed out with nothing loading")
+        // A load that never answers: a loopback socket that listens and never replies.
+        guard let port = Self.silentLoopbackPort() else { check(false, "silent loopback port"); return finish() }
+        controller.current?.webView.load(URLRequest(url: URL(string: "http://127.0.0.1:\(port)/")!))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [self] in
+            let wv = controller.current?.liveWebView
+            check(wv?.isLoading == true && stop.map { controller.validateMenuItem($0) } == true, "Stop is enabled while a page loads")
+            if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+                                        windowNumber: controller.window?.windowNumber ?? 0, context: nil,
+                                        characters: ".", charactersIgnoringModifiers: ".", isARepeat: false, keyCode: 47) {
+                // The app's key monitor takes it before the page (which could swallow it).
+                check(AppDelegate.handleTabKey(e, in: controller), "⌘. is taken before the page while it loads")
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [self] in
+                check(wv?.isLoading == false, "⌘. stops it")
+                // Nothing loading: ⌘. is left alone (Cancel in text fields and sheets).
+                if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+                                            windowNumber: controller.window?.windowNumber ?? 0, context: nil,
+                                            characters: ".", charactersIgnoringModifiers: ".", isARepeat: false, keyCode: 47) {
+                    check(!AppDelegate.handleTabKey(e, in: controller), "with nothing loading, ⌘. is left to the focused field")
+                }
+                finish()
+            }
+        }
+    }
+
+    /// A listening socket on 127.0.0.1 that never accepts or answers (the
+    /// kernel completes the connection; the request then waits). Kept open
+    /// until the process exits.
+    static func silentLoopbackPort() -> UInt16? {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return nil }
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        addr.sin_port = 0
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let ok = withUnsafeMutablePointer(to: &addr) { p in
+            p.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, len) == 0 && listen(fd, 8) == 0 && getsockname(fd, $0, &len) == 0 }
+        }
+        guard ok else { close(fd); return nil }
+        return UInt16(bigEndian: addr.sin_port)
+    }
+
+    static func allItems(_ menu: NSMenu?) -> [NSMenuItem] {
+        (menu?.items ?? []).flatMap { [$0] + allItems($0.submenu) }.filter { !$0.isSeparatorItem }
     }
 
     private func finish() {

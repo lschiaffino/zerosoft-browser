@@ -328,6 +328,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Held down, it toggles once (not every window flickering per repeat).
         if key == "b", mods == [.command, .shift] { if !event.isARepeat { wc.toggleBookmarksBar(nil) }; return true }
         if key == "f", mods == .command { wc.showFind(nil); return true }
+        // ⌥⌘R and ⌘. too: a page can't swallow Reload From Origin or Stop
+        // (a frozen one would hold them). ⌘. only while a page loads and no
+        // sheet is up; otherwise it stays Cancel for text fields and sheets.
+        if (key == "r" || event.keyCode == 15), mods == [.command, .option] { wc.reloadFromOrigin(nil); return true }
+        if (key == "." || event.keyCode == 47), mods == .command, wc.canStopLoading { wc.stopLoading(nil); return true }
         if key == "g", mods == .command || mods == [.command, .shift] {
             mods.contains(.shift) ? wc.findPrevious(nil) : wc.findNext(nil); return true
         }
@@ -362,7 +367,11 @@ enum MainMenu {
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Settings…", action: #selector(AppDelegate.showSettings(_:)), keyEquivalent: ",")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Hide", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "Hide zerosoft browser", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+            .keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit zerosoft browser", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
 
@@ -372,6 +381,7 @@ enum MainMenu {
         file.addItem(withTitle: "New Private Window", action: #selector(AppDelegate.newPrivateWindow(_:)), keyEquivalent: "N")
         file.addItem(withTitle: "New Tab", action: #selector(BrowserWindowController.newTab(_:)), keyEquivalent: "t")
         file.addItem(withTitle: "Open Location…", action: #selector(BrowserWindowController.focusAddressBar(_:)), keyEquivalent: "l")
+        file.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "W")
         file.addItem(withTitle: "Close Tab", action: #selector(BrowserWindowController.closeTab(_:)), keyEquivalent: "w")
         // ⌥⌘W, as in Safari.
         file.addItem(withTitle: "Close Other Tabs", action: #selector(BrowserWindowController.closeOtherTabs(_:)), keyEquivalent: "w")
@@ -391,6 +401,9 @@ enum MainMenu {
         edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        // ⌥⇧⌘V, as in Safari: pastes text without its formatting.
+        edit.addItem(withTitle: "Paste and Match Style", action: #selector(NSTextView.pasteAsPlainText(_:)), keyEquivalent: "V")
+            .keyEquivalentModifierMask = [.command, .option, .shift]
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         edit.addItem(.separator())
         let findItem = edit.addItem(withTitle: "Find", action: nil, keyEquivalent: "")
@@ -403,7 +416,11 @@ enum MainMenu {
 
         let viewItem = NSMenuItem(); main.addItem(viewItem)
         let view = NSMenu(title: "View")
+        view.addItem(withTitle: "Stop", action: #selector(BrowserWindowController.stopLoading(_:)), keyEquivalent: ".")
         view.addItem(withTitle: "Reload", action: #selector(BrowserWindowController.reload(_:)), keyEquivalent: "r")
+        // ⌥⌘R, as in Safari: reloads without the cache (same form question).
+        view.addItem(withTitle: "Reload Page From Origin", action: #selector(BrowserWindowController.reloadFromOrigin(_:)), keyEquivalent: "r")
+            .keyEquivalentModifierMask = [.command, .option]
         view.addItem(withTitle: "Toggle Agent", action: #selector(BrowserWindowController.toggleAgent(_:)), keyEquivalent: "e")
         let downloads = view.addItem(withTitle: "Show Downloads", action: #selector(BrowserWindowController.showDownloads(_:)), keyEquivalent: "l")
         downloads.keyEquivalentModifierMask = [.command, .option]
@@ -414,6 +431,9 @@ enum MainMenu {
         view.addItem(withTitle: "Zoom Out", action: #selector(BrowserWindowController.zoomOut(_:)), keyEquivalent: "-")
         view.addItem(.separator())
         view.addItem(withTitle: "Sleep Background Tabs", action: #selector(BrowserWindowController.suspendBackgroundTabsNow(_:)), keyEquivalent: "")
+        view.addItem(.separator())
+        view.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+            .keyEquivalentModifierMask = [.command, .control]
         viewItem.submenu = view
 
         // Back/Forward live here, like Safari.
@@ -426,9 +446,12 @@ enum MainMenu {
         let windowItem = NSMenuItem(); main.addItem(windowItem)
         let win = NSMenu(title: "Window")
         win.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        win.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         win.addItem(.separator())
         win.addItem(withTitle: "Show Previous Tab", action: #selector(BrowserWindowController.selectPreviousTab(_:)), keyEquivalent: "{")
         win.addItem(withTitle: "Show Next Tab", action: #selector(BrowserWindowController.selectNextTab(_:)), keyEquivalent: "}")
+        win.addItem(.separator())
+        win.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
         windowItem.submenu = win
         NSApp.windowsMenu = win
 

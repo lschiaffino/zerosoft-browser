@@ -713,6 +713,29 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         }
     }
 
+    /// ⌥⌘R (View ▸ Reload Page From Origin): ⌘R without the cache. Never a
+    /// stop toggle; a form result asks like ⌘R; a crashed or frozen page
+    /// takes ⌘R's own path.
+    @objc func reloadFromOrigin(_ sender: Any?) {
+        guard let tab = current else { return }
+        if tab.crashNotice != nil || tab.unresponsive.isUnresponsive { reload(sender); return }
+        tab.flushSuppressedDialogs()
+        tab.userResend = .init(kind: .reload)
+        tab.webView.reloadFromOrigin()
+    }
+
+    /// ⌘. (View ▸ Stop): stops the page loading. A frozen page gets the
+    /// toolbar X's Stop Page (WebKit can't stop a load its process holds).
+    /// Stop applies: a page is loading and no sheet is up (a sheet's own
+    /// answer must not be cut short by stopping its page).
+    var canStopLoading: Bool { current?.liveWebView?.isLoading == true && window?.attachedSheet == nil }
+
+    @objc func stopLoading(_ sender: Any?) {
+        guard let tab = current, canStopLoading else { return }
+        if tab.unresponsive.isUnresponsive { stopUnresponsivePage(sender, askIfShared: true); return }
+        tab.webView.stopLoading()
+    }
+
     /// ⌥⌘L / toolbar: the downloads list (toggles).
     @objc func showDownloads(_ sender: Any?) {
         if let p = downloadsPopover, p.isShown { p.close(); return }
