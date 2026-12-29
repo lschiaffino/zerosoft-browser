@@ -1,0 +1,23 @@
+# Public sites for `ZeroBrowser --tracker-bench` (see README). Popular news,
+# shopping, reference and media home pages, the kind with many third-party
+# trackers. Home pages only, no logins; the bench uses a private window.
+https://www.cnn.com/
+https://www.nytimes.com/
+https://www.theguardian.com/international
+https://www.bbc.com/
+https://www.washingtonpost.com/
+https://www.foxnews.com/
+https://www.forbes.com/
+https://www.bloomberg.com/
+https://www.reuters.com/
+https://www.usatoday.com/
+https://www.espn.com/
+https://www.weather.com/
+https://www.imdb.com/
+https://www.cnet.com/
+https://www.wired.com/
+https://www.yahoo.com/
+https://www.msn.com/
+https://www.ebay.com/
+https://www.booking.com/
+https://www.wikipedia.org/
