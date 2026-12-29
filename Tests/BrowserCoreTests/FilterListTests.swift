@@ -156,18 +156,20 @@ import Testing
         #expect(FilterList.digest("abc") == "ba7816bf8f01", "SHA-256, first 12 hex digits")
     }
 
-    /// The bundled list converts within WebKit's limit, mostly intact, in
+    /// Each bundled list converts within WebKit's limit, mostly intact, in
     /// reasonable time (it runs once per list version, off the main thread).
-    @Test func bundledEasyPrivacy() throws {
+    @Test(arguments: [("easyprivacy", "EasyPrivacy", 1_000), ("easylist", "EasyList", 5_000)])
+    func bundledList(name: String, title: String, maxSkipped: Int) throws {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../Sources/ZeroBrowser/Resources/easyprivacy.txt").standardizedFileURL
+            .appendingPathComponent("../../Sources/ZeroBrowser/Resources/\(name).txt").standardizedFileURL
         let text = try String(contentsOf: url, encoding: .utf8)
         #expect(text.contains("! Licence: https://easylist.to/pages/licence.html"), "the license header is kept")
+        #expect(text.contains("! Title: \(title)\n"))
         let started = Date()
         let result = FilterList.convert(text)
         let elapsed = Date().timeIntervalSince(started)
-        #expect(result.rules.count > 40_000 && result.rules.count < FilterList.maxRules)
-        #expect(result.skipped < 1_000, "skipped \(result.skipped)")
+        #expect(result.rules.count > 40_000 && result.rules.count < FilterList.maxRules, "\(result.rules.count) rules")
+        #expect(result.skipped < maxSkipped, "skipped \(result.skipped)")
         #expect(result.version != nil)
         #expect(elapsed < 10, "converted in \(elapsed) s")
         // Every url-filter is ASCII and has no WebKit-unsupported syntax unescaped.

@@ -17,7 +17,7 @@ let package = Package(
             name: "ZeroBrowser",
             dependencies: ["AgentCore", "BrowserCore"],
             exclude: ["Info.plist"],
-            resources: [.copy("Resources/blocklist.json"), .copy("Resources/easyprivacy.txt"), .copy("Resources/snapshot.js"), .copy("Resources/find.js")],
+            resources: [.copy("Resources/blocklist.json"), .copy("Resources/easyprivacy.txt"), .copy("Resources/easylist.txt"),.copy("Resources/snapshot.js"), .copy("Resources/find.js")],
             swiftSettings: [.swiftLanguageMode(.v5)],
             // Camera/microphone usage strings: without them WebKit hides
             // navigator.mediaDevices and no video call works.

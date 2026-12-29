@@ -28,7 +28,9 @@ final class ContentBlocker {
     /// Lists converted from Adblock Plus syntax (`FilterList`), bundled as
     /// text with their license header. Compiled once per file content and
     /// converter version, then looked up from WebKit's store on later launches.
-    static let filterLists = ["easyprivacy"]
+    /// Each one is its own compiled list (WebKit's limit is per list, and an
+    /// exception in one list never lets through what another blocks).
+    static let filterLists = ["easyprivacy", "easylist"]
     /// Prefix of the compiled filter lists' identifiers in the store.
     static let filterPrefix = "zerosoft-filter-"
     /// A list that didn't compile is not tried again on every launch (each

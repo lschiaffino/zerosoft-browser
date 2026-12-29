@@ -3,8 +3,9 @@
 #
 #   scripts/update-filter-lists.sh
 #
-# Downloads EasyPrivacy (https://easylist.to, dual-licensed GPLv3 / CC BY-SA
-# 3.0; the file keeps its license header) over HTTPS into
+# Downloads EasyPrivacy (trackers) and EasyList (ads) from https://easylist.to
+# (dual-licensed GPLv3 / CC BY-SA 3.0; each file keeps its license header)
+# over HTTPS into
 # Sources/ZeroBrowser/Resources/, after checking it is a filter list. The app
 # converts it to WebKit rules (BrowserCore/FilterList.swift) the first time it
 # runs with a new list version and keeps the compiled list in WebKit's store.
@@ -26,3 +27,4 @@ fetch() { # name url title
 }
 
 fetch easyprivacy https://easylist.to/easylist/easyprivacy.txt EasyPrivacy
+fetch easylist https://easylist.to/easylist/easylist.txt EasyList
