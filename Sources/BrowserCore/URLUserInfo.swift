@@ -71,7 +71,7 @@ public enum URLUserInfo {
     /// The site as named in the sheet: IPv6 addresses in brackets, as in the address bar.
     public static func displayHost(_ url: URL) -> String? {
         guard let h = url.host, !h.isEmpty else { return nil }
-        return h.contains(":") ? "[\(h)]" : h
+        return h.contains(":") ? "[\(h)]" : HostDisplay.displayHost(h)
     }
 
     public static func question(for url: URL) -> (title: String, detail: String) {
