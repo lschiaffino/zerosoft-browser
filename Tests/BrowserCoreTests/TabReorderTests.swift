@@ -170,6 +170,18 @@ import Testing
                 "frames that don't match: the end")
     }
 
+    @Test func windowsAreListedByFrontTabAndCount() {
+        #expect(TabReorder.windowMenuTitle(frontTitle: "Inbox", tabCount: 1) == "Inbox")
+        #expect(TabReorder.windowMenuTitle(frontTitle: "Inbox", tabCount: 2) == "Inbox and 1 other tab")
+        #expect(TabReorder.windowMenuTitle(frontTitle: "Inbox", tabCount: 7) == "Inbox and 6 other tabs")
+        #expect(TabReorder.windowMenuTitle(frontTitle: "  \n", tabCount: 1) == "Untitled")
+        #expect(TabReorder.windowMenuTitle(frontTitle: " Two\n\nlines\tand\u{0007}more ", tabCount: 1) == "Two lines and more",
+                "one line in the menu")
+        let long = TabReorder.windowMenuTitle(frontTitle: String(repeating: "a", count: 100), tabCount: 3, limit: 10)
+        #expect(long == String(repeating: "a", count: 9) + "… and 2 other tabs")
+        #expect(TabReorder.windowMenuTitle(frontTitle: "exactly10!", tabCount: 1, limit: 10) == "exactly10!", "at the limit: kept whole")
+    }
+
     @Test func movedReordersAndIgnoresBadIndices() {
         #expect(TabReorder.moved([0, 1, 2, 3], from: 0, to: 2) == [1, 2, 0, 3])
         #expect(TabReorder.moved([0, 1, 2, 3], from: 3, to: 0) == [3, 0, 1, 2])

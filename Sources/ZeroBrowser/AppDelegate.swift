@@ -477,6 +477,8 @@ enum MainMenu {
                     keyEquivalent: functionKey(NSPageUpFunctionKey)).keyEquivalentModifierMask = [.control, .shift]
         win.addItem(withTitle: "Move Tab Right", action: #selector(BrowserWindowController.moveTabRight(_:)),
                     keyEquivalent: functionKey(NSPageDownFunctionKey)).keyEquivalentModifierMask = [.control, .shift]
+        // As in Safari: every normal window's tabs into this one.
+        win.addItem(withTitle: "Merge All Windows", action: #selector(BrowserWindowController.mergeAllWindows(_:)), keyEquivalent: "")
         win.addItem(.separator())
         win.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
         windowItem.submenu = win

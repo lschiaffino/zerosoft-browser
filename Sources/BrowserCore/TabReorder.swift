@@ -120,6 +120,23 @@ public enum TabReorder {
         return insertionIndex(proposed: before, pinned: pinned, isPinned: isPinned)
     }
 
+    /// A window as listed in the tab menu's Move Tab to Window: its front
+    /// tab's title (cut to `limit` characters), and how many more tabs it
+    /// has, as in Chrome ("Inbox and 3 other tabs").
+    public static func windowMenuTitle(frontTitle: String, tabCount: Int, limit: Int = 40) -> String {
+        // One line: runs of spaces, line breaks and control characters become one space.
+        let breaks = CharacterSet.whitespacesAndNewlines.union(.controlCharacters)
+        let trimmed = frontTitle.unicodeScalars.split { breaks.contains($0) }.map { String(String.UnicodeScalarView($0)) }
+            .joined(separator: " ")
+        let base = trimmed.isEmpty ? "Untitled" : trimmed
+        let title = base.count > limit ? String(base.prefix(max(1, limit - 1))) + "…" : base
+        switch tabCount {
+        case ...1: return title
+        case 2: return "\(title) and 1 other tab"
+        default: return "\(title) and \(tabCount - 1) other tabs"
+        }
+    }
+
     /// `order` with the element at `from` moved to `to` (indices in the final order).
     public static func moved<T>(_ order: [T], from: Int, to: Int) -> [T] {
         guard order.indices.contains(from), order.indices.contains(to) else { return order }

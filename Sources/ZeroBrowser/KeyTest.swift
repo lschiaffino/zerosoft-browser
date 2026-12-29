@@ -117,7 +117,7 @@ final class KeyTest {
     private func tabMenu() {
         let buttons = controller.tabButtons
         let menu = (buttons[1] as? TabButton)?.menu(for: NSEvent())
-        check(titles(menu) == ["Reload Tab", "Duplicate Tab", "Mute Tab", "Pin Tab", "Move Tab to New Window", "Close Tab", "Close Other Tabs", "Close Tabs to the Right"],
+        check(titles(menu) == ["Reload Tab", "Duplicate Tab", "Mute Tab", "Pin Tab", "Move Tab to New Window", "Move Tab to Window", "Close Tab", "Close Other Tabs", "Close Tabs to the Right"],
               "a tab's right-click menu: \(titles(menu))")
         let last = (buttons.last as? TabButton)?.menu(for: NSEvent())
         check(last?.items.first { $0.title == "Close Tabs to the Right" }?.isEnabled == false, "Close Tabs to the Right is greyed out on the last tab")
@@ -236,6 +236,7 @@ final class KeyTest {
         has("Reload Page From Origin", "r", [.command, .option])
         has("Zoom", "", [.command])
         has("Bring All to Front", "", [.command])
+        has("Merge All Windows", "", [.command])
         // View ▸ Enter Full Screen: ours is ⌃⌘F, as in Safari. AppKit shows
         // it as fn-F (the globe key) and keeps ⌃⌘F on a hidden twin.
         let view = NSApp.mainMenu?.items.first { $0.submenu?.title == "View" }?.submenu
