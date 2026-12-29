@@ -106,7 +106,7 @@ final class KeyTest {
     private func titles(_ menu: NSMenu?) -> [String] { menu?.items.filter { !$0.isSeparatorItem }.map(\.title) ?? [] }
 
     private func choose(_ title: String, on index: Int) {
-        let b = controller.tabButtonsForTest[index] as? TabButton
+        let b = controller.tabButtons[index] as? TabButton
         guard let menu = b?.menu(for: NSEvent()), let item = menu.items.first(where: { $0.title == title }), item.isEnabled,
               let action = item.action else { return check(false, "\(title) on tab \(index + 1) is in its menu and enabled") }
         NSApp.sendAction(action, to: item.target, from: item)
@@ -115,7 +115,7 @@ final class KeyTest {
     /// The tab strip's right-click menu: Duplicate, Close Tabs to the Right,
     /// Close Other Tabs (asks first past what ⌘⇧T can bring back).
     private func tabMenu() {
-        let buttons = controller.tabButtonsForTest
+        let buttons = controller.tabButtons
         let menu = (buttons[1] as? TabButton)?.menu(for: NSEvent())
         check(titles(menu) == ["Reload Tab", "Duplicate Tab", "Mute Tab", "Pin Tab", "Close Tab", "Close Other Tabs", "Close Tabs to the Right"],
               "a tab's right-click menu: \(titles(menu))")

@@ -72,7 +72,7 @@ final class PinTest {
         check(menu(t3, "Pin Tab") && order == [3, 0, 1, 2, 4] && pins == [true, false, false, false, false],
               "Pin Tab moves the tab to the left, pinned (\(order))")
         check(menu(t1, "Pin Tab") && order == [3, 1, 0, 2, 4], "a second pinned tab goes after the first (\(order))")
-        let b = controller.tabButtonsForTest
+        let b = controller.tabButtons
         check(b.count == 5 && b[0].title == "C" && b[1].title == "A", "pinned tabs show one letter (\(b.prefix(2).map(\.title)))")
         check(b.first?.toolTip?.hasPrefix("Charlie") == true, "the full title is in the tooltip")
         check(b.first?.accessibilityLabel() == "Charlie, pinned", "VoiceOver reads the title and that it is pinned")
@@ -141,7 +141,7 @@ final class PinTest {
     private func unpinning() {
         guard let t3 = tab(3) else { return finish() }
         check(menu(t3, "Unpin Tab") && order == [1, 3, 8] && pins == [true, false, false], "Unpin moves it to the start of the other tabs (\(order))")
-        check(controller.tabButtonsForTest[1].title.count > 1, "and it shows its title again")
+        check(controller.tabButtons[1].title.count > 1, "and it shows its title again")
         links()
     }
 

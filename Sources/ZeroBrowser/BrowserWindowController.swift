@@ -411,6 +411,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         renderTabs()
     }
 
+    /// Moves the tab at `from` to `to` (an index in the final order), if
+    /// its range allows it. The tab in front stays in front.
+    func moveTab(at from: Int, to: Int) {
+        guard let dest = TabReorder.destination(of: from, proposed: to, pinned: tabs.map(\.isPinned)), dest != from else { return }
+        tabs = TabReorder.moved(tabs, from: from, to: dest)
+        renderTabs()
+    }
+
     func select(_ tab: Tab) {
         // A dialog belongs to the tab that opened it: never left over another page.
         if let dialog = pageDialog, dialog.tab !== tab { dismissPageDialog() }
@@ -469,10 +477,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         return tab.url?.absoluteString
     }
 
-    /// Test aid: the tab strip's buttons, in tab order.
-    var tabButtonsForTest: [NSButton] { tabStrip.arrangedSubviews.compactMap { $0 as? NSButton } }
+    /// The tab strip's buttons, in tab order.
+    var tabButtons: [NSButton] { tabStrip.arrangedSubviews.compactMap { $0 as? NSButton } }
+    /// The tab strip (TabMenu.swift measures it while a tab is dragged).
+    var tabStripView: NSView { tabStrip }
+    /// Test aid (--reorder-test): tab moves made by drags so far.
+    var tabDragMovesForTest = 0
 
-    private func renderTabs() {
+    func renderTabs() {
         tabStrip.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for (i, tab) in tabs.enumerated() {
             // A pinned tab is compact: one letter, the full title in its tooltip.
