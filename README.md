@@ -12,6 +12,10 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
 - Tab shortcuts like Safari/Chrome: ⌘1–⌘8, ⌘9 (last), ⌃Tab / ⌃⇧Tab,
   ⌘⇧] / ⌘⇧[, ⌘⇧T reopens the last closed tab in place with its history
   (kept in memory only)
+- Right-click a tab: Reload Tab, Duplicate Tab (same page and back list, same
+  window; a form result keeps only its address), Close Tab, Close Other Tabs
+  (also ⌥⌘W), Close Tabs to the Right. ⌘⇧T brings each back in its place;
+  closing more than the 20 it keeps asks first
 - Tab sleeping (Safari has none): a background tab idle for 10 minutes, or
   every background tab when macOS reports memory pressure, drops its WebKit
   process and keeps only URL, title and back/forward state; clicking it

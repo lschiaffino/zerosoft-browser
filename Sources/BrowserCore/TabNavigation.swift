@@ -25,6 +25,28 @@ public enum TabNavigation {
     }
 }
 
+/// Which tabs "Close Other Tabs" (⌥⌘W) and "Close Tabs to the Right" close,
+/// in the order to close them: right to left, so each recorded index is the
+/// tab's place at the time and ⌘⇧T, newest first, puts them all back where
+/// they were.
+public enum TabClosing {
+    /// Every tab but `keep`: the ones to its right (last first), then the
+    /// ones to its left (nearest first, ending with the first tab).
+    public static func others(keeping keep: Int, count: Int) -> [Int] {
+        guard (0..<count).contains(keep) else { return [] }
+        return Array((keep + 1..<count).reversed()) + Array((0..<keep).reversed())
+    }
+
+    /// The tabs after `index`, last first.
+    public static func toTheRight(of index: Int, count: Int) -> [Int] {
+        guard (0..<count).contains(index) else { return [] }
+        return Array((index + 1..<count).reversed())
+    }
+
+    /// Closing more tabs than ⌘⇧T can bring back asks first.
+    public static func needsConfirmation(closing n: Int, reopenable limit: Int) -> Bool { n > limit }
+}
+
 /// Recently closed tabs for ⌘⇧T, newest last, capped. Only kept in memory
 /// (never written to disk), like a private window's history.
 public struct ClosedTabStack<Entry> {

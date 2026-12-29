@@ -366,6 +366,9 @@ enum MainMenu {
         file.addItem(withTitle: "New Tab", action: #selector(BrowserWindowController.newTab(_:)), keyEquivalent: "t")
         file.addItem(withTitle: "Open Location…", action: #selector(BrowserWindowController.focusAddressBar(_:)), keyEquivalent: "l")
         file.addItem(withTitle: "Close Tab", action: #selector(BrowserWindowController.closeTab(_:)), keyEquivalent: "w")
+        // ⌥⌘W, as in Safari.
+        file.addItem(withTitle: "Close Other Tabs", action: #selector(BrowserWindowController.closeOtherTabs(_:)), keyEquivalent: "w")
+            .keyEquivalentModifierMask = [.command, .option]
         file.addItem(withTitle: "Reopen Closed Tab", action: #selector(BrowserWindowController.reopenClosedTab(_:)), keyEquivalent: "T")
         file.addItem(.separator())
         file.addItem(withTitle: "Export as PDF…", action: #selector(BrowserWindowController.exportPDF(_:)), keyEquivalent: "")

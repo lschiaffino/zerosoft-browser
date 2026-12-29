@@ -448,8 +448,11 @@ final class Tab: NSObject {
 
     /// Captures this tab for "Reopen Closed Tab" (kept in memory only).
     func closedSnapshot(index: Int) -> Closed {
-        // A POST result restored from history could re-send the form: keep only the URL.
-        if lastNavigationWasPost { return Closed(index: index, url: url, title: displayTitle, state: nil) }
+        // A POST result restored from history could re-send the form: keep
+        // only the URL. `committedWasPost` covers the page still on screen
+        // while a newer load hasn't committed (`lastNavigationWasPost` has
+        // already flipped then).
+        if lastNavigationWasPost || committedWasPost { return Closed(index: index, url: url, title: displayTitle, state: nil) }
         // url/title fall back to the crashed page's when WebKit forgot them.
         if let wv = liveWebView { return Closed(index: index, url: url, title: title, state: wv.interactionState) }
         return Closed(index: index, url: savedURL, title: savedTitle, state: savedState)

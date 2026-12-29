@@ -35,6 +35,10 @@ final class KeyTest {
         Step(name: "cmd-w", chars: "w", keyCode: 13, mods: .command, expect: (1, 3)),
         Step(name: "cmd-shift-t (reopen, same place)", chars: "T", keyCode: 17, mods: [.command, .shift], expect: (1, 4)),
         Step(name: "cmd-3 on AZERTY (types \")", chars: "\"", keyCode: 20, mods: .command, expect: (2, 4)),
+        Step(name: "cmd-opt-w (close other tabs)", chars: "w", keyCode: 13, mods: [.command, .option], expect: (0, 1)),
+        Step(name: "cmd-shift-t (first tab back first)", chars: "T", keyCode: 17, mods: [.command, .shift], expect: (0, 2)),
+        Step(name: "cmd-shift-t (second tab, its place)", chars: "T", keyCode: 17, mods: [.command, .shift], expect: (1, 3)),
+        Step(name: "cmd-shift-t (last tab, its place)", chars: "T", keyCode: 17, mods: [.command, .shift], expect: (3, 4)),
     ]
 
     func run() {
@@ -49,7 +53,7 @@ final class KeyTest {
     private func index() -> Int { controller.tabs.firstIndex { $0 === controller.current } ?? -1 }
 
     private func step(_ i: Int) {
-        guard i < steps.count else { return finish() }
+        guard i < steps.count else { return tabMenu() }
         let s = steps[i]
         if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: s.mods, timestamp: ProcessInfo.processInfo.systemUptime,
                                     windowNumber: controller.window?.windowNumber ?? 0, context: nil,
@@ -92,6 +96,127 @@ final class KeyTest {
             if key == event.charactersIgnoringModifiers, itemMods == mods { return item }
         }
         return nil
+    }
+
+    private func check(_ ok: Bool, _ what: String) {
+        if !ok { failures += 1 }
+        print("keytest: \(ok ? "PASS" : "FAIL") \(what)")
+    }
+
+    private func titles(_ menu: NSMenu?) -> [String] { menu?.items.filter { !$0.isSeparatorItem }.map(\.title) ?? [] }
+
+    private func choose(_ title: String, on index: Int) {
+        let b = controller.tabButtonsForTest[index] as? TabButton
+        guard let menu = b?.menu(for: NSEvent()), let item = menu.items.first(where: { $0.title == title }), item.isEnabled,
+              let action = item.action else { return check(false, "\(title) on tab \(index + 1) is in its menu and enabled") }
+        NSApp.sendAction(action, to: item.target, from: item)
+    }
+
+    /// The tab strip's right-click menu: Duplicate, Close Tabs to the Right,
+    /// Close Other Tabs (asks first past what ⌘⇧T can bring back).
+    private func tabMenu() {
+        let buttons = controller.tabButtonsForTest
+        let menu = (buttons[1] as? TabButton)?.menu(for: NSEvent())
+        check(titles(menu) == ["Reload Tab", "Duplicate Tab", "Close Tab", "Close Other Tabs", "Close Tabs to the Right"],
+              "a tab's right-click menu: \(titles(menu))")
+        let last = (buttons.last as? TabButton)?.menu(for: NSEvent())
+        check(last?.items.first { $0.title == "Close Tabs to the Right" }?.isEnabled == false, "Close Tabs to the Right is greyed out on the last tab")
+        // The loaded page (the URL tab), with a second page so it has a back list.
+        guard let at = controller.tabs.firstIndex(where: { $0.url?.scheme == "http" }), let first = controller.tabs[at].url,
+              let second = URL(string: first.absoluteString + "&page=2") else {
+            check(false, "the tab menu checks need a URL tab (run with a url)"); return finish()
+        }
+        let source = controller.tabs[at]
+        source.webView.load(URLRequest(url: second))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [self] in reloadSleeping(source, at: at, url: first) }
+    }
+
+    /// Reload Tab on a sleeping tab shows it with its page loaded (waking it
+    /// already loads it: the menu must not stop that load).
+    private func reloadSleeping(_ source: Tab, at: Int, url: URL) {
+        let sleeper = controller.makeTab(selecting: false, restoring: Tab.Closed(index: controller.tabs.count, url: url, title: "Sleeper", state: nil))
+        controller.select(source)
+        let i = controller.tabs.count - 1
+        check(sleeper.isSuspended, "a sleeping tab to reload")
+        choose("Reload Tab", on: i)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [self] in
+            let wv = sleeper.liveWebView
+            check(controller.current === sleeper && wv?.url == url && wv?.isLoading == false && wv?.title?.isEmpty == false,
+                  "Reload Tab on a sleeping tab shows it loaded (title \(wv?.title ?? "nil"))")
+            controller.close(sleeper, remember: false)
+            controller.select(source)
+            duplicate(source, at: at)
+        }
+    }
+
+    private func duplicate(_ source: Tab, at: Int) {
+        check(source.liveWebView?.canGoBack == true, "the page has a back list to copy")
+        choose("Duplicate Tab", on: at)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [self] in
+            let i = controller.tabs.firstIndex { $0 === controller.current } ?? -1
+            let copy = controller.current
+            check(controller.tabs.count == 5 && i == at + 1 && copy !== source, "Duplicate Tab opens a copy right after it, shown (tab \(i + 1)/\(controller.tabs.count))")
+            check(copy?.displayTitle == source.displayTitle && copy?.url == source.url,
+                  "the copy is the same page (\(copy?.displayTitle ?? "-") at \(copy?.url?.absoluteString ?? "-"))")
+            check(copy?.liveWebView?.canGoBack == true, "with the same back list")
+            // A form result on screen (even with a newer load pending) is copied without its history.
+            source.committedWasPost = true
+            source.lastNavigationWasPost = false
+            controller.duplicate(source)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [self] in
+                let postCopy = controller.current
+                check(postCopy !== source && postCopy?.url == source.url && postCopy?.liveWebView?.canGoBack == false,
+                      "a form result's copy keeps only its address, no history to re-send")
+                source.committedWasPost = false
+                // The tab in front (the first) is left of the closing ones: it stays in front.
+                let front = controller.tabs[0]
+                controller.select(front)
+                choose("Close Tabs to the Right", on: at)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
+                    check(controller.tabs.count == at + 1 && controller.tabs.last === source && controller.current === front,
+                          "Close Tabs to the Right closes the copies; the tab in front stays in front")
+                    controller.select(source)
+                    closeMany()
+                }
+            }
+        }
+    }
+
+    private func closeMany() {
+        // 22 sleeping tabs (no page loads): more than ⌘⇧T keeps.
+        for n in 0..<22 {
+            controller.makeTab(selecting: false, restoring: Tab.Closed(index: n + 1, url: URL(string: "http://127.0.0.1:9/t\(n)"), title: "T\(n)", state: nil))
+        }
+        let before = controller.tabs.count
+        let firstTab = controller.tabs.first
+        controller.closeOtherTabs(nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [self] in
+            let alert = controller.closeTabsAlert
+            check(alert?.messageText == "Close \(before - 1) tabs?" && controller.tabs.count == before,
+                  "closing \(before - 1) tabs asks first: \(alert?.messageText ?? "no alert")")
+            check(alert?.buttons.last?.keyEquivalent == "\r", "Return is Cancel")
+            let shot = URL(fileURLWithPath: output.deletingPathExtension().path + "-confirm.png")
+            SelfTest.writeWindowPNG(of: controller, to: shot) { [self] _ in
+                alert?.buttons.last?.performClick(nil)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
+                    check(controller.tabs.count == before && controller.closeTabsAlert == nil, "Cancel closes nothing")
+                    controller.closeOtherTabs(nil)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [self] in
+                        controller.closeTabsAlert?.buttons.first?.performClick(nil)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
+                            check(controller.tabs.count == 1, "Close Tabs closes them (\(controller.tabs.count) left)")
+                            controller.reopenClosedTab(nil)
+                            // Closed right to left: the first tab was closed last, so it comes back first, in its place.
+                            let back = controller.current
+                            check(controller.tabs.count == 2 && controller.tabs.first === back && back?.displayTitle == firstTab?.displayTitle,
+                                  "⌘⇧T brings back the last one closed, the first tab, in its place (\(back?.displayTitle ?? "-"))")
+                            if let t0 = controller.current { controller.close(t0, remember: false) }
+                            finish()
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private func finish() {
