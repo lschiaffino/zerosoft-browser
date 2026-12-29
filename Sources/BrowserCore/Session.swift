@@ -85,11 +85,19 @@ public struct SessionSnapshot: Codable, Equatable, Sendable {
         var newSelected = 0
         for (i, t) in tabs.enumerated() {
             guard entries.count < maxTabsPerWindow, let u = persistableURL(t.url) else { continue }
-            let title = t.title.map { String($0.prefix(maxTitleLength)) }
-            entries.append(TabEntry(url: u, title: (title?.isEmpty ?? true) ? nil : title))
+            entries.append(TabEntry(url: u, title: cleanTitle(t.title)))
             if i <= selected { newSelected = entries.count - 1 }
         }
         return Window(tabs: entries, selected: newSelected)
+    }
+
+    /// The page picks its title: it is cleaned like the tab strip's (no bidi
+    /// overrides, invisible characters, line breaks or mark stacks) before it
+    /// is written, and again when a file is read (it could have been edited,
+    /// or written by an older version). Nothing visible left: no title, and
+    /// the restored tab shows the host, as a live one does.
+    static func cleanTitle(_ raw: String?) -> String? {
+        PageTitle.clean(raw, maxLength: maxTitleLength)
     }
 
     public func encoded() throws -> Data {
@@ -106,7 +114,7 @@ public struct SessionSnapshot: Codable, Equatable, Sendable {
         let windows: [Window] = s.windows.prefix(maxWindows).compactMap { w in
             let tabs = w.tabs.prefix(maxTabsPerWindow).compactMap { t -> TabEntry? in
                 guard let u = persistableURL(URL(string: t.url)) else { return nil }
-                return TabEntry(url: u, title: t.title.map { String($0.prefix(maxTitleLength)) })
+                return TabEntry(url: u, title: cleanTitle(t.title))
             }
             guard !tabs.isEmpty else { return nil }
             return Window(tabs: Array(tabs), selected: min(max(0, w.selected), tabs.count - 1))

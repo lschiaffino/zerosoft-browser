@@ -35,7 +35,8 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
 - Session restore: windows and tabs come back after quit, crash or reboot.
   Restored tabs stay asleep until clicked (8 tabs ≈ 1 tab of memory, and no
   requests to those sites at launch). Only http(s) URLs and titles are kept,
-  credentials stripped, in a 0600 file in `~/Library/Application Support/ZeroBrowser`;
+  credentials stripped, titles cleaned like the tab strip's (no bidi
+  overrides or invisible text, on write and again on read), in a 0600 file in `~/Library/Application Support/ZeroBrowser`;
   back/forward history is not written to disk.
   Settings ▸ General turns it off and deletes the file (and any set-aside copy).
 - HTTPS-only: every top-level http:// page on a public host is tried over
