@@ -80,7 +80,8 @@ public enum HostDisplay {
             if s.properties.isDefaultIgnorableCodePoint { return false }
             switch s.properties.generalCategory {
             case .lowercaseLetter, .otherLetter:
-                if blockedLetters.contains(s.value) || blockedRanges.contains(where: { $0.contains(s.value) }) { return false }
+                if blockedLetters.contains(s.value)
+                    || (blockedRanges.contains { $0.contains(s.value) } && !alphabetLetters.contains(s.value)) { return false }
                 if cjkLatinLookalikes.contains(s.value) { hasCJKLookalike = true }
             case .modifierLetter:
                 // Japanese marks (ー reads as a dash) only right after the
@@ -117,8 +118,19 @@ public enum HostDisplay {
         // accented forms are precomposed), and only of the label's script.
         if hasMark, !scripts.isDisjoint(with: [.latin, .greek, .cyrillic, .han, .hangul, .hiragana, .katakana, .bopomofo])
             || !markScripts.isSubset(of: scripts) { return false }
-        // CJK characters that read as Latin letters (ㅣ, 丨, ㅇ, 工) next to Latin.
-        if hasCJKLookalike, scripts.contains(.latin) { return false }
+        // CJK characters that read as Latin letters (ㅣ, 丨, ㅇ, 工) right next
+        // to a Latin letter or digit, or a label whose only CJK characters
+        // are such lookalikes. `lineマンガ` stays readable; `paypa丨` doesn't.
+        if hasCJKLookalike, scripts.contains(.latin) {
+            func latinish(_ s: Unicode.Scalar) -> Bool { (s.isASCII && s.properties.isAlphabetic) || ("0"..."9").contains(s) || Script.of(s) == .latin }
+            var onlyLookalikes = true
+            for (i, s) in scalars.enumerated() {
+                guard s.value >= 0x2E80, !japaneseMarks.keys.contains(s.value) else { continue }
+                guard cjkLatinLookalikes.contains(s.value) else { onlyLookalikes = false; continue }
+                if (i > 0 && latinish(scalars[i - 1])) || (i + 1 < scalars.count && latinish(scalars[i + 1])) { return false }
+            }
+            if onlyLookalikes { return false }
+        }
         if scripts == [.cyrillic], !cyrillicTLDs.contains(tld.lowercased()),
            label.unicodeScalars.allSatisfy({ $0 == "-" || $0.properties.numericType != nil || cyrillicLatinLookalikes.contains($0) }) {
             return false
@@ -207,12 +219,18 @@ public enum HostDisplay {
     /// (ꜱ ꞯ).
     static let blockedRanges: [ClosedRange<UInt32>] = [0x0250...0x02AF, 0x1D00...0x1DBF, 0xA720...0xA7FF]
 
+    /// Letters in those ranges that living alphabets use: ɔ ə ɛ
+    /// (Azerbaijani, Akan, Ewe and other West African languages).
+    static let alphabetLetters: Set<UInt32> = [0x0254, 0x0259, 0x025B]
+
     /// Hangul, Bopomofo, kana and Han characters that look like Latin
     /// letters or a dash: shown only in labels without Latin.
     static let cjkLatinLookalikes: Set<UInt32> = [
         0x3163, 0x3147, 0x3161, 0x3134, 0x3131, 0x3137, 0x3139, 0x3141, 0x3142, 0x315C, // ㅣ ㅇ ㅡ ㄴ ㄱ ㄷ ㄹ ㅁ ㅂ ㅜ
         0x3127, 0x3112, 0x3128, 0x3107, 0x3108, // ㄧ ㄒ ㄨ ㄇ ㄈ
+        0x3145, // ㅅ
         0x4E28, 0x4E00, 0x53E3, 0x5DE5, 0x4E8C, 0x535C, 0x4E36, 0x4E3F, 0x3007, 0x5341, // 丨 一 口 工 二 卜 丶 丿 〇 十
+        0x4EBA, 0x51E0, 0x4E01, // 人 几 丁
         0x30CE, 0x30BD, 0x30F3, 0x30CB, 0x30A8, 0x30ED, 0x30D8, 0x3078, 0x30A4, 0x30C8, 0x30CF, 0x30BB, // ノ ソ ン ニ エ ロ ヘ へ イ ト ハ セ
     ]
 

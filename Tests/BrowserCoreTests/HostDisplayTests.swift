@@ -93,6 +93,20 @@ import Testing
         // Arabic-Indic digits in an Arabic name stay fine.
         let arabic = "\(ace("مثال\u{0661}\u{0662}")).xn--mgbaam7a8h"
         #expect(HostDisplay.displayHost(arabic) != arabic)
+        // Hindi with a vowel sign and a Devanagari digit stays fine.
+        let hindi = "\(ace("उदाहरण१")).in"
+        #expect(HostDisplay.displayHost(hindi) == "उदाहरण१.in")
+        // Latin with ordinary katakana (ン, ガ) is a brand name, not a spoof.
+        #expect(HostDisplay.displayHost("\(ace("lineマンガ")).jp") == "lineマンガ.jp")
+        #expect(HostDisplay.displayHost("\(ace("nttデータセンター")).jp") == "nttデータセンター.jp")
+        // But a lookalike right next to Latin, or alone with Latin, stays.
+        for spoof in ["\u{3145}pple", "app\u{4EBA}e", "goo\u{30CB}gle"] {
+            let host = "\(ace(spoof)).com"
+            #expect(HostDisplay.displayHost(host) == host, "\(spoof)")
+        }
+        // Azerbaijani ə and West African ɛ ɔ are letters.
+        #expect(HostDisplay.displayHost("\(ace("xəbər")).az") == "xəbər.az")
+        #expect(HostDisplay.displayHost("\(ace("ɔdɛ")).gh") == "ɔdɛ.gh")
         // A raw Unicode label next to an xn-- one skips no checks.
         #expect(HostDisplay.displayHost("pаypal.xn--mnchen-3ya.de") == "pаypal.xn--mnchen-3ya.de")
         // Kelvin sign K lowercases to k: not a valid ACE label.
