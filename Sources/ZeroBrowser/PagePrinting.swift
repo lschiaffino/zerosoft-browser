@@ -45,22 +45,18 @@ extension BrowserWindowController {
         return op
     }
 
-    /// Applies the saved "Print backgrounds" choice to `wv` (a print-only
-    /// preference: it changes nothing on screen).
+    /// Applies Settings ▸ General ▸ "Print backgrounds" to `wv` (a
+    /// print-only preference: it changes nothing on screen). Set before the
+    /// print operation exists: WebKit keeps the pages it laid out, so a
+    /// change made while a print sheet is up would only reach the next print.
     static func applyPrintBackgrounds(to wv: WKWebView) {
         wv.configuration.preferences.shouldPrintBackgrounds = BrowserSettings.printBackgrounds(in: AppSettings.defaults)
     }
 
-    @objc func printPage(_ sender: Any?) { showPrintSheet() }
-
-    /// `configure` (tests) can send the job to a file instead of a printer.
-    func showPrintSheet(configure: ((NSPrintInfo) -> Void)? = nil) {
+    @objc func printPage(_ sender: Any?) {
         guard let wv = printableWebView, let window else { NSSound.beep(); return }
         Self.applyPrintBackgrounds(to: wv)
-        let info = Self.pagePrintInfo()
-        configure?(info)
-        let op = Self.printOperation(for: wv, info: info)
-        op.printPanel.addAccessoryController(PrintOptionsController(webView: wv))
+        let op = Self.printOperation(for: wv, info: Self.pagePrintInfo())
         op.showsPrintPanel = true
         op.showsProgressPanel = true
         op.jobTitle = printJobTitle
@@ -150,58 +146,6 @@ extension BrowserWindowController {
                     didRun: #selector(PrintCompletion.printOperationDidRun(_:success:contextInfo:)),
                     contextInfo: Unmanaged.passRetained(done).toOpaque())
     }
-}
-
-/// The print sheet's "Print backgrounds" checkbox, as in Safari's print
-/// panel. The choice is kept (Export as PDF… uses it too) and applies to the
-/// preview right away.
-final class PrintOptionsController: NSViewController, NSPrintPanelAccessorizing {
-    private weak var webView: WKWebView?
-    let checkbox = NSButton(checkboxWithTitle: "Print backgrounds", target: nil, action: nil)
-
-    /// KVO-observed by the print panel (see `keyPathsForValuesAffectingPreview`).
-    @objc dynamic var printBackgrounds: Bool {
-        didSet {
-            BrowserSettings.setPrintBackgrounds(printBackgrounds, in: AppSettings.defaults)
-            webView?.configuration.preferences.shouldPrintBackgrounds = printBackgrounds
-            checkbox.state = printBackgrounds ? .on : .off
-        }
-    }
-
-    init(webView: WKWebView) {
-        self.webView = webView
-        printBackgrounds = BrowserSettings.printBackgrounds(in: AppSettings.defaults)
-        super.init(nibName: nil, bundle: nil)
-        title = "Page" // the panel lists it under this name when space is short
-    }
-
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    override func loadView() {
-        checkbox.target = self
-        checkbox.action = #selector(toggled(_:))
-        checkbox.state = printBackgrounds ? .on : .off
-        checkbox.setAccessibilityHelp("Print the page's background colours and images.")
-        checkbox.translatesAutoresizingMaskIntoConstraints = false
-        let v = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 32))
-        v.addSubview(checkbox)
-        NSLayoutConstraint.activate([
-            checkbox.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 20),
-            checkbox.trailingAnchor.constraint(lessThanOrEqualTo: v.trailingAnchor, constant: -20),
-            checkbox.topAnchor.constraint(equalTo: v.topAnchor, constant: 8),
-            checkbox.bottomAnchor.constraint(equalTo: v.bottomAnchor, constant: -8),
-        ])
-        view = v
-    }
-
-    @objc func toggled(_ sender: NSButton) { printBackgrounds = sender.state == .on }
-
-    func localizedSummaryItems() -> [[NSPrintPanel.AccessorySummaryKey: String]] {
-        let s = BrowserSettings.printBackgroundsSummary(printBackgrounds)
-        return [[.itemName: s.name, .itemDescription: s.value]]
-    }
-
-    func keyPathsForValuesAffectingPreview() -> Set<String> { ["printBackgrounds"] }
 }
 
 final class PrintCompletion: NSObject {

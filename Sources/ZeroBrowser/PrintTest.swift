@@ -101,16 +101,35 @@ final class PrintTest {
         return n
     }
 
-    /// "Print backgrounds" on: the same export now carries the red band.
+    /// The Settings ▸ General checkbox (the real one, clicked).
+    private func clickPrintBackgrounds() -> Bool {
+        let g = SettingsWindowController.shared.general
+        _ = g.view
+        g.refresh()
+        g.printBackgrounds.performClick(nil)
+        return g.printBackgrounds.state == .on
+    }
+
+    /// Settings ▸ General ▸ "Print backgrounds" on: the same export now
+    /// carries the red band; off again, it doesn't.
     private func backgrounds(_ tab: Tab) {
-        BrowserSettings.setPrintBackgrounds(true, in: AppSettings.defaults)
+        let on = clickPrintBackgrounds()
+        check(on && BrowserSettings.printBackgrounds(in: AppSettings.defaults), "ticking Settings ▸ General ▸ Print backgrounds is remembered")
         let url = dir.appendingPathComponent("backgrounds.pdf")
         guard let wv = tab.liveWebView else { check(false, "page still live"); return changed(tab) }
         controller.writePDF(of: wv, to: url, progress: false) { [self] ok in
-            let red = PDFDocument(url: url)?.page(at: 0).map(redPixels) ?? -1
+            let doc = PDFDocument(url: url)
+            let red = doc?.page(at: 0).map(redPixels) ?? -1
             check(ok && red > 100, "with Print backgrounds on, the page's background colour is printed (\(red) red samples)")
-            BrowserSettings.setPrintBackgrounds(false, in: AppSettings.defaults)
-            changed(tab)
+            let off = !clickPrintBackgrounds()
+            check(off && !BrowserSettings.printBackgrounds(in: AppSettings.defaults), "unticking it turns it off again")
+            let again = dir.appendingPathComponent("backgrounds-off.pdf")
+            controller.writePDF(of: wv, to: again, progress: false) { [self] ok in
+                let doc = PDFDocument(url: again)
+                let red = doc?.page(at: 0).map(redPixels) ?? -1
+                check(ok && red == 0, "turned off, the next export has no background colour (\(red) red samples)")
+                changed(tab)
+            }
         }
     }
 
@@ -195,48 +214,24 @@ final class PrintTest {
 
     /// ⌘P opens the print sheet on the window; while it's up, both items grey out.
     private func sheet() {
-        // The real sheet, with its job sent to a file instead of a printer.
-        let sheetPDF = dir.appendingPathComponent("sheet.pdf")
-        controller.showPrintSheet { info in
-            info.jobDisposition = .save
-            info.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = sheetPDF
-        }
+        // The setting is read when the sheet opens: on now, the page prints backgrounds.
+        _ = clickPrintBackgrounds()
+        controller.printPage(nil)
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [self] in
             // (NSPrintOperation.current is only set inside the operation's own run.)
             let s = controller.window?.attachedSheet
             print("print-test: info sheet \(s.map { String(describing: type(of: $0)) } ?? "none")")
             check(s != nil && !(s is NSSavePanel) && s?.contentView?.subviews.isEmpty == false, "Print… shows the print sheet on the window")
             check(!enabled("Print…") && !enabled("Export as PDF…"), "both greyed out while a sheet is up")
-            // The sheet carries our "Print backgrounds" checkbox, off; a click is remembered.
-            let box = s?.contentView.flatMap { Self.findButton("Print backgrounds", in: $0) }
-            check(box != nil && box?.state == .off, "the print sheet has a \"Print backgrounds\" checkbox, off (found \(box != nil))")
-            box?.performClick(nil)
-            check(BrowserSettings.printBackgrounds(in: AppSettings.defaults) && controller.current?.liveWebView?.configuration.preferences.shouldPrintBackgrounds == true,
-                  "ticking it is remembered and applies to the page")
+            check(controller.current?.liveWebView?.configuration.preferences.shouldPrintBackgrounds == true,
+                  "the sheet opened with Settings' Print backgrounds applied to the page")
             let shot = URL(fileURLWithPath: output.deletingPathExtension().path + "-sheet.png")
             SelfTest.writeWindowPNG(of: controller, to: shot) { [self] error in
                 if error == nil { print("print-test: wrote \(shot.path)") }
-                // Print from the sheet, after the tick: what comes out must follow the box.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [self] in
-                    if let s = controller.window?.attachedSheet {
-                        let printButton = s.contentView.flatMap { Self.findButton("Print", in: $0) }
-                        print("print-test: info Print button \(printButton == nil ? "missing" : (printButton!.isEnabled ? "enabled" : "disabled"))")
-                        if let b = printButton, b.isEnabled { b.performClick(nil) } else { controller.window?.endSheet(s, returnCode: .OK) }
-                    }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [self] in
-                        let red = PDFDocument(url: sheetPDF)?.page(at: 0).map(redPixels) ?? -1
-                        check(red > 100, "printing after ticking the box in the sheet prints backgrounds (\(red) red samples)")
-                        finish()
-                    }
-                }
+                _ = clickPrintBackgrounds() // back off
+                finish()
             }
         }
-    }
-
-    static func findButton(_ title: String, in view: NSView) -> NSButton? {
-        if let b = view as? NSButton, b.title == title { return b }
-        for sub in view.subviews { if let b = findButton(title, in: sub) { return b } }
-        return nil
     }
 
     private func finish() {

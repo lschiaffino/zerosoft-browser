@@ -42,8 +42,6 @@ private func withSuite(_ body: (UserDefaults) -> Void) {
             #expect(!BrowserSettings.printBackgrounds(in: d))
             d.set("yes", forKey: "printBackgrounds")
             #expect(!BrowserSettings.printBackgrounds(in: d), "a string is not a Bool: stays off")
-            #expect(BrowserSettings.printBackgroundsSummary(true) == ("Print Backgrounds", "On"))
-            #expect(BrowserSettings.printBackgroundsSummary(false).value == "Off")
         }
     }
 

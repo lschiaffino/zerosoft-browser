@@ -10,7 +10,8 @@ public enum BrowserSettings {
 
     // MARK: Print backgrounds
 
-    /// Print ▸ "Print backgrounds" (also used by Export as PDF…). Off unless
+    /// Settings ▸ General ▸ "Print backgrounds", for Print… and Export as
+    /// PDF…. Off unless
     /// the user turned it on, as in Safari and Chrome: background colours and
     /// images cost ink, and pages meant for paper set
     /// `print-color-adjust: exact` on what must print anyway.
@@ -22,11 +23,6 @@ public enum BrowserSettings {
 
     public static func setPrintBackgrounds(_ on: Bool, in d: UserDefaults) {
         d.set(on, forKey: printBackgroundsKey)
-    }
-
-    /// The print panel's summary line ("Print Backgrounds: On").
-    public static func printBackgroundsSummary(_ on: Bool) -> (name: String, value: String) {
-        ("Print Backgrounds", on ? "On" : "Off")
     }
 
     // MARK: Remove history items after…

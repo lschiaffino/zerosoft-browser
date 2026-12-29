@@ -167,6 +167,7 @@ enum SettingsLayout {
 final class GeneralSettingsPane: NSViewController {
     private(set) var restore: NSButton!
     private(set) var bookmarksBar: NSButton!
+    private(set) var printBackgrounds: NSButton!
     private(set) var advancedToggle: NSButton!
     private(set) var advanced: NSView!
     private(set) var sleep: NSPopUpButton!
@@ -174,6 +175,7 @@ final class GeneralSettingsPane: NSViewController {
     override func loadView() {
         restore = SettingsLayout.checkbox("Reopen windows and tabs from last time", id: "restoreSession", target: self, action: #selector(toggleRestore(_:)))
         bookmarksBar = SettingsLayout.checkbox("Show bookmarks bar", id: "showBookmarksBar", target: self, action: #selector(toggleBar(_:)))
+        printBackgrounds = SettingsLayout.checkbox("Print backgrounds", id: "printBackgrounds", target: self, action: #selector(togglePrintBackgrounds(_:)))
         sleep = NSPopUpButton(frame: .zero, pullsDown: false)
         sleep.identifier = NSUserInterfaceItemIdentifier("tabSleep")
         sleep.target = self
@@ -182,6 +184,7 @@ final class GeneralSettingsPane: NSViewController {
         let main = SettingsLayout.grid([
             ("Startup:", SettingsLayout.stack(restore, note: "Kept on this Mac only. Private windows never come back. Turning this off forgets the last session.")),
             ("Bookmarks:", SettingsLayout.stack(bookmarksBar, note: "Also View ▸ Show Bookmarks Bar (⇧⌘B).")),
+            ("Printing:", SettingsLayout.stack(printBackgrounds, note: "Includes the page's background colors and images when you print or export as PDF. Off saves ink.")),
         ])
         advanced = SettingsLayout.grid([
             ("Tab sleep:", SettingsLayout.stack(sleep, note: "When a background tab sleeps, it frees its memory and reloads when you go back to it. When the Mac runs low on memory, tabs sleep sooner.")),
@@ -206,6 +209,7 @@ final class GeneralSettingsPane: NSViewController {
         guard isViewLoaded else { return }
         restore.state = SessionManager.userWantsRestore ? .on : .off
         bookmarksBar.state = BookmarksBarSetting.isShown ? .on : .off
+        printBackgrounds.state = BrowserSettings.printBackgrounds(in: AppSettings.defaults) ? .on : .off
         let current = BrowserSettings.sleepMinutes(in: AppSettings.defaults)
         sleep.removeAllItems()
         for m in BrowserSettings.sleepMenu(current: current) {
@@ -221,6 +225,11 @@ final class GeneralSettingsPane: NSViewController {
     }
 
     @objc func toggleBar(_ sender: NSButton) { BookmarksBarSetting.isShown = sender.state == .on }
+
+    /// Read when Print… or Export as PDF… starts (never while a sheet is up).
+    @objc func togglePrintBackgrounds(_ sender: NSButton) {
+        BrowserSettings.setPrintBackgrounds(sender.state == .on, in: AppSettings.defaults)
+    }
 
     @objc private func barChanged() { bookmarksBar?.state = BookmarksBarSetting.isShown ? .on : .off }
 

@@ -24,7 +24,8 @@ Swift + AppKit + WKWebView. Private repo, not released.
   with the page's address (it may carry tokens). The suggested file name comes
   from the page title made safe: no bidi overrides ("Invoice<U+202E>fdp.app" can't
   pose as something else), no hidden dot, no path separators, always `.pdf`.
-  Both are greyed out on a crashed tab. Pages may still handle ⌘P themselves
+  Background colours and images are left out unless Settings ▸ General ▸ Print
+  backgrounds is on (off by default, as in Safari and Chrome). Both are greyed out on a crashed tab. Pages may still handle ⌘P themselves
   (Google Docs does), as in Safari and Chrome; `window.print()` from a page is
   not supported yet.
 - Settings (⌘,): a native window with two panes, General and Privacy, and

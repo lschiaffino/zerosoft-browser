@@ -119,6 +119,11 @@ final class SettingsTest {
         check(BookmarksBarSetting.isShown, "the checkbox shows the bookmarks bar")
         BookmarksBarSetting.isShown = false
         check(g.bookmarksBar.state == .off, "⇧⌘B elsewhere updates the checkbox")
+        check(g.printBackgrounds.state == .off, "Print backgrounds starts off, as in Safari and Chrome")
+        g.printBackgrounds.performClick(nil)
+        check(BrowserSettings.printBackgrounds(in: d), "ticking Print backgrounds is saved")
+        g.printBackgrounds.performClick(nil)
+        check(!BrowserSettings.printBackgrounds(in: d), "unticking it is saved")
         after(0.4) { [self] in
             shoot("-general") { [self] in
                 g.restore.performClick(nil)
