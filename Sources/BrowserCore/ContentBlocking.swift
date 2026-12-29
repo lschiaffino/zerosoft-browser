@@ -121,3 +121,17 @@ public enum EmbeddedCredentials {
         }
     }
 }
+
+/// While the blocker's rules compile (seconds on a first launch with new
+/// lists), the start page shows at once and every other load waits for
+/// them: nothing reaches the network unblocked.
+public enum BlockingGate {
+    /// Whether a navigation to `url` must wait for the rules. Only `about:`
+    /// (the start page is local HTML at about:blank, and loads nothing from
+    /// the network) goes ahead; a missing address waits too.
+    public static func mustWait(_ url: URL?, rulesReady: Bool) -> Bool {
+        guard !rulesReady else { return false }
+        guard let scheme = url?.scheme?.lowercased() else { return true }
+        return scheme != "about"
+    }
+}

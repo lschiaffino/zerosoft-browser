@@ -60,14 +60,52 @@ final class BlockingTest {
             print("blocking-test: FAIL timed out"); self?.failures += 1; self?.finish()
         }
         // The test store is fresh: EasyPrivacy and EasyList are converted and compiled
-        // first (pages wait for it, as on a first launch).
-        waitForRules(started: Date())
+        // first, as on a first launch: the start page shows meanwhile, web pages wait.
+        startPageFirst(started: Date())
     }
 
-    private func waitForRules(started: Date) {
-        guard ContentBlocker.shared.isReady else { return after(0.1) { [self] in waitForRules(started: started) } }
-        print("blocking-test: rules ready after \(Int(Date().timeIntervalSince(started) * 1000)) ms more")
-        after(0.5) { [self] in start() }
+    /// While the rules compile: the start page is up (saying so), and a
+    /// link clicked on it in a second tab is held, then loads blocked once
+    /// they're in; the first tab's start page then gives the rule count.
+    private func startPageFirst(started: Date, tries: Int = 100) {
+        guard let first = controller.current, let wv = first.liveWebView else { check(false, "a start page tab"); return finish() }
+        wv.evaluateJavaScript("[document.URL, document.readyState, (document.getElementById('\(StartPage.rulesID)') || {}).textContent || '']") { [self] v, _ in
+            let r = v as? [String]
+            let shown = r?.first == "about:blank" && r?[1] == "complete" && r?.last?.hasPrefix("Tracker and ad blocking: preparing") == true
+            if !shown, !ContentBlocker.shared.isReady, tries > 0 { return after(0.05) { [self] in startPageFirst(started: started, tries: tries - 1) } }
+            let ms = Int(Date().timeIntervalSince(started) * 1000)
+            check(shown && !ContentBlocker.shared.isReady, "the start page shows while the rules compile (\(ms) ms in): \(r?.last ?? "nil")")
+            shoot("-preparing") { [self] in
+            let gate = controller.addTab(url: nil)
+            after(0.5) { [self] in
+                let link = String(data: (try? JSONSerialization.data(withJSONObject: [url("127.0.0.1").absoluteString])) ?? Data(), encoding: .utf8) ?? "[]"
+                load(controller, nil, trigger: {
+                    gate.liveWebView?.evaluateJavaScript("location.href = \(link)[0]")
+                }) { [self] in
+                    print("blocking-test: rules in and the link's page loaded \(Int(Date().timeIntervalSince(started) * 1000)) ms in")
+                    check(controller.current === gate && gate.committedURL?.host == "localhost", "the newest held link loads once the rules are in, not the one before it: \(gate.committedURL?.absoluteString ?? "nil")")
+                    state(controller) { [self] loaded, frame in
+                        check(loaded == false && frame == false, "and its trackers are blocked (loaded \(String(describing: loaded)), frame \(String(describing: frame)))")
+                        wv.evaluateJavaScript("document.getElementById('\(StartPage.rulesID)').textContent") { [self] text, _ in
+                            let t = text as? String ?? "nil"
+                            check(t == StartPage.rulesText(ContentBlocker.shared.totalRuleCount), "the first tab's start page now gives the rule count: \(t)")
+                            controller.closeTab(nil)
+                            check(controller.current === first, "back on the first tab's start page")
+                            after(0.5) { [self] in start() }
+                        }
+                    }
+                }
+                after(0.5) { [self] in
+                    guard !ContentBlocker.shared.isReady else { return check(false, "the rules compiled before the link could be checked") }
+                    check(gate.committedURL == nil || gate.committedURL?.scheme == "about", "a link clicked on a start page waits for the rules: \(gate.committedURL?.absoluteString ?? "nothing committed")")
+                    check(gate.liveWebView?.url?.host != "127.0.0.1", "nothing of the page loaded yet: \(gate.liveWebView?.url?.absoluteString ?? "nil")")
+                    // A second link while the first waits: only the newest goes ahead.
+                    let second = String(data: (try? JSONSerialization.data(withJSONObject: [url("localhost").absoluteString])) ?? Data(), encoding: .utf8) ?? "[]"
+                    gate.liveWebView?.evaluateJavaScript("location.href = \(second)[0]")
+                }
+            }
+            }
+        }
     }
 
     private func start() {
