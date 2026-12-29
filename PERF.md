@@ -131,8 +131,14 @@ blocking; WebKit's tracking prevention is still on.
 | 2026-12-29 | none | 0 | 19 | 3,108 | 2,027 | 0 | 349 |
 | 2026-12-29 | starter | 57 | 19 | 2,367 | 1,351 (−33%) | 128 | 147 |
 | 2026-12-29 | all (+ EasyPrivacy) | 57,700 | 19 | 2,227 | 1,256 (−38%) | 307 | 86 (−75%) |
+| 2026-12-29 (later) | all (+ EasyList) | 116,261 | 20 | 2,094 | 1,066 | 353 | 67 |
 
-Same 19 sites in every row (one returned an error page in the `all` run).
+Same 19 sites in every row of the first three (one returned an error page
+in the `all` run). The EasyList run, on the 18 sites that loaded in it and in
+the first `none` and `all` runs: to other sites 1,902 (none) → 1,072 (+
+EasyPrivacy) → 927 (+ EasyList: −14% against EasyPrivacy alone, −51%
+against none); other sites 345 → 81 → 58 (−83%). Sites change between runs
+(a few hours apart), so compare the trend.
 
 Camera and microphone (#29): nothing on the page-load path; one dictionary
 lookup per getUserMedia request. The embedded Info.plist (a few hundred
