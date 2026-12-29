@@ -49,13 +49,11 @@ extension BrowserWindowController {
         let reloadsWhenShown = tab !== current && (tab.isSuspended || tab.reloadOnSelect)
         if tab !== current { select(tab) }
         if reloadsWhenShown { return }
-        // Crashed or frozen: ⌘R's own paths. Loading: start over, not stop.
-        if tab.crashNotice == nil, !tab.unresponsive.isUnresponsive, let wv = tab.liveWebView, wv.isLoading {
-            tab.flushSuppressedDialogs()
-            wv.reload()
-        } else {
-            reload(nil)
-        }
+        // Already loading: leave that load alone. ⌘R would stop it, and
+        // WebKit's reload() would reload the page still on screen instead
+        // (re-sending a form result). Crashed or frozen: ⌘R's own paths.
+        if tab.crashNotice == nil, !tab.unresponsive.isUnresponsive, tab.liveWebView?.isLoading == true { return }
+        reload(nil)
     }
 
     @objc func tabMenuDuplicate(_ sender: Any?) {
@@ -75,7 +73,10 @@ extension BrowserWindowController {
 
     @objc func tabMenuCloseRight(_ sender: Any?) {
         guard let tab = menuTab(sender), let i = tabs.firstIndex(where: { $0 === tab }) else { return }
-        closeTabs(TabClosing.toTheRight(of: i, count: tabs.count).map { tabs[$0] }, showing: tab)
+        let doomed = TabClosing.toTheRight(of: i, count: tabs.count).map { tabs[$0] }
+        // The tab in front stays in front unless it is one of those closing.
+        let show = current.flatMap { cur in doomed.contains { $0 === cur } ? nil : cur } ?? tab
+        closeTabs(doomed, showing: show)
     }
 
     /// File ▸ Close Other Tabs (⌥⌘W), as in Safari.

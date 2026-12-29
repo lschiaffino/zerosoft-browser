@@ -168,9 +168,14 @@ final class KeyTest {
                 check(postCopy !== source && postCopy?.url == source.url && postCopy?.liveWebView?.canGoBack == false,
                       "a form result's copy keeps only its address, no history to re-send")
                 source.committedWasPost = false
+                // The tab in front (the first) is left of the closing ones: it stays in front.
+                let front = controller.tabs[0]
+                controller.select(front)
                 choose("Close Tabs to the Right", on: at)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
-                    check(controller.tabs.count == at + 1 && controller.current === source, "Close Tabs to the Right closes the copies, shows the tab")
+                    check(controller.tabs.count == at + 1 && controller.tabs.last === source && controller.current === front,
+                          "Close Tabs to the Right closes the copies; the tab in front stays in front")
+                    controller.select(source)
                     closeMany()
                 }
             }
