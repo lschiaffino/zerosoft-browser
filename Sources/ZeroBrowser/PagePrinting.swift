@@ -113,9 +113,7 @@ extension BrowserWindowController {
     /// never leaves a half file or reports an old one as new. With
     /// `progress`, a progress sheet with Cancel shows (a page that runs to
     /// thousands of pages can be stopped).
-    /// `beforeRun` (tests) gets the operation once it's set up, before it runs.
-    func writePDF(of wv: WKWebView, to url: URL, progress: Bool, beforeRun: ((NSPrintOperation) -> Void)? = nil,
-                  completion: @escaping (Bool) -> Void) {
+    func writePDF(of wv: WKWebView, to url: URL, progress: Bool, completion: @escaping (Bool) -> Void) {
         guard let window else { completion(false); return }
         let fm = FileManager.default
         let temp = url.deletingLastPathComponent().appendingPathComponent(".zerosoft-export-\(UUID().uuidString).pdf")
@@ -127,7 +125,6 @@ extension BrowserWindowController {
         op.showsPrintPanel = false
         op.showsProgressPanel = progress
         op.jobTitle = printJobTitle
-        beforeRun?(op)
         let done = PrintCompletion { ok in
             defer { try? fm.removeItem(at: temp) }
             guard ok, let size = (try? fm.attributesOfItem(atPath: temp.path))?[.size] as? NSNumber, size.intValue > 0 else {
