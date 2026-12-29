@@ -41,10 +41,21 @@ extension BrowserWindowController {
         return tab
     }
 
+    /// Shows the tab and loads it again. A sleeping tab, or a background tab
+    /// whose process died, already reloads by being shown: stopping that load
+    /// (reload toggles to stop while loading) would leave it blank.
     @objc func tabMenuReload(_ sender: Any?) {
         guard let tab = menuTab(sender) else { return }
-        if tab !== current { select(tab) } // a sleeping tab reloads when shown
-        reload(nil)
+        let reloadsWhenShown = tab !== current && (tab.isSuspended || tab.reloadOnSelect)
+        if tab !== current { select(tab) }
+        if reloadsWhenShown { return }
+        // Crashed or frozen: ⌘R's own paths. Loading: start over, not stop.
+        if tab.crashNotice == nil, !tab.unresponsive.isUnresponsive, let wv = tab.liveWebView, wv.isLoading {
+            tab.flushSuppressedDialogs()
+            wv.reload()
+        } else {
+            reload(nil)
+        }
     }
 
     @objc func tabMenuDuplicate(_ sender: Any?) {
@@ -94,16 +105,20 @@ extension BrowserWindowController {
     /// back with ⌘⇧T; closing more than that can bring back asks first.
     func closeTabs(_ doomed: [Tab], showing keep: Tab) {
         guard !doomed.isEmpty else { return }
+        let count = doomed.count
+        // Held weakly while the sheet waits: a tab that closes itself
+        // meanwhile (window.close()) must not live on, unseen, until then.
+        let refs = doomed.map { WeakTab(tab: $0) }
         let go = { [weak self, weak keep] in
             guard let self, let keep, self.tabs.contains(where: { $0 === keep }) else { return }
             if keep !== self.current { self.select(keep) }
-            for t in doomed where t !== keep { self.close(t) }
+            for t in refs.compactMap(\.tab) where t !== keep { self.close(t) }
         }
-        guard TabClosing.needsConfirmation(closing: doomed.count, reopenable: reopenableLimit) else { return go() }
+        guard TabClosing.needsConfirmation(closing: count, reopenable: reopenableLimit) else { return go() }
         guard let window, window.attachedSheet == nil else { NSSound.beep(); return }
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Close \(doomed.count) tabs?"
+        alert.messageText = "Close \(count) tabs?"
         alert.informativeText = "Only the last \(reopenableLimit) can be reopened with Reopen Closed Tab (⇧⌘T)."
         let closeButton = alert.addButton(withTitle: "Close Tabs")
         closeButton.hasDestructiveAction = true
@@ -120,3 +135,5 @@ extension BrowserWindowController {
         cancel.keyEquivalent = "\r"
     }
 }
+
+private struct WeakTab { weak var tab: Tab? }
