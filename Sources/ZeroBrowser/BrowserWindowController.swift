@@ -1050,10 +1050,52 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     var onFinishLoad: ((Tab) -> Void)?
 
+    /// A clicked link to another site in a pinned tab: re-asked as the page's
+    /// own `window.open(url, '_blank', 'noopener')`, run in our isolated world
+    /// with the page's origin. So the new tab is an ordinary link-opened tab:
+    /// the request is the page's (Referer and SameSite cookies as for any
+    /// cross-site link, never a fresh browser-started load), and it goes
+    /// through the pop-up path: budget, opener host for download consent, the
+    /// tab's mute. Not for server redirects (sign-in flows stay in the tab)
+    /// or clicks with a modifier key or another button.
+    /// The pop-up gate decides first: over its budget (a pop-up allowed in
+    /// the last second, a burst) the link loads in the tab as usual. It
+    /// spends the window's click budget, so a pop-up from a click within the
+    /// next second is blocked like a second pop-up would be. The page's own
+    /// activation is the user's click either way.
+    private func opensPinnedLinkElsewhere(_ action: WKNavigationAction, in tab: Tab, webView: WKWebView) -> Bool {
+        guard tab.isPinned, action.navigationType == .linkActivated,
+              action.modifierFlags.isDisjoint(with: [.command, .shift, .option, .control]), action.buttonNumber <= 1,
+              WKNavigationAction.instancesRespond(to: NSSelectorFromString("_isRedirect")),
+              (action.value(forKey: "_isRedirect") as? Bool) == false else { return false }
+        let userClick = PopupBlocker.hasGestureFlag && PopupBlocker.isUserInitiated(action)
+        // KVC: WebKit can hand us a nil sourceFrame despite the non-optional type.
+        let source = action.value(forKey: "sourceFrame") as? WKFrameInfo
+        guard TabPinning.linkOpensNewTab(isPinned: true, userClick: userClick, method: action.request.httpMethod,
+                                         fromMainFrame: source?.isMainFrame == true, current: tab.committedURL,
+                                         target: action.request.url),
+              let url = action.request.url,
+              case .allow = tab.popupGate.decide(userInitiated: true, siteAllowed: false,
+                                                 now: ProcessInfo.processInfo.systemUptime, burst: &popupBurst) else { return false }
+        tab.pendingPinnedOpen = url
+        webView.callAsyncJavaScript("window.open(u, '_blank', 'noopener')", arguments: ["u": url.absoluteString],
+                                    in: nil, in: Tab.agentWorld) { [weak tab] _ in
+            // Not used (the page's CSP sandbox, say): nothing may inherit it.
+            DispatchQueue.main.async { if tab?.pendingPinnedOpen == url { tab?.pendingPinnedOpen = nil } }
+        }
+        return true
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         if navigationAction.targetFrame?.isMainFrame == true,
            let tab = tabs.first(where: { $0.liveWebView === webView }) {
+            // A pinned tab stays on its site: a link the user clicks to
+            // another site opens in a new tab instead (Safari's rule).
+            if opensPinnedLinkElsewhere(navigationAction, in: tab, webView: webView) {
+                decisionHandler(.cancel)
+                return
+            }
             tab.pendingHTTPPrompt = nil // a newer navigation supersedes a queued question
             let request = navigationAction.request
             let userResend = tab.userResend?.matches(navigationAction.navigationType) ?? false

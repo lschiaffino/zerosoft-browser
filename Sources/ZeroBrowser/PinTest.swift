@@ -54,7 +54,7 @@ final class PinTest {
 
     func run() {
         setvbuf(stdout, nil, _IOLBF, 0)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 90) { [weak self] in
             print("pin-test: FAIL timed out"); self?.failures += 1; self?.finish()
         }
         // Tabs 0…4, asleep except the one in front (no network needed for them).
@@ -142,7 +142,120 @@ final class PinTest {
         guard let t3 = tab(3) else { return finish() }
         check(menu(t3, "Unpin Tab") && order == [1, 3, 8] && pins == [true, false, false], "Unpin moves it to the start of the other tabs (\(order))")
         check(controller.tabButtonsForTest[1].title.count > 1, "and it shows its title again")
-        finish()
+        links()
+    }
+
+    // MARK: Links from a pinned tab
+
+    private var linksURL: URL { page.deletingLastPathComponent().appendingPathComponent("links.html") }
+
+    /// Real clicks: a link to another site opens a new tab, one on the same
+    /// site stays in the tab; a script's click (no gesture) stays in the tab;
+    /// an unpinned tab is unchanged.
+    private func links() {
+        guard let t1 = tab(1), t1.isPinned else { check(false, "a pinned tab for the links"); return finish() }
+        controller.select(t1)
+        load(linksURL) { [self] in
+            let before = controller.tabs.count
+            t1.setMuted(true)
+            click("cross") { [self] in
+                after(1.5) { [self] in
+                    let opened = controller.tabs.count == before + 1 ? controller.tabs[1] : nil
+                    check(opened?.url?.host == "localhost" && !(opened?.isPinned ?? true),
+                          "a click on a link to another site opens a new tab next to the pinned one (\(controller.tabs.map { $0.url?.host ?? "-" }))")
+                    check(controller.current === opened, "and shows it")
+                    check(opened?.openedByPage == true && opened?.openerHost == "127.0.0.1",
+                          "it opens as the page's link (opener host \(opened?.openerHost ?? "-") asks for its downloads)")
+                    check(opened?.isMuted == true, "a muted pinned tab's link opens muted")
+                    t1.setMuted(false)
+                    check(t1.url?.lastPathComponent == "links.html", "the pinned tab stays on its page")
+                    check(opened?.linkedUntil == nil && opened.map { o in !t1.popups.allObjects.contains { $0 === o } } == true,
+                          "as a clicked link: no pop-up keep-awake link to the pinned tab")
+                    // Two clicks 0.4 s apart: the first opens a tab, the second
+                    // is over the pop-up budget and loads in the pinned tab
+                    // instead of being lost.
+                    controller.select(t1)
+                    let count = controller.tabs.count
+                    after(1.2) { [self] in
+                        click("cross") { [self] in
+                            after(0.4) { [self] in
+                                controller.select(t1)
+                                click("cross") { [self] in
+                                    after(1.5) { [self] in
+                                        check(controller.tabs.count == count + 1 && t1.url?.host == "localhost",
+                                              "a second click within a second: the link opens in the tab, not lost (\(controller.tabs.count) tabs, \(t1.url?.host ?? "-"))")
+                                        controller.select(t1)
+                                        load(linksURL) { [self] in after(1.2) { [self] in sameSite(t1, count: controller.tabs.count) } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func sameSite(_ t1: Tab, count: Int) {
+        click("same") { [self] in
+            after(1.5) { [self] in
+                check(controller.tabs.count == count && t1.url?.query == "same=1",
+                      "a link on the same site opens in the pinned tab (\(t1.url?.absoluteString ?? "-"))")
+                load(linksURL) { [self] in
+                    t1.liveWebView?.evaluateJavaScript("setTimeout(() => document.getElementById('cross').click(), 1500); 0")
+                    after(3.0) { [self] in
+                        check(controller.tabs.count == count && t1.url?.host == "localhost",
+                              "a script's click (no gesture) opens no tab: the pinned tab follows it (\(controller.tabs.count) tabs)")
+                        unpinnedControl(count: count)
+                    }
+                }
+            }
+        }
+    }
+
+    private func unpinnedControl(count: Int) {
+        guard let t8 = tab(8), !t8.isPinned else { check(false, "an unpinned tab"); return finish() }
+        controller.select(t8)
+        load(linksURL) { [self] in
+            click("cross") { [self] in
+                after(1.5) { [self] in
+                    check(controller.tabs.count == count && t8.url?.host == "localhost",
+                          "in an unpinned tab the same click opens in the tab (\(controller.tabs.count) tabs)")
+                    finish()
+                }
+            }
+        }
+    }
+
+    private func load(_ url: URL, then: @escaping () -> Void) {
+        var done = false
+        controller.onFinishLoad = { [weak self] _ in
+            guard !done else { return }
+            done = true
+            self?.controller.onFinishLoad = nil
+            self?.after(0.3, then)
+        }
+        controller.open(url, typed: true)
+    }
+
+    /// A real mouse click on the element, straight to the web view (as
+    /// --popup-test: WebKit sees a user gesture).
+    private func click(_ id: String, then: @escaping () -> Void) {
+        guard let wv = controller.current?.liveWebView, let window = controller.window else { return finish() }
+        let js = "(() => { const r = document.getElementById('\(id)').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()"
+        wv.evaluateJavaScript(js) { r, _ in
+            guard let p = r as? [Double], p.count == 2 else { print("pin-test: no element \(id)"); return then() }
+            let inView = NSPoint(x: p[0], y: wv.isFlipped ? p[1] : wv.bounds.height - p[1])
+            let loc = wv.convert(inView, to: nil)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                if let e = NSEvent.mouseEvent(with: type, location: loc, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                                              pressure: type == .leftMouseDown ? 1 : 0) {
+                    if type == .leftMouseDown { wv.mouseDown(with: e) } else { wv.mouseUp(with: e) }
+                }
+            }
+            then()
+        }
     }
 
     private func finish() {
