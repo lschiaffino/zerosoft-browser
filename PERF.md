@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-29 | Move Tab to Window ▸ and Merge All Windows (menus only; the submenu is built when the tab menu is shown) | 79.3 | 202.2 | n/a | 267 (5-tab runs: 264) | 697 |
 | 2026-12-29 | Drag a tab into another window (a window lookup per drag event, only while a tab is dragged) | 79.1 | 203.2 | n/a | 262 (5-tab runs: 263) | 697 |
 | 2026-12-29 | Tear a tab off the strip into its own window (runs only while a tab is dragged) | 79.3 | 202.4 | n/a | 262 (5-tab runs: 273) | 699 |
 | 2026-12-29 | Move Tab to New Window (tab menu; code runs only when chosen; makeTab split into wire/delegates) | 79.6 | 202.5 | n/a | 265 (5-tab runs: 263) | 701 |

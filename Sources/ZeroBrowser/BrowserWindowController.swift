@@ -453,9 +453,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     }
 
     /// Whether the tab can go into `other`, a window already open (see
-    /// `TabReorder.canMoveToWindow`): a window's only tab may go too.
+    /// `TabReorder.canMoveToWindow`): a window's only tab may go too. Never
+    /// into a window without tabs (one closing, or closed while a menu was open).
     func canMove(_ tab: Tab, to other: BrowserWindowController) -> Bool {
-        tabs.contains { $0 === tab } && other.window != nil
+        tabs.contains { $0 === tab } && other.window != nil && !other.tabs.isEmpty
             && TabReorder.canMoveToWindow(from: mode, to: other.mode, sameWindow: other === self,
                                           sheetShown: window?.attachedSheet != nil,
                                           targetSheetShown: other.window?.attachedSheet != nil, closing: tab.closing)
@@ -465,20 +466,25 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// from the tab menu), at `index` among its tabs (the end by default;
     /// kept out of or inside the pinned block as the tab is). The page keeps
     /// running, pinned and muted as it was; it becomes that window's front
-    /// tab and that window comes to the front. Moving a window's only tab
-    /// closes the emptied window, as in Chrome.
+    /// tab and that window comes to the front (`select: false`, for Merge
+    /// All Windows: it goes in behind the tab in front). Moving a window's
+    /// only tab closes the emptied window, as in Chrome.
     @discardableResult
-    func move(_ tab: Tab, to other: BrowserWindowController, at index: Int? = nil) -> Bool {
+    func move(_ tab: Tab, to other: BrowserWindowController, at index: Int? = nil, select: Bool = true) -> Bool {
         guard canMove(tab, to: other) else { NSSound.beep(); return false }
         let wasOnly = tabs.count == 1
         guard detach(tab, leavingEmpty: wasOnly) else { NSSound.beep(); return false }
         let at = TabReorder.insertionIndex(proposed: index ?? other.tabs.count, pinned: other.tabs.map(\.isPinned),
                                            isPinned: tab.isPinned)
         other.adopt(tab, at: at)
-        if other.window?.isMiniaturized == true { other.window?.deminiaturize(nil) }
-        other.window?.makeKeyAndOrderFront(nil)
-        other.select(tab)
-        other.announcePlace(of: tab)
+        if select {
+            if other.window?.isMiniaturized == true { other.window?.deminiaturize(nil) }
+            other.window?.makeKeyAndOrderFront(nil)
+            other.select(tab)
+            other.announcePlace(of: tab)
+        } else {
+            other.renderTabs()
+        }
         if wasOnly { window?.close() }
         return true
     }

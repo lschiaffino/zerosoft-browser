@@ -225,6 +225,17 @@ extension BrowserWindowController {
     }
 }
 
+/// A Move Tab to Window menu item's tab and window (weak: the menu may
+/// outlive either).
+final class TabMoveChoice: NSObject {
+    weak var tab: Tab?
+    weak var window: BrowserWindowController?
+    init(tab: Tab, window: BrowserWindowController) {
+        self.tab = tab
+        self.window = window
+    }
+}
+
 extension BrowserWindowController {
     /// Reload Tab, Duplicate Tab, Mute / Unmute Tab, Pin / Unpin Tab, Move Tab to New Window, Close Tab, Close Other Tabs, Close Tabs to
     /// the Right. Built when shown, so it always matches the strip.
@@ -243,6 +254,20 @@ extension BrowserWindowController {
         add(tab.audio.menuTitle, #selector(tabMenuToggleMute(_:)))
         add(tab.isPinned ? "Unpin Tab" : "Pin Tab", #selector(tabMenuTogglePin(_:)))
         add("Move Tab to New Window", #selector(tabMenuMoveToNewWindow(_:)), enabled: canMoveToNewWindow(tab))
+        // Move Tab to Window ▸ each other window it can go into (as in Chrome);
+        // greyed out when there is none.
+        let targets = windowsToMove(tab)
+        let into = menu.addItem(withTitle: "Move Tab to Window", action: nil, keyEquivalent: "")
+        let list = NSMenu(title: "Move Tab to Window")
+        list.autoenablesItems = false
+        for wc in targets {
+            let item = list.addItem(withTitle: TabReorder.windowMenuTitle(frontTitle: wc.current?.displayTitle ?? "", tabCount: wc.tabs.count),
+                                    action: #selector(tabMenuMoveToWindow(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = TabMoveChoice(tab: tab, window: wc)
+        }
+        into.submenu = list
+        into.isEnabled = !targets.isEmpty
         menu.addItem(.separator())
         add("Close Tab", #selector(tabMenuClose(_:)))
         let pinned = tabs.map(\.isPinned)
@@ -275,6 +300,49 @@ extension BrowserWindowController {
     @objc func tabMenuTogglePin(_ sender: Any?) {
         guard let tab = menuTab(sender) else { return }
         setPinned(tab, !tab.isPinned)
+    }
+
+    /// The other open windows this tab can move into, oldest first.
+    func windowsToMove(_ tab: Tab) -> [BrowserWindowController] {
+        guard let app = NSApp.delegate as? AppDelegate else { return [] }
+        return app.windows.filter { $0 !== self && !$0.tabs.isEmpty && canMove(tab, to: $0) }
+    }
+
+    /// Move Tab to Window ▸ a window: the live page moves to the end of its
+    /// strip (a pinned tab to the end of its pinned block) and is shown there.
+    @objc func tabMenuMoveToWindow(_ sender: Any?) {
+        guard let choice = (sender as? NSMenuItem)?.representedObject as? TabMoveChoice,
+              let tab = choice.tab, let to = choice.window, tabs.contains(where: { $0 === tab }) else { return }
+        move(tab, to: to)
+    }
+
+    /// Window ▸ Merge All Windows, as in Safari: every tab of the other
+    /// normal windows moves into this one, live, window by window in order
+    /// (pinned tabs into the pinned block); the emptied windows close. The
+    /// tab in front stays in front. Private windows keep their tabs (their
+    /// stores are their own), and so does a window showing a sheet.
+    var canMergeAllWindows: Bool {
+        guard mode.keepsWebsiteData, window?.attachedSheet == nil, let app = NSApp.delegate as? AppDelegate else { return false }
+        return app.windows.contains { other in other !== self && other.tabs.contains { other.canMove($0, to: self) } }
+    }
+
+    @objc func mergeAllWindows(_ sender: Any?) {
+        guard canMergeAllWindows, let app = NSApp.delegate as? AppDelegate else { NSSound.beep(); return }
+        let front = current
+        var merged = 0
+        for other in app.windows where other !== self {
+            // Its tab in front goes last: while it is there, no other tab
+            // is shown in its place (showing one would wake it, if asleep).
+            let order = other.tabs.filter { $0 !== other.current } + other.tabs.filter { $0 === other.current }
+            for tab in order where other.canMove(tab, to: self) {
+                if other.move(tab, to: self, select: false) { merged += 1 }
+            }
+        }
+        if let front, current !== front, tabs.contains(where: { $0 === front }) { select(front) }
+        guard merged > 0 else { return }
+        NSAccessibility.post(element: window ?? NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: "\(merged) \(merged == 1 ? "tab" : "tabs") merged, \(tabs.count) in this window",
+                                        .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 
     @objc func tabMenuMoveToNewWindow(_ sender: Any?) {

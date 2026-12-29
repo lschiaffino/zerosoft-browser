@@ -533,7 +533,66 @@ final class ReorderTest {
         guard let q = onStrip(pw, button: 0), let t = w2.tabs.last else { check(false, "the private window's strip"); return shootMoved() }
         check(w2.dropTarget(atScreen: q, for: t) == nil, "a normal tab can't go into a private window")
         pw.tabs.forEach { pw.close($0, remember: false) }
-        shootMoved()
+        moveToWindowMenu(w2)
+    }
+
+    // MARK: Move Tab to Window ▸, Window ▸ Merge All Windows
+
+    private func moveToWindowMenu(_ w2: BrowserWindowController) {
+        guard let app else { return shootMoved() }
+        let pw = BrowserWindowController(initialURL: nil, mode: .private)
+        let pa = pw.makeTab(selecting: false, restoring: Tab.Closed(index: 1, url: url(4), title: "Delta", state: nil))
+        app.show(pw)
+        guard let t = controller.tabs.last, let item = menu(t, "Move Tab to Window"), let list = item.submenu else {
+            check(false, "the tab menu has Move Tab to Window ▸"); return shootMoved()
+        }
+        let choices = list.items.compactMap { $0.representedObject as? TabMoveChoice }
+        let normals = app.windows.filter { $0 !== controller && !$0.isPrivate && !$0.tabs.isEmpty }
+        check(item.isEnabled && choices.count == normals.count && choices.contains { $0.window === w2 }
+              && !choices.contains { $0.window === pw || $0.window === controller },
+              "Move Tab to Window ▸ lists the other normal windows, not this one or a private one (\(list.items.map(\.title)))")
+        let w2Item = list.items.first { ($0.representedObject as? TabMoveChoice)?.window === w2 }
+        let expected = TabReorder.windowMenuTitle(frontTitle: w2.current?.displayTitle ?? "", tabCount: w2.tabs.count)
+        check(w2Item?.title == expected && expected.contains("other tabs"), "each by its front tab and tab count (\(w2Item?.title ?? "-"))")
+        check(menu(pa, "Move Tab to Window", in: pw)?.isEnabled == false, "greyed out in a private window")
+        let wv = t.liveWebView, count = w2.tabs.count
+        if let w2Item, let action = w2Item.action { NSApp.sendAction(action, to: w2Item.target, from: w2Item) }
+        check(w2.tabs.count == count + 1 && w2.tabs.last === t && w2.current === t && t.liveWebView === wv
+              && !controller.tabs.contains { $0 === t }, "choosing a window moves the live tab to the end of its strip, in front")
+        // Merge All Windows, from w2: one more normal window, its front tab
+        // first, a pinned tab and a sleeping one (restored, never shown).
+        let w4 = BrowserWindowController(initialURL: url(9))
+        let pinned = w4.makeTab(selecting: false, restoring: Tab.Closed(index: 1, url: url(10), title: "Juliett", state: nil, pinned: true))
+        let asleep = w4.makeTab(selecting: false, restoring: Tab.Closed(index: 2, url: url(11), title: "Kilo", state: nil))
+        if let front4 = w4.tabs.first(where: { !$0.isPinned && $0 !== asleep }) { w4.select(front4) }
+        app.show(w4)
+        check(asleep.liveWebView == nil && w4.current !== asleep && w4.tabs.last === asleep,
+              "the window to merge has a sleeping tab after its front one")
+        // Front tab of w2: not the one moved in last.
+        if let first = w2.tabs.first(where: { !$0.isPinned }) { w2.select(first) }
+        guard let merge = menuItem("Merge All Windows") else { check(false, "Window ▸ Merge All Windows"); return shootMoved() }
+        check(w2.validateMenuItem(merge) && !pw.validateMenuItem(merge), "Merge All Windows: enabled in a normal window, not in a private one")
+        let front = w2.current
+        let incoming = app.windows.filter { $0 !== w2 && !$0.isPrivate }.flatMap(\.tabs)
+        let before = w2.tabs.count
+        w2.mergeAllWindows(merge)
+        check(w2.tabs.count == before + incoming.count && incoming.allSatisfy { i in w2.tabs.contains { $0 === i } },
+              "every tab of the other normal windows comes in (\(incoming.count))")
+        check(w2.current === front && front !== w2.tabs.last, "the tab in front stays in front")
+        check(asleep.liveWebView == nil, "a sleeping tab moves asleep (it isn't shown on the way)")
+        check(w2.tabs.prefix { $0.isPinned }.contains { $0 === pinned } && w2.tabs.drop { $0.isPinned }.allSatisfy { !$0.isPinned },
+              "a pinned tab joins the pinned block, which stays whole")
+        check(pw.tabs.count == 2 && pw.tabs.contains { $0 === pa }, "the private window keeps its tabs")
+        after(0.3) { [self] in
+            let open = app.windows.filter { $0.window?.isVisible == true }
+            check(open.count == 2 && open.contains { $0 === w2 } && open.contains { $0 === pw },
+                  "the emptied windows close: this one and the private one are left (\(open.count))")
+            check(!w2.validateMenuItem(merge), "with no other normal window, Merge All Windows is greyed out")
+            shootWindow(w2, suffix: "-merged") { [self] in
+                pw.tabs.forEach { pw.close($0, remember: false) }
+                shootMoved()
+            }
+        }
     }
 
     private var into: BrowserWindowController?
