@@ -28,10 +28,11 @@ public enum FormResubmission {
 ///
 /// - The user's own ⌘R, Reload Tab, toolbar Reload, Back or Forward always
 ///   asks (unless a question is already up).
-/// - A resubmission the page started (`location.reload()`, `history.back()`)
-///   or a swipe (we can't tell them apart) asks at most once per page shown,
-///   and never again after the user said Cancel on that page: a page can't
-///   loop the sheet to wear the user down into "Send".
+/// - A resubmission the page started (`history.back()`; WebKit already turns
+///   its `location.reload()` into a GET) or a swipe (we can't tell them
+///   apart) asks at most once until the user next types an address, and
+///   never after a Cancel: a page can't loop the sheet (not even by sending
+///   a new form of its own and going back) to wear the user down into "Send".
 /// - Anything that can't be asked right now (another sheet up, tab not in
 ///   front, a question already waiting) is refused, never sent.
 public struct FormResubmissionGate: Sendable {
@@ -39,8 +40,8 @@ public struct FormResubmissionGate: Sendable {
 
     /// A question is on screen; its answer hasn't come back.
     public private(set) var asking = false
-    /// This page already had its one page-started question, or the user
-    /// said Cancel on it.
+    /// The page side already had its one question since the user last
+    /// typed an address, or the user said Cancel.
     public private(set) var pageQuiet = false
 
     public init() {}
@@ -61,6 +62,8 @@ public struct FormResubmissionGate: Sendable {
         if !send { pageQuiet = true }
     }
 
-    /// A new page committed: it gets its own single page-started question.
-    public mutating func pageChanged() { pageQuiet = false }
+    /// The user typed an address (a page can't do that): the page side
+    /// gets one question again. Not on other commits: a page can commit
+    /// pages of its own (script form posts) as often as it likes.
+    public mutating func userNavigated() { pageQuiet = false }
 }

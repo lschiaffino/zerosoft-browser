@@ -54,8 +54,19 @@ import Testing
         #expect(g.decide(userStarted: true, canAsk: true) == .ask)
         g.answered(send: false)
         #expect(g.decide(userStarted: false, canAsk: true) == .refuse)
-        g.pageChanged()
+        g.userNavigated()
         #expect(g.decide(userStarted: false, canAsk: true) == .ask)
+    }
+
+    @Test func pageCantLoopBySendingNewForms() {
+        // Page: posts a form of its own (commits a new page, no reset), goes
+        // back to a form result, asks; repeat. Only the first one asks.
+        var g = FormResubmissionGate()
+        var asked = 0
+        for _ in 0..<10 {
+            if g.decide(userStarted: false, canAsk: true) == .ask { asked += 1; g.answered(send: false) }
+        }
+        #expect(asked == 1)
     }
 
     @Test func userCancelSilencesThePage() {
@@ -65,11 +76,14 @@ import Testing
         #expect(g.decide(userStarted: false, canAsk: true) == .refuse)
     }
 
-    @Test func sendLeavesTheNextPageItsQuestion() {
+    @Test func pageQuestionUsedUpEvenAfterSend() {
         var g = FormResubmissionGate()
+        #expect(g.decide(userStarted: false, canAsk: true) == .ask)
+        g.answered(send: true)
+        #expect(g.decide(userStarted: false, canAsk: true) == .refuse)
         #expect(g.decide(userStarted: true, canAsk: true) == .ask)
         g.answered(send: true)
-        g.pageChanged() // the re-sent form's result commits
+        g.userNavigated()
         #expect(g.decide(userStarted: false, canAsk: true) == .ask)
     }
 }

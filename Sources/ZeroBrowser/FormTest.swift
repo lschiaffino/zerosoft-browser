@@ -94,7 +94,8 @@ final class FormTest {
                     pageReload()
                 }
             }
-            controller.window?.endSheet(sheet, returnCode: .alertFirstButtonReturn)
+            // The real button (not a return code): proves it is wired to sending.
+            if let b = alert?.buttons.first(where: { $0.title == "Send Again" }), sheet === alert?.window { b.performClick(nil) }
         }
     }
 
@@ -122,10 +123,12 @@ final class FormTest {
             tab?.liveWebView?.evaluateJavaScript("history.back(); 0")
             after(1.5) { [self] in
                 guard let s = sheet else {
-                    print("form-test: info history.back() showed the result from WebKit's cache")
+                    // WebKit kept the result in its back/forward cache: the
+                    // checks below would not run. Treated as a failure so the
+                    // suite can't pass without them.
                     count { [self] n in
-                        check(onResult && n == 3, "Back shows the result without sending it (got \(n))")
-                        closeWhileAsking()
+                        check(false, "the page's history.back() to a form result asks (it came from cache instead, POST count \(n))")
+                        finish()
                     }
                     return
                 }
@@ -143,7 +146,9 @@ final class FormTest {
                             if let s = sheet { press("\u{1b}", 53, s) }
                             after(0.8) { [self] in
                                 check(tab?.liveWebView?.url?.path == "/other.html", "Cancel on Back: still on the other page")
-                                closeWhileAsking()
+                                check(tab?.liveWebView?.backForwardList.currentItem?.url.path == "/other.html"
+                                      && tab?.liveWebView?.canGoBack == true, "the back/forward list still stands on the other page")
+                                pageLoop()
                             }
                         }
                     }
@@ -151,6 +156,68 @@ final class FormTest {
             }
         }
         tab?.liveWebView?.evaluateJavaScript("document.getElementById('other').click(); 0")
+    }
+
+    /// A page that sends a new form of its own and goes back again can't
+    /// bring the question back (its one question is used up).
+    private func pageLoop() {
+        waitLoad { [self] in
+            count { [self] n in
+                check(n == 4 && onResult, "the page posts a form of its own (POST \(n))")
+                waitLoad { [self] in
+                    tab?.liveWebView?.evaluateJavaScript("history.back(); 0")
+                    after(1.5) { [self] in
+                        check(sheet == nil && tab?.liveWebView?.url?.path == "/other.html",
+                              "its history.back() after that is refused without asking (no loop)")
+                        // Proof on the server: the Back cancels sent nothing.
+                        postInFront(to: path) { [self] n in
+                            check(n == 5 && onResult, "nothing re-sent by the refused Backs (next POST is number \(n))")
+                            navigateWhileAsking()
+                        }
+                    }
+                }
+                tab?.liveWebView?.evaluateJavaScript("document.getElementById('other').click(); 0")
+            }
+        }
+        tab?.liveWebView?.evaluateJavaScript(
+            "const f = document.createElement('form'); f.method = 'post'; f.action = '\(path)'; document.body.append(f); f.submit(); 0")
+    }
+
+    /// The page navigates away while the question is up: the question goes.
+    private func navigateWhileAsking() {
+        controller.reload(nil)
+        after(0.8) { [self] in
+            check(sheet != nil, "⌘R asks (before the page moves on)")
+            waitLoad { [self] in
+                after(0.3) { [self] in
+                    check(sheet == nil && tab?.pendingResubmit == nil, "the page's own navigation takes the question away")
+                    check(tab?.liveWebView?.url?.path == "/other.html", "the page went where it navigated")
+                    postInFront(to: path) { [self] n in
+                        check(n == 6, "nothing was re-sent (next POST is number \(n))")
+                        crashWhileAsking()
+                    }
+                }
+            }
+            tab?.liveWebView?.evaluateJavaScript("setTimeout(() => location.href = '/other.html', 0); 0")
+        }
+    }
+
+    /// The page's process dies while the question is up: the question goes
+    /// (the page it asked about is gone), the crash panel shows.
+    private func crashWhileAsking() {
+        controller.reload(nil)
+        after(0.8) { [self] in
+            guard let t = tab else { return finish() }
+            check(sheet != nil, "⌘R asks (before the page crashes)")
+            let pid = CrashTest.pid(t)
+            guard pid > 0 else { check(false, "the page's process id"); return finish() } // kill(0) would hit our own group
+            kill(pid, SIGKILL)
+            after(1.5) { [self] in
+                check(sheet == nil && t.pendingResubmit == nil && !t.resubmitGate.asking, "a crash takes the question away")
+                check(t.crashNotice != nil, "the crash panel shows instead (a form result is never reloaded by itself)")
+                closeWhileAsking()
+            }
+        }
     }
 
     /// A tab closed under the question: the sheet goes, nothing is sent,
@@ -168,7 +235,7 @@ final class FormTest {
                     controller.close(t)
                     after(0.8) { [self] in
                         check(sheet == nil, "closing the tab takes its question away")
-                        check(t.pendingResubmit == nil && !t.resubmitGate.asking, "WebKit got its answer (cancel)")
+                        check(t.pendingResubmit == nil && !t.resubmitGate.asking, "the waiting decision was answered (cancel)")
                         // A fresh POST to the same address counts 2: the
                         // reload under the closed question sent nothing.
                         controller.newTab(nil)

@@ -516,9 +516,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         dismissPageDialog(for: tab)
         // Its "send the form again?" question goes with it (the page can
         // close its own tab while the sheet is up); the answer is cancel.
-        if tab.pendingResubmit != nil, let alert = resubmitAlertForTest, let window, window.attachedSheet === alert.window {
-            window.endSheet(alert.window, returnCode: .cancel)
-        }
+        dismissResubmitQuestion(for: tab)
         tab.closeOutDialogs(otherTabPIDs: otherTabPIDs(excluding: tab))
         tab.liveWebView?.removeFromSuperview()
         tabs.remove(at: i)
@@ -676,13 +674,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     @objc func goBack(_ sender: Any?) {
         guard let tab = current else { return }
         tab.flushSuppressedDialogs()
-        tab.userReloadOrHistory = tab.webView.canGoBack
+        tab.userResend = tab.webView.canGoBack ? .init(kind: .history) : nil
         tab.webView.goBack()
     }
     @objc func goForward(_ sender: Any?) {
         guard let tab = current else { return }
         tab.flushSuppressedDialogs()
-        tab.userReloadOrHistory = tab.webView.canGoForward
+        tab.userResend = tab.webView.canGoForward ? .init(kind: .history) : nil
         tab.webView.goForward()
     }
     @objc func reload(_ sender: Any?) {
@@ -707,7 +705,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             wv.stopLoading()
         } else {
             // A form result asks before its form goes again (decidePolicyFor).
-            tab.userReloadOrHistory = true
+            tab.userResend = .init(kind: .reload)
             wv.reload()
         }
     }
@@ -992,8 +990,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
            let tab = tabs.first(where: { $0.liveWebView === webView }) {
             tab.pendingHTTPPrompt = nil // a newer navigation supersedes a queued question
             let request = navigationAction.request
-            let userResend = tab.userReloadOrHistory
-            tab.userReloadOrHistory = false
+            let userResend = tab.userResend?.matches(navigationAction.navigationType) ?? false
+            tab.userResend = nil
             // Sending a form again (reload, back/forward to a POST result)
             // waits for the user's "Send"; then this decision runs again.
             if tab.resubmitApproved {
@@ -1158,6 +1156,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         tab.visitNavigation = (navigation, (pending?.countable ?? false) || typed, pending?.post ?? false, typed)
         tab.pendingURL = webView.url
         dismissPageDialog(for: tab) // the page is leaving
+        dismissResubmitQuestion(for: tab) // another load started: the question no longer applies
         tab.pendingVisit = nil
     }
 
@@ -1184,6 +1183,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         // Only an address the user typed resets the dialog count and silence.
         if let typed = tab.typedLoad, typed === navigation {
             tab.dialogGate.userNavigated()
+            tab.resubmitGate.userNavigated()
             tab.media.userNavigated()
             tab.crashRecovery.reset()
             tab.typedLoad = nil
@@ -1250,6 +1250,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// the crash panel (crashed again, or a form result).
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard let tab = tabs.first(where: { $0.liveWebView === webView }) else { return }
+        dismissResubmitQuestion(for: tab) // the page it asked about is gone
         tab.unresponsive.becameResponsive()
         // The user stopped it (hung page): a panel, never an automatic reload,
         // however late this report comes — even after the panel's Reload
@@ -1427,6 +1428,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         // NSAlert assigns key equivalents while laying out: Return is Cancel.
         again.keyEquivalent = ""
         cancel.keyEquivalent = "\r"
+    }
+
+    /// Takes a tab's re-send question away (tab closing, another load
+    /// started, its page crashed): the answer is "don't send".
+    func dismissResubmitQuestion(for tab: Tab) {
+        guard tab.pendingResubmit != nil else { return }
+        if let alert = resubmitAlertForTest, let window, window.attachedSheet === alert.window {
+            window.endSheet(alert.window, returnCode: .cancel) // its handler cancels
+        }
+        tab.cancelPendingResubmit() // if the sheet's handler hasn't run (yet)
     }
 
     /// Test aid (--form-test): the re-send question on screen, if any.

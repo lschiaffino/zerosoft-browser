@@ -267,8 +267,7 @@ final class Tab: NSObject {
         crashNotice = nil
         reloadOnSelect = false
         popupGate.pageChanged()
-        resubmitGate.pageChanged()
-        userReloadOrHistory = false
+        userResend = nil
         pageGeneration += 1
         // The new page's process answers (it may be a new process, from which
         // WebKit never reports "responsive again" for the old hang).
@@ -316,7 +315,22 @@ final class Tab: NSObject {
     var resubmitGate = FormResubmissionGate()
     /// Set by our own Reload/Back/Forward commands, used up by the next
     /// main-frame policy decision: a re-send it triggers is the user's.
-    var userReloadOrHistory = false
+    var userResend: UserResend?
+    struct UserResend {
+        enum Kind { case reload, history }
+        let kind: Kind
+        let at = ProcessInfo.processInfo.systemUptime
+        /// Only for the kind of navigation the command starts, and only
+        /// shortly after it: a Back that never reached the policy (same-
+        /// document entry) can't vouch for a page's later history.back().
+        func matches(_ type: WKNavigationType) -> Bool {
+            guard ProcessInfo.processInfo.systemUptime - at < 2 else { return false }
+            switch kind {
+            case .reload: return type == .reload || type == .formResubmitted
+            case .history: return type == .backForward || type == .formResubmitted
+            }
+        }
+    }
     /// The user said "Send": the decision being re-run lets the form go.
     var resubmitApproved = false
     /// WebKit's answer for a re-send waiting on the question. WebKit
