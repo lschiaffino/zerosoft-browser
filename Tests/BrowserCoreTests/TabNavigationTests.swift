@@ -1,6 +1,41 @@
 import Testing
 @testable import BrowserCore
 
+@Suite struct TabClosingTests {
+    @Test func othersAndToTheRight() {
+        #expect(TabClosing.others(keeping: 2, count: 5) == [4, 3, 1, 0])
+        #expect(TabClosing.others(keeping: 0, count: 3) == [2, 1])
+        #expect(TabClosing.others(keeping: 2, count: 3) == [1, 0])
+        #expect(TabClosing.others(keeping: 0, count: 1) == [])
+        #expect(TabClosing.others(keeping: 5, count: 3) == [], "a tab that is gone keeps nothing and closes nothing")
+        #expect(TabClosing.toTheRight(of: 1, count: 4) == [3, 2])
+        #expect(TabClosing.toTheRight(of: 3, count: 4) == [])
+        #expect(TabClosing.toTheRight(of: -1, count: 4) == [])
+    }
+
+    /// Closing in that order and reopening newest first puts every tab back
+    /// in its place (each closed index is its place at the time).
+    @Test func reopeningRestoresTheOrder() {
+        for count in 1...7 {
+            for keep in 0..<count {
+                for plan in [TabClosing.others(keeping: keep, count: count), TabClosing.toTheRight(of: keep, count: count)] {
+                    var strip = Array(0..<count)
+                    var stack = ClosedTabStack<(index: Int, tab: Int)>(limit: 20)
+                    for i in plan { stack.push((i, strip.remove(at: i))) }
+                    #expect(strip.contains(keep))
+                    while let e = stack.pop() { strip.insert(e.tab, at: min(e.index, strip.count)) }
+                    #expect(strip == Array(0..<count), "count \(count) keep \(keep)")
+                }
+            }
+        }
+    }
+
+    @Test func confirmsOnlyBeyondWhatCanBeReopened() {
+        #expect(!TabClosing.needsConfirmation(closing: 20, reopenable: 20))
+        #expect(TabClosing.needsConfirmation(closing: 21, reopenable: 20))
+    }
+}
+
 @Suite struct TabNavigationTests {
     @Test func digitsSelectTabsAndNineIsLast() {
         #expect(TabNavigation.index(forDigit: 1, count: 3) == 0)

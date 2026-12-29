@@ -94,6 +94,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// What the user typed, without the inline completion after it.
     private(set) var typedPrefix = ""
     private var closedTabs = ClosedTabStack<Tab.Closed>()
+    /// How many closed tabs ⌘⇧T can bring back.
+    var reopenableLimit: Int { closedTabs.limit }
+    /// "Close N tabs?" while it is up (tests).
+    var closeTabsAlert: NSAlert?
     /// Find in page (⌘F): bar under the toolbar, native highlights over the page.
     let findBar = FindBar()
     let findOverlay = FindOverlay()
@@ -440,7 +444,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     private func renderTabs() {
         tabStrip.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for (i, tab) in tabs.enumerated() {
-            let b = NSButton(title: String(tab.displayTitle.prefix(28)), target: self, action: #selector(tabClicked(_:)))
+            let b = TabButton(title: String(tab.displayTitle.prefix(28)), target: self, action: #selector(tabClicked(_:)))
+            b.tab = tab
+            b.controller = self
             b.tag = i
             b.bezelStyle = .recessed
             b.setButtonType(.pushOnPushOff)

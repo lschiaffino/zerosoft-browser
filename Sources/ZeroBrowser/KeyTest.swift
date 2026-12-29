@@ -35,6 +35,10 @@ final class KeyTest {
         Step(name: "cmd-w", chars: "w", keyCode: 13, mods: .command, expect: (1, 3)),
         Step(name: "cmd-shift-t (reopen, same place)", chars: "T", keyCode: 17, mods: [.command, .shift], expect: (1, 4)),
         Step(name: "cmd-3 on AZERTY (types \")", chars: "\"", keyCode: 20, mods: .command, expect: (2, 4)),
+        Step(name: "cmd-opt-w (close other tabs)", chars: "w", keyCode: 13, mods: [.command, .option], expect: (0, 1)),
+        Step(name: "cmd-shift-t (first tab back first)", chars: "T", keyCode: 17, mods: [.command, .shift], expect: (0, 2)),
+        Step(name: "cmd-shift-t (second tab, its place)", chars: "T", keyCode: 17, mods: [.command, .shift], expect: (1, 3)),
+        Step(name: "cmd-shift-t (last tab, its place)", chars: "T", keyCode: 17, mods: [.command, .shift], expect: (3, 4)),
     ]
 
     func run() {
@@ -49,7 +53,7 @@ final class KeyTest {
     private func index() -> Int { controller.tabs.firstIndex { $0 === controller.current } ?? -1 }
 
     private func step(_ i: Int) {
-        guard i < steps.count else { return finish() }
+        guard i < steps.count else { return tabMenu() }
         let s = steps[i]
         if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: s.mods, timestamp: ProcessInfo.processInfo.systemUptime,
                                     windowNumber: controller.window?.windowNumber ?? 0, context: nil,
@@ -92,6 +96,80 @@ final class KeyTest {
             if key == event.charactersIgnoringModifiers, itemMods == mods { return item }
         }
         return nil
+    }
+
+    private func check(_ ok: Bool, _ what: String) {
+        if !ok { failures += 1 }
+        print("keytest: \(ok ? "PASS" : "FAIL") \(what)")
+    }
+
+    private func titles(_ menu: NSMenu?) -> [String] { menu?.items.filter { !$0.isSeparatorItem }.map(\.title) ?? [] }
+
+    private func choose(_ title: String, on index: Int) {
+        let b = controller.tabButtonsForTest[index] as? TabButton
+        guard let menu = b?.menu(for: NSEvent()), let item = menu.items.first(where: { $0.title == title }), item.isEnabled,
+              let action = item.action else { return check(false, "\(title) on tab \(index + 1) is in its menu and enabled") }
+        NSApp.sendAction(action, to: item.target, from: item)
+    }
+
+    /// The tab strip's right-click menu: Duplicate, Close Tabs to the Right,
+    /// Close Other Tabs (asks first past what ⌘⇧T can bring back).
+    private func tabMenu() {
+        let buttons = controller.tabButtonsForTest
+        let menu = (buttons[1] as? TabButton)?.menu(for: NSEvent())
+        check(titles(menu) == ["Reload Tab", "Duplicate Tab", "Close Tab", "Close Other Tabs", "Close Tabs to the Right"],
+              "a tab's right-click menu: \(titles(menu))")
+        let last = (buttons.last as? TabButton)?.menu(for: NSEvent())
+        check(last?.items.first { $0.title == "Close Tabs to the Right" }?.isEnabled == false, "Close Tabs to the Right is greyed out on the last tab")
+        // The loaded page (the URL tab) if there is one.
+        let at = controller.tabs.firstIndex { $0.url?.scheme == "http" } ?? 1
+        let source = controller.tabs[at]
+        let hadBack = source.liveWebView?.canGoBack ?? false
+        choose("Duplicate Tab", on: at)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [self] in
+            let i = controller.tabs.firstIndex { $0 === controller.current } ?? -1
+            let copy = controller.current
+            check(controller.tabs.count == 5 && i == at + 1 && copy !== source, "Duplicate Tab opens a copy right after it, shown (tab \(i + 1)/\(controller.tabs.count))")
+            check(copy?.displayTitle == source.displayTitle && copy?.url == source.url,
+                  "the copy is the same page (\(copy?.displayTitle ?? "-") at \(copy?.url?.absoluteString ?? "-"))")
+            check((copy?.liveWebView?.canGoBack ?? false) == hadBack, "with the same back list (can go back: \(hadBack))")
+            choose("Close Tabs to the Right", on: 0)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
+                check(controller.tabs.count == 1 && controller.current === controller.tabs.first, "Close Tabs to the Right of the first tab leaves it alone, shown")
+                closeMany()
+            }
+        }
+    }
+
+    private func closeMany() {
+        // 22 sleeping tabs (no page loads): more than ⌘⇧T keeps.
+        for n in 0..<22 {
+            controller.makeTab(selecting: false, restoring: Tab.Closed(index: n + 1, url: URL(string: "http://127.0.0.1:9/t\(n)"), title: "T\(n)", state: nil))
+        }
+        controller.closeOtherTabs(nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [self] in
+            let alert = controller.closeTabsAlert
+            check(alert != nil && controller.tabs.count == 23, "closing 22 tabs asks first: \(alert?.messageText ?? "no alert")")
+            check(alert?.buttons.last?.keyEquivalent == "\r", "Return is Cancel")
+            let shot = URL(fileURLWithPath: output.deletingPathExtension().path + "-confirm.png")
+            SelfTest.writeWindowPNG(of: controller, to: shot) { [self] _ in
+                alert?.buttons.last?.performClick(nil)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
+                    check(controller.tabs.count == 23 && controller.closeTabsAlert == nil, "Cancel closes nothing")
+                    controller.closeOtherTabs(nil)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [self] in
+                        controller.closeTabsAlert?.buttons.first?.performClick(nil)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
+                            check(controller.tabs.count == 1, "Close Tabs closes them (\(controller.tabs.count) left)")
+                            controller.reopenClosedTab(nil)
+                            check(controller.tabs.count == 2 && controller.current?.displayTitle == "T0", "⌘⇧T brings back the nearest one first (\(controller.current?.displayTitle ?? "-"))")
+                            if let t0 = controller.current { controller.close(t0, remember: false) }
+                            finish()
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private func finish() {
