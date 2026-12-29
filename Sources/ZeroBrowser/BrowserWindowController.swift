@@ -149,7 +149,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         suggestions.onPick = { [weak self] row in self?.pick(row) }
         if let restoring, !restoring.tabs.isEmpty {
             for (i, entry) in restoring.tabs.enumerated() {
-                makeTab(selecting: false, restoring: Tab.Closed(index: i, url: URL(string: entry.url), title: entry.title, state: nil))
+                makeTab(selecting: false, restoring: Tab.Closed(index: i, url: URL(string: entry.url), title: entry.title, state: nil,
+                                                                pinned: entry.pinned == true))
             }
             select(tabs[min(max(0, restoring.selected), tabs.count - 1)])
         } else if let initialHTML { addTab(html: initialHTML) } else { addTab(url: initialURL) }
@@ -159,7 +160,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     func sessionWindow() -> SessionSnapshot.Window {
         let selected = tabs.firstIndex { $0 === current } ?? 0
         // A POST result reloaded as a GET could repeat an action: not kept.
-        return SessionSnapshot.window(tabs: tabs.map { ($0.showsStartPage || $0.lastNavigationWasPost ? nil : $0.url, $0.title) },
+        return SessionSnapshot.window(tabs: tabs.map { ($0.showsStartPage || $0.lastNavigationWasPost ? nil : $0.url, $0.title, $0.isPinned) },
                                       selected: selected)
     }
 
@@ -393,9 +394,21 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             self.findOverlay.current = view(current)
             self.findOverlay.others = view(others)
         }
-        if let index { tabs.insert(tab, at: min(max(0, index), tabs.count)) } else { tabs.append(tab) }
+        // Never inside the pinned block (a pinned tab: never after it).
+        tabs.insert(tab, at: TabPinning.insertionIndex(requested: index, isPinned: tab.isPinned, pinned: tabs.map(\.isPinned)))
         if selecting { select(tab) }
         return tab
+    }
+
+    /// Pins a tab (to the end of the pinned block) or unpins it (to the
+    /// start of the other tabs).
+    func setPinned(_ tab: Tab, _ pinned: Bool) {
+        guard let i = tabs.firstIndex(where: { $0 === tab }), tab.isPinned != pinned else { return }
+        let dest = TabPinning.destination(togglingPinOf: i, pinned: tabs.map(\.isPinned))
+        tabs.remove(at: i)
+        tab.isPinned = pinned
+        tabs.insert(tab, at: dest)
+        renderTabs()
     }
 
     func select(_ tab: Tab) {
@@ -462,7 +475,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     private func renderTabs() {
         tabStrip.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for (i, tab) in tabs.enumerated() {
-            let b = TabButton(title: String(tab.displayTitle.prefix(28)), target: self, action: #selector(tabClicked(_:)))
+            // A pinned tab is compact: one letter, the full title in its tooltip.
+            let label = tab.isPinned ? TabPinning.label(title: tab.displayTitle, host: tab.url?.host) : String(tab.displayTitle.prefix(28))
+            let b = TabButton(title: label, target: self, action: #selector(tabClicked(_:)))
             b.tab = tab
             b.controller = self
             b.tag = i
@@ -472,6 +487,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             b.font = .systemFont(ofSize: 12, weight: tab === current ? .semibold : .regular)
             b.lineBreakMode = .byTruncatingTail
             b.toolTip = tab.url?.absoluteString
+            if tab.isPinned {
+                b.toolTip = tab.displayTitle + (b.toolTip.map { "\n" + $0 } ?? "")
+                b.setAccessibilityLabel("\(tab.displayTitle), pinned")
+                let w = b.widthAnchor.constraint(greaterThanOrEqualToConstant: 36)
+                w.priority = .defaultHigh // a full strip may squeeze it
+                w.isActive = true
+            }
             if tab.isSuspended {
                 // Dimmed title: the tab sleeps and reloads when clicked.
                 b.attributedTitle = NSAttributedString(string: b.title, attributes: [

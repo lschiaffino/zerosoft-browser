@@ -14,7 +14,7 @@ final class TabButton: NSButton {
 }
 
 extension BrowserWindowController {
-    /// Reload Tab, Duplicate Tab, Mute / Unmute Tab, Close Tab, Close Other Tabs, Close Tabs to
+    /// Reload Tab, Duplicate Tab, Mute / Unmute Tab, Pin / Unpin Tab, Close Tab, Close Other Tabs, Close Tabs to
     /// the Right. Built when shown, so it always matches the strip.
     func tabMenu(for tab: Tab) -> NSMenu {
         let menu = NSMenu(title: "Tab")
@@ -29,10 +29,12 @@ extension BrowserWindowController {
         add("Reload Tab", #selector(tabMenuReload(_:)))
         add("Duplicate Tab", #selector(tabMenuDuplicate(_:)))
         add(tab.audio.menuTitle, #selector(tabMenuToggleMute(_:)))
+        add(tab.isPinned ? "Unpin Tab" : "Pin Tab", #selector(tabMenuTogglePin(_:)))
         menu.addItem(.separator())
         add("Close Tab", #selector(tabMenuClose(_:)))
-        add("Close Other Tabs", #selector(tabMenuCloseOthers(_:)), enabled: tabs.count > 1)
-        add("Close Tabs to the Right", #selector(tabMenuCloseRight(_:)), enabled: i < tabs.count - 1)
+        let pinned = tabs.map(\.isPinned)
+        add("Close Other Tabs", #selector(tabMenuCloseOthers(_:)), enabled: !TabPinning.others(keeping: i, pinned: pinned).isEmpty)
+        add("Close Tabs to the Right", #selector(tabMenuCloseRight(_:)), enabled: !TabPinning.toTheRight(of: i, pinned: pinned).isEmpty)
         return menu
     }
 
@@ -57,6 +59,11 @@ extension BrowserWindowController {
         reload(nil)
     }
 
+    @objc func tabMenuTogglePin(_ sender: Any?) {
+        guard let tab = menuTab(sender) else { return }
+        setPinned(tab, !tab.isPinned)
+    }
+
     @objc func tabMenuDuplicate(_ sender: Any?) {
         guard let tab = menuTab(sender) else { return }
         duplicate(tab)
@@ -74,7 +81,7 @@ extension BrowserWindowController {
 
     @objc func tabMenuCloseRight(_ sender: Any?) {
         guard let tab = menuTab(sender), let i = tabs.firstIndex(where: { $0 === tab }) else { return }
-        let doomed = TabClosing.toTheRight(of: i, count: tabs.count).map { tabs[$0] }
+        let doomed = TabPinning.toTheRight(of: i, pinned: tabs.map(\.isPinned)).map { tabs[$0] }
         // The tab in front stays in front unless it is one of those closing.
         let show = current.flatMap { cur in doomed.contains { $0 === cur } ? nil : cur } ?? tab
         closeTabs(doomed, showing: show)
@@ -88,7 +95,7 @@ extension BrowserWindowController {
 
     func closeOtherTabs(keeping tab: Tab) {
         guard let i = tabs.firstIndex(where: { $0 === tab }) else { return }
-        let others = TabClosing.others(keeping: i, count: tabs.count)
+        let others = TabPinning.others(keeping: i, pinned: tabs.map(\.isPinned))
         guard !others.isEmpty else { NSSound.beep(); return }
         closeTabs(others.map { tabs[$0] }, showing: tab)
     }
@@ -99,7 +106,10 @@ extension BrowserWindowController {
     /// sent again.
     func duplicate(_ tab: Tab) {
         guard let i = tabs.firstIndex(where: { $0 === tab }) else { return }
-        select(makeTab(selecting: false, at: i + 1, restoring: tab.closedSnapshot(index: i + 1)))
+        // The copy is a normal tab (after the pinned block when the original is pinned).
+        var copy = tab.closedSnapshot(index: i + 1)
+        copy.pinned = false
+        select(makeTab(selecting: false, at: i + 1, restoring: copy))
     }
 
     /// Closes `doomed` (in the order given) after showing `keep`, so the

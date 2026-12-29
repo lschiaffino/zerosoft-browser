@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-29 | Pinned tabs (a flag per tab; insert index clamped). First 1-tab run 281 ms startup, rerun of 5: 261 (noise) | 79.2 | 202.8 | n/a | 261 (5-tab runs: 262) | 696 |
 | 2026-12-29 | Tab sound: speaker mark and per-tab mute (one KVO observer per web view; mute applied only when set) | 79.6 | 203.5 | n/a | 257 (5-tab runs: 263) | 690 |
 | 2026-12-29 | window.print() from a page (nothing on the load path) | 79.6 | 203.3 | n/a | 268 | 764 |
 | 2026-12-29 | Standard menu items (Stop, Reload From Origin, Close Window…): menu only | 78.9 | 202.5 | n/a | 257 | 693 |

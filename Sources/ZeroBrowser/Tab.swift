@@ -180,6 +180,10 @@ final class Tab: NSObject {
     /// Cleared by a new page or web view; ignored for a device WebKit
     /// reports not in use.
     var capturePausedByUser: Set<MediaDevice> = []
+    /// Pinned: in the compact block at the left of the strip, kept by Close
+    /// Other Tabs and Close Tabs to the Right, saved in the session. Set
+    /// through `BrowserWindowController.setPinned`, which moves the tab.
+    var isPinned = false
 
     // Kept while suspended.
     private var savedState: Any?
@@ -201,6 +205,7 @@ final class Tab: NSObject {
             savedTitle = restoring.title
             savedState = restoring.state
             isMuted = restoring.muted
+            isPinned = restoring.pinned
         } else {
             liveWebView = makeWebView()
         }
@@ -442,7 +447,7 @@ final class Tab: NSObject {
         func live(_ t: Tab) -> Bool { t.liveWebView != nil && (t.linkedUntil.map { $0 > now } ?? false) }
         let linked = popups.allObjects.contains(where: live) || (live(self) && opener?.liveWebView != nil)
         return TabActivity(id: id, isCurrent: isCurrent, isSuspended: wv == nil,
-                           isLoading: wv?.isLoading ?? false, isPlayingMedia: capturing || linked, isPostResult: lastNavigationWasPost,
+                           isLoading: wv?.isLoading ?? false, isPlayingMedia: capturing || linked, isPinned: isPinned, isPostResult: lastNavigationWasPost,
                            lastActive: lastActive)
     }
 
@@ -506,6 +511,8 @@ final class Tab: NSObject {
         let state: Any?
         /// Muted tabs come back muted (Reopen Closed Tab, Duplicate Tab).
         var muted = false
+        /// Pinned tabs come back pinned (Reopen Closed Tab, session restore).
+        var pinned = false
     }
 
     /// Captures this tab for "Reopen Closed Tab" (kept in memory only).
@@ -514,10 +521,10 @@ final class Tab: NSObject {
         // only the URL. `committedWasPost` covers the page still on screen
         // while a newer load hasn't committed (`lastNavigationWasPost` has
         // already flipped then).
-        if lastNavigationWasPost || committedWasPost { return Closed(index: index, url: url, title: displayTitle, state: nil, muted: isMuted) }
+        if lastNavigationWasPost || committedWasPost { return Closed(index: index, url: url, title: displayTitle, state: nil, muted: isMuted, pinned: isPinned) }
         // url/title fall back to the crashed page's when WebKit forgot them.
-        if let wv = liveWebView { return Closed(index: index, url: url, title: title, state: wv.interactionState, muted: isMuted) }
-        return Closed(index: index, url: savedURL, title: savedTitle, state: savedState, muted: isMuted)
+        if let wv = liveWebView { return Closed(index: index, url: url, title: title, state: wv.interactionState, muted: isMuted, pinned: isPinned) }
+        return Closed(index: index, url: savedURL, title: savedTitle, state: savedState, muted: isMuted, pinned: isPinned)
     }
 
     @discardableResult
