@@ -31,7 +31,7 @@ enum StartPage {
           \(privateNote)
           <h2>Built in</h2>
           <ul>
-            <li>Tracker and ad blocking: \(rules) starter rules compiled into WebKit</li>
+            <li>Tracker and ad blocking: \(rules) rules (starter list and EasyPrivacy) compiled into WebKit</li>
             <li>Private search by default (DuckDuckGo)</li>
             <li>Agent sidebar (⌘E): reads a sanitized snapshot of this tab</li>
           </ul>

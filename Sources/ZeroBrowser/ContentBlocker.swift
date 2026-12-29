@@ -25,10 +25,33 @@ final class ContentBlocker {
         return WKContentRuleListStore(url: dir) ?? .default()
     }()
 
+    /// Lists converted from Adblock Plus syntax (`FilterList`), bundled as
+    /// text with their license header. Compiled once per file content and
+    /// converter version, then looked up from WebKit's store on later launches.
+    static let filterLists = ["easyprivacy"]
+    /// Prefix of the compiled filter lists' identifiers in the store.
+    static let filterPrefix = "zerosoft-filter-"
+    /// A list that didn't compile is not tried again on every launch (each
+    /// try holds the first pages); a new list or converter gets a new try.
+    static let failedKey = "contentBlocker.failedFilterLists"
+    /// A failure is remembered for this macOS build only: a WebKit update
+    /// gets a new try.
+    static func failureKey(_ identifier: String) -> String {
+        identifier + " " + ProcessInfo.processInfo.operatingSystemVersionString
+    }
+    private(set) var filterRuleLists: [WKContentRuleList] = []
+    /// Rules per filter list, and how many filters each one skipped (only
+    /// known when it was converted in this launch).
+    private(set) var filterInfo: [String: (rules: Int, skipped: Int?)] = [:]
+    private var remaining = 0
+
     func prepare() {
+        remaining = 1 + Self.filterLists.count
+        for name in Self.filterLists { prepareFilterList(name) }
         guard let url = AppResources.url(forResource: "blocklist", withExtension: "json"),
               let json = try? String(contentsOf: url, encoding: .utf8) else {
-            lastError = "blocklist.json missing"; return
+            lastError = "blocklist.json missing"; NSLog("content blocker: blocklist.json missing")
+            return listDone()
         }
         var source = json
         var identifier = "zerosoft-starter-v1"
@@ -42,21 +65,107 @@ final class ContentBlocker {
             guard let self else { return }
             if let error { self.lastError = error.localizedDescription; NSLog("content blocker: \(error)") }
             self.ruleList = list
-            self.finished = true
-            print("content blocker: \(list != nil ? "ready" : "failed"), \(self.ruleCount) rules")
-            for (controller, then) in self.pending {
-                if let list { controller.add(list) }
-                then()
-            }
-            self.pending.removeAll()
+            self.listDone()
         }
+    }
+
+    /// Looks the compiled list up by the file's digest; converts and
+    /// compiles it (off the main thread) only when it isn't in the store
+    /// yet, then drops older versions of it.
+    private func prepareFilterList(_ name: String) {
+        guard let url = AppResources.url(forResource: name, withExtension: "txt") else {
+            NSLog("content blocker: \(name).txt missing"); return listDone()
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let data = (try? Data(contentsOf: url)) ?? Data()
+            let identifier = FilterList.storeBase(prefix: Self.filterPrefix, name: name, version: FilterList.digest(data))
+            DispatchQueue.main.async {
+                let failed = UserDefaults.standard.stringArray(forKey: Self.failedKey) ?? []
+                if data.isEmpty || failed.contains(Self.failureKey(identifier)) {
+                    NSLog("content blocker: \(name) skipped (\(data.isEmpty ? "unreadable" : "failed to compile before"))")
+                    return self.listDone()
+                }
+                self.store.getAvailableContentRuleListIdentifiers { ids in
+                    guard let found = ids?.first(where: { FilterList.ruleCount($0, base: identifier) != nil }) else {
+                        return self.convertAndCompile(name, data: data, identifier: identifier)
+                    }
+                    self.store.lookUpContentRuleList(forIdentifier: found) { cached, _ in
+                        guard let cached else { return self.convertAndCompile(name, data: data, identifier: identifier) }
+                        self.filterRuleLists.append(cached)
+                        self.filterInfo[name] = (FilterList.ruleCount(found, base: identifier) ?? 0, nil)
+                        self.listDone()
+                    }
+                }
+            }
+        }
+    }
+
+    private func convertAndCompile(_ name: String, data: Data, identifier: String) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = FilterList.convert(String(decoding: data, as: UTF8.self))
+            let json = result.json()
+            let count = result.rules.count
+            DispatchQueue.main.async {
+                guard let json, count > 0 else {
+                    NSLog("content blocker: \(name) converted to nothing"); return self.listDone()
+                }
+                // The rule count rides in the identifier, so a cached list
+                // says how big it is without being read.
+                let id = FilterList.storeIdentifier(base: identifier, ruleCount: count)
+                let started = Date()
+                self.store.compileContentRuleList(forIdentifier: id, encodedContentRuleList: json) { list, error in
+                    if let list {
+                        self.filterRuleLists.append(list)
+                        self.filterInfo[name] = (count, result.skipped)
+                        print("content blocker: \(name) compiled, \(count) rules (\(result.skipped) filters skipped) in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
+                        self.removeStale(name: name, keeping: id)
+                    } else {
+                        NSLog("content blocker \(name): \(error?.localizedDescription ?? "no list")")
+                        let failed = UserDefaults.standard.stringArray(forKey: Self.failedKey) ?? []
+                        UserDefaults.standard.set(Array((failed + [Self.failureKey(identifier)]).suffix(8)), forKey: Self.failedKey)
+                    }
+                    self.listDone()
+                }
+            }
+        }
+    }
+
+    /// Older compiled versions of a filter list (the list or the converter changed).
+    private func removeStale(name: String, keeping id: String) {
+        let prefix = Self.filterPrefix + name + "-v"
+        store.getAvailableContentRuleListIdentifiers { [weak self] ids in
+            for old in ids ?? [] where old.hasPrefix(prefix) && old != id {
+                self?.store.removeContentRuleList(forIdentifier: old) { _ in }
+            }
+        }
+    }
+
+    private func listDone() {
+        remaining -= 1
+        guard remaining == 0 else { return }
+        finished = true
+        let lists = allLists
+        print("content blocker: \(ruleList != nil ? "ready" : "failed"), \(totalRuleCount) rules")
+        for (controller, then) in pending {
+            for list in lists { controller.add(list) }
+            then()
+        }
+        pending.removeAll()
+    }
+
+    /// The starter list (with the test rules in a test run) and the filter lists.
+    var allLists: [WKContentRuleList] { (ruleList.map { [$0] } ?? []) + filterRuleLists }
+
+    /// Rules in every list that compiled.
+    var totalRuleCount: Int {
+        (ruleList == nil ? 0 : ruleCount) + filterInfo.values.map(\.rules).reduce(0, +)
     }
 
     /// Adds the rules, then calls `then` — first loads wait for the rules so
     /// nothing slips through while they compile.
     func attach(to controller: WKUserContentController, then: @escaping () -> Void) {
         if finished {
-            if let ruleList { controller.add(ruleList) }
+            for list in allLists { controller.add(list) }
             then()
         } else {
             pending.append((controller, then))
@@ -124,7 +233,7 @@ extension BrowserWindowController {
     /// ("shield 3"), "shield off" where the user turned it off (or the rules
     /// never compiled), nothing on the start page.
     func syncShieldLabel() {
-        guard ContentBlocker.shared.ruleList != nil else {
+        guard !ContentBlocker.shared.allLists.isEmpty else {
             // Still compiling: nothing to say yet (the first load waits for it).
             shieldLabel.stringValue = ContentBlocker.shared.isReady ? "shield off" : ""
             shieldLabel.toolTip = ContentBlocker.shared.isReady ? "Built-in blocking is unavailable: its rules didn't compile." : nil
@@ -144,7 +253,7 @@ extension BrowserWindowController {
     /// What the popover shows about blocking on the tab's page; nil when the
     /// page has no site to turn it off for, or the rules never compiled.
     func blockingInfo(for tab: Tab) -> SiteInfo.Blocking? {
-        guard ContentBlocker.shared.ruleList != nil, Self.canTurnOffBlocking,
+        guard !ContentBlocker.shared.allLists.isEmpty, Self.canTurnOffBlocking,
               BlockingExceptions.site(tab.committedURL) != nil else { return nil }
         return SiteInfo.Blocking(blocked: tab.blockedOnPage, off: tab.blockingOff,
                                  siteOff: exceptions.blocking.isOff(forPage: tab.committedURL), isPrivate: tab.isPrivate)

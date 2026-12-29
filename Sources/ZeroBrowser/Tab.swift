@@ -576,7 +576,7 @@ final class Tab: NSObject {
             guard let self, let wv, self.liveWebView === wv else { return }
             if isWebPage, let state { wv.interactionState = state }
             else if isWebPage, let url { wv.load(URLRequest(url: url)) }
-            else { wv.loadHTMLString(StartPage.html(rules: ContentBlocker.shared.ruleCount, isPrivate: isPrivate), baseURL: nil) }
+            else { wv.loadHTMLString(StartPage.html(rules: ContentBlocker.shared.totalRuleCount, isPrivate: isPrivate), baseURL: nil) }
         }
         showsStartPage = !isWebPage
         return wv
@@ -587,7 +587,7 @@ final class Tab: NSObject {
         let wv = webView
         ContentBlocker.shared.attach(to: wv.configuration.userContentController) {
             if let url { wv.load(URLRequest(url: url)) }
-            else { wv.loadHTMLString(StartPage.html(rules: ContentBlocker.shared.ruleCount, isPrivate: self.isPrivate), baseURL: nil) }
+            else { wv.loadHTMLString(StartPage.html(rules: ContentBlocker.shared.totalRuleCount, isPrivate: self.isPrivate), baseURL: nil) }
         }
         showsStartPage = url == nil
     }
