@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-29 | Session file titles cleaned on write and read (≤20k scalars per title) | 79.3 | 202.9 | n/a | 258 | 691 |
 | 2026-12-29 | Print backgrounds in Settings ▸ General (read only when printing) | 78.9 | 202.6 | n/a | 279 | 715 |
 | 2026-12-28 | Clean page titles in tabs, window title, history, bookmarks (≤20k scalars read per title) | 79.4 | 201.7 | n/a | 273 | 716 |
 | 2026-12-28 | Print (⌘P) and Export as PDF… (code runs only when chosen; two menu items) | 79.1 | 202.8 | n/a | 263 | 699 |

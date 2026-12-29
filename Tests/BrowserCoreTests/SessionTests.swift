@@ -53,6 +53,34 @@ import Testing
         #expect(w.tabs[1].title == nil)
     }
 
+    @Test func titlesAreWrittenCleaned() {
+        let u = URL(string: "https://a.test/")
+        let w = SessionSnapshot.window(tabs: [
+            (u, "Invoice\u{202E}fdp.app"),                 // bidi override: would read "Invoice ppa.pdf"
+            (u, "Pay\u{200B}Pal\nLogin\u{2028}now"),        // zero-width space, line breaks
+            (u, "\u{200B}\u{2060}\u{FEFF}"),                 // only invisible characters
+            (u, "e" + String(repeating: "\u{301}", count: 50)), // Zalgo stack
+        ], selected: 0)
+        #expect(w.tabs.map(\.title) == ["Invoice fdp.app", "PayPal Login now", nil, "e" + String(repeating: "\u{301}", count: PageTitle.maxMarksPerLetter)])
+    }
+
+    @Test func decodeCleansTitlesOfAnEditedFile() throws {
+        let raw = SessionSnapshot(windows: [.init(tabs: [
+            .init(url: "https://a.test/", title: "Invoice\u{202E}fdp.app"),
+            .init(url: "https://b.test/", title: "\u{200B}"),
+            .init(url: "https://c.test/", title: String(repeating: "\n", count: 100_000) + "Hidden"),
+            .init(url: "https://d.test/", title: String(repeating: "x", count: 1_000_000)),
+        ], selected: 0)])
+        // Encoded as is (as an older version or a hand edit would leave it).
+        let s = SessionSnapshot.decode(try raw.encoded())
+        let titles = try #require(s?.windows.first?.tabs.map(\.title))
+        try #require(titles.count == 4, "every tab kept")
+        #expect(titles[0] == "Invoice fdp.app")
+        #expect(titles[1] == nil)
+        #expect(titles[2] == nil, "a title past the scan limit is not dug out of 100k line breaks")
+        #expect(titles[3]?.count == SessionSnapshot.maxTitleLength)
+    }
+
     @Test func roundTrip() throws {
         let s = SessionSnapshot(windows: [
             .init(tabs: [.init(url: "https://a.test/", title: "A"), .init(url: "https://b.test/", title: nil)], selected: 1),
