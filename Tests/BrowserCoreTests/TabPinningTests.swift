@@ -43,6 +43,26 @@ import Testing
         #expect(TabPinning.others(keeping: 0, pinned: [true, true]) == [])
     }
 
+    @Test func aClickedLinkToAnotherSiteLeavesThePinnedTab() {
+        let mail = URL(string: "https://mail.example.com/inbox")
+        func opens(_ target: String, pinned: Bool = true, click: Bool = true, method: String? = "GET", main: Bool = true,
+                   from: URL? = mail) -> Bool {
+            TabPinning.linkOpensNewTab(isPinned: pinned, userClick: click, method: method, fromMainFrame: main,
+                                       current: from, target: URL(string: target))
+        }
+        #expect(opens("https://news.example.org/a"))
+        #expect(opens("https://example.com/"), "another host counts, even on the same domain")
+        #expect(!opens("https://mail.example.com/msg/1"), "same host stays in the tab")
+        #expect(!opens("http://MAIL.example.com./x"), "case, trailing dot and scheme don't make it another host")
+        #expect(!opens("https://www.mail.example.com/"), "www. is ignored")
+        #expect(!opens("https://news.example.org/", pinned: false), "only pinned tabs")
+        #expect(!opens("https://news.example.org/", click: false), "a script's navigation stays in the tab")
+        #expect(!opens("https://news.example.org/", method: "POST"), "a form post stays in the tab")
+        #expect(!opens("https://news.example.org/", main: false), "a frame's link stays")
+        #expect(!opens("mailto:a@example.org"), "only web pages")
+        #expect(!opens("https://news.example.org/", from: nil), "a pinned start page follows its links")
+        #expect(!opens("https://mail.example.com:8443/x"), "another port of the same host stays")    }
+
     @Test func compactLabel() {
         #expect(TabPinning.label(title: "mail — Inbox", host: "mail.example.com") == "M")
         #expect(TabPinning.label(title: "  «42» news", host: nil) == "4")

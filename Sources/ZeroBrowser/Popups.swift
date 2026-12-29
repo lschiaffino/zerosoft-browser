@@ -42,8 +42,13 @@ extension BrowserWindowController {
         // The exception is the page's: an ad frame on an allowed site still needs a click.
         let siteAllowed = exceptions.popups.isAllowed(site)
             && PopupGate.exceptionApplies(site: site, frameHost: fromSubframe ? frameHost : site)
-        let decision = opener.popupGate.decide(userInitiated: gesture, siteAllowed: siteAllowed,
-                                               now: ProcessInfo.processInfo.systemUptime, burst: &popupBurst)
+        // A link the user clicked in a pinned tab, re-asked by us as the
+        // page's window.open: the gate already let it through (one-shot).
+        let pinnedLink = url != nil && opener.pendingPinnedOpen == url && !fromSubframe
+        opener.pendingPinnedOpen = nil
+        let decision = pinnedLink ? .allow(foreground: true)
+            : opener.popupGate.decide(userInitiated: gesture, siteAllowed: siteAllowed,
+                                      now: ProcessInfo.processInfo.systemUptime, burst: &popupBurst)
         guard case .allow(var foreground) = decision else {
             opener.popupGate.recordBlocked(url: url?.absoluteString ?? "", frameHost: frameHost, fromSubframe: fromSubframe)
             if opener === current { syncPopupButton() }
@@ -74,12 +79,12 @@ extension BrowserWindowController {
         tab.openerSiteAtOpen = site
         // window.open popups talk to their opener (OAuth): both stay awake
         // for a while. Links (implicit noopener) don't keep anyone awake.
-        if navigationAction.navigationType != .linkActivated {
+        if navigationAction.navigationType != .linkActivated && !pinnedLink {
             tab.linkedUntil = Date().addingTimeInterval(Tab.popupLinkLifetime)
             opener.popups.add(tab)
         }
         // A link the user clicked counts as a visit; a script's window.open doesn't.
-        tab.nextNavigationCountable = trusted && gesture && navigationAction.navigationType == .linkActivated
+        tab.nextNavigationCountable = pinnedLink || (trusted && gesture && navigationAction.navigationType == .linkActivated)
         // Downloads the new tab starts are asked about for its opener.
         tab.openerHost = frameHost
         return tab.liveWebView

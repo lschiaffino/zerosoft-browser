@@ -23,7 +23,10 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   never land inside the block, Close Other Tabs and Close Tabs to the Right
   leave them alone, ⌘⇧T brings one back pinned, and the session file keeps
   the pin (a pinned start page or form result isn't saved, like any tab).
-  Duplicate Tab makes a normal tab
+  Duplicate Tab makes a normal tab. A pinned tab stays on its site, as in
+  Safari: a link you click to another site opens in a new tab, as the page's
+  own link (its cookies, Referer, pop-up budget, download consent and mute);
+  redirects, scripts, forms and frames stay in the tab, so sign-in works
 - Sound: a tab playing audio shows a speaker, in the tab strip and in the
   address bar. Click the speaker, or right-click the tab ▸ Mute Tab, to
   silence that one tab (Chrome only mutes a whole site). The mute stays when
@@ -403,7 +406,8 @@ python3 -I scripts/serve-test-pages.py Tests/FormPages 8803   # in another termi
 .build/debug/ZeroBrowser --form-test out.png http://127.0.0.1:8803/index.html   # sending a form again: ⌘R/Back ask (Return/Escape cancel), Send Again sends once, a page can't re-send or loop the question, navigating, crashing, switching or closing the tab takes it away
 python3 -I scripts/serve-test-pages.py Tests/AudioPages 8805   # in another terminal (::1 too: the cross-site step uses localhost)
 .build/debug/ZeroBrowser --audio-test out.png http://127.0.0.1:8805/index.html   # tab sound: speaker on tab and address bar, mute by click and tab menu, page can't unmute, kept across sites, sleep, ⌘⇧T and its pop-ups (plays a very quiet tone)
-.build/debug/ZeroBrowser --pin-test out.png http://127.0.0.1:8805/other.html   # same pages: pin/unpin from the tab menu, block order, new tabs and Duplicate after it, Close Other / to the Right keep pinned, ⌘⇧T, session keep and reorder, no sleep
+python3 -I scripts/serve-test-pages.py Tests/PinPages 8806   # in another terminal (::1 too: links to localhost)
+.build/debug/ZeroBrowser --pin-test out.png http://127.0.0.1:8806/other.html   # pin/unpin from the tab menu, block order, new tabs and Duplicate after it, Close Other / to the Right keep pinned, ⌘⇧T, session keep and reorder, no sleep; links from a pinned tab: real clicks to another site open a tab (as the page's link, muted, within the pop-up budget), same site / script clicks / unpinned tabs stay
 python3 -I scripts/serve-test-pages.py Tests/PrintPages 8799   # in another terminal
 .build/debug/ZeroBrowser --print-dir /tmp/pdf --print-test out.png http://127.0.0.1:8799/index.html   # ⌘P / Export as PDF…: safe name, clean tab/window title, paginated PDF, print CSS, Print backgrounds off/on, no address printed, greyed out when crashed or under a sheet, window.print(): sheet, prints the page, cooldown, cap of 3
 ```

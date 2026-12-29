@@ -184,6 +184,9 @@ final class Tab: NSObject {
     /// Other Tabs and Close Tabs to the Right, saved in the session. Set
     /// through `BrowserWindowController.setPinned`, which moves the tab.
     var isPinned = false
+    /// A clicked link this pinned tab is opening in a new tab: the pop-up
+    /// gate already allowed it. Used up by the next new-window request.
+    var pendingPinnedOpen: URL?
 
     // Kept while suspended.
     private var savedState: Any?

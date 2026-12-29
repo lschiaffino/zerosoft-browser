@@ -38,6 +38,27 @@ public enum TabPinning {
         TabClosing.toTheRight(of: index, count: pinned.count).filter { !pinned[$0] }
     }
 
+    /// A pinned tab stays on its site, as in Safari: a link the user clicks
+    /// to another host (www. ignored) opens in a new tab instead. Only a
+    /// real click (`userClick`: WebKit's gesture flag on a link activation),
+    /// a GET, from the page itself (not a frame), between web pages. Typed
+    /// addresses, redirects, scripts, forms and back/forward stay in the tab,
+    /// so sign-in flows work as before.
+    public static func linkOpensNewTab(isPinned: Bool, userClick: Bool, method: String?, fromMainFrame: Bool,
+                                       current: URL?, target: URL?) -> Bool {
+        guard isPinned, userClick, fromMainFrame, (method ?? "GET").uppercased() == "GET",
+              let from = webHost(current), let to = webHost(target) else { return false }
+        return from != to
+    }
+
+    static func webHost(_ url: URL?) -> String? {
+        guard let url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              var h = url.host?.lowercased(), !h.isEmpty else { return nil }
+        while h.hasSuffix(".") { h.removeLast() }
+        if h.hasPrefix("www.") { h.removeFirst(4) }
+        return h.isEmpty ? nil : h
+    }
+
     /// The strip's label for a pinned tab: the first letter or digit of its
     /// title (uppercased), else of its host, else "•".
     public static func label(title: String?, host: String?) -> String {
