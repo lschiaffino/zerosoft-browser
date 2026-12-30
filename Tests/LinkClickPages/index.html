@@ -20,9 +20,12 @@ p{margin:14px 0}</style>
 <a id=ctxw href="/page.html?n=10">New Window</a> · <a id=ctxp href="/page.html?n=11&amp;fbclid=CTX">New Private Window (⌥)</a> ·
 <a id=ctxjs href="javascript:void 0">a javascript: link (WebKit's menu)</a></p>
 <p><iframe id=frame src="http://localhost:8812/frame.html" style="width:520px;height:44px;border:1px solid #888"></iframe></p>
+<p><a id=alt href="/page.html?n=14&amp;fbclid=ALT">⌥-click: download the linked file (without its click ID)</a> · <a id=altfake href="/page.html?n=15">a script's ⌥-click (loads here)</a>
+<button id=altbomb>A plain click whose handler fires an altKey click (loads here)</button><a id=alt2 style="display:none" href="/page.html?n=16">x</a></p>
 <p><a id=plain href="/page.html?n=7">A plain click (this tab)</a></p>
 <script>
 function fire(sel) { for (const a of document.querySelectorAll(sel)) a.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, metaKey: true})); }
 document.getElementById('bomb').onclick = () => fire('a.b');
 document.getElementById('bomb2').onclick = () => fire('a.c');
+document.getElementById('altbomb').onclick = () => document.getElementById('alt2').dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, altKey: true}));
 </script>

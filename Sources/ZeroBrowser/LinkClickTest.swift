@@ -294,8 +294,73 @@ final class LinkClickTest {
             print("linkclick-test: frame menu: \(menu?.items.map { $0.isSeparatorItem ? "—" : $0.title } ?? [])")
             check(menu?.items.contains { $0.identifier == BrowserWindowController.copyLinkIdentifier } == true, "frame link: a link menu opened")
             check(item(menu, .newTab) == nil && item(menu, .newWindow) == nil, "frame link: none of our open items")
-            finish()
+            optionClick()
         }
+    }
+
+    // 12. ⌥-click: the linked file downloads (the site's consent is asked
+    // first; answered Don't Allow here, so nothing is written), the page
+    // stays. A script's ⌥-click: the page's own navigation.
+    private func optionClick() {
+        let shown = controller.current
+        let before = controller.tabs.count
+        // The test can't hold the key: the check that ⌥ is really down sees it held.
+        BrowserWindowController.heldModifiers = { .option }
+        fetchSeen(clear: true) { [self] _ in
+            click("alt", flags: .option)
+            waitUntil({ DownloadManager.shared.hasPendingQuestion }) { [self] in
+                BrowserWindowController.heldModifiers = { NSEvent.modifierFlags }
+                let sheet = controller.window?.attachedSheet
+                check(DownloadManager.shared.hasPendingQuestion && sheet != nil, "⌥-click: a download, the site's consent asked first")
+                check(controller.current === shown && shown?.committedURL?.path == "/index.html", "⌥-click: the page stays")
+                check(controller.tabs.count == before, "⌥-click: no new tab")
+                let shot = shot("option-click")
+                SelfTest.writeWindowPNG(of: controller, to: shot) { [self] _ in
+                    print("linkclick-test: wrote \(shot.path)")
+                    // Don't Allow (the first, default button): nothing is saved, and
+                    // the site's later downloads are refused without asking.
+                    if let sheet { controller.window?.endSheet(sheet, returnCode: .alertFirstButtonReturn) }
+                    after(1) { [self] in
+                        check(!DownloadManager.shared.hasPendingQuestion, "⌥-click: Don't Allow ends it")
+                        fetchSeen(clear: false) { [self] seen in
+                            check(!seen.contains("fbclid=ALT"), "⌥-click: the click ID never reached the server")
+                            scriptOptionClick()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // A page's altKey click: from a script alone, and from inside a real
+    // plain click (it has that click's gesture): ⌥ isn't down, so both
+    // navigate as usual (no download to pick for the user).
+    private func scriptOptionClick() {
+        controller.current?.liveWebView?.evaluateJavaScript(
+            "document.getElementById('altfake').dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, altKey: true}))") { _, _ in }
+        waitFor({ [self] in controller.current?.committedURL?.query == "n=15" ? controller.current : nil }) { [self] t in
+            check(t != nil, "a script's ⌥-click: loads in the tab, no download")
+            openIndex { [self] in
+                click("altbomb", flags: [])
+                waitFor({ [self] in controller.current?.committedURL?.query == "n=16" ? controller.current : nil }) { [self] t in
+                    check(t != nil, "an altKey click from inside a plain click: loads in the tab, no download")
+                    finish()
+                }
+            }
+        }
+    }
+
+    private func waitUntil(_ probe: @escaping () -> Bool, tries: Int = 50, then: @escaping () -> Void) {
+        if probe() || tries <= 0 { return after(0.3, then) }
+        after(0.1) { [self] in waitUntil(probe, tries: tries - 1, then: then) }
+    }
+
+    private func fetchSeen(clear: Bool, then: @escaping (String) -> Void) {
+        let u = URL(string: origin + (clear ? "/seen?clear" : "/seen"))!
+        URLSession.shared.dataTask(with: u) { data, _, _ in
+            let text = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            DispatchQueue.main.async { then(text) }
+        }.resume()
     }
 
     /// A real right-click on the element; the menu WebKit built (ours

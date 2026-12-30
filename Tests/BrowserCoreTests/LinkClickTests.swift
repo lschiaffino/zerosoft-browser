@@ -20,6 +20,34 @@ import Testing
         #expect(d(button: 2) == .asUsual)
     }
 
+    @Test func optionClickDownloads() {
+        #expect(LinkClick.downloads(command: false, shift: false, control: false, option: true, button: 0))
+        #expect(LinkClick.downloads(command: false, shift: false, control: false, option: true, button: 1))
+        // Plain, with another modifier too (⌘⌥, ⇧⌥, ⌃⌥), or another button.
+        #expect(!LinkClick.downloads(command: false, shift: false, control: false, option: false, button: 0))
+        #expect(!LinkClick.downloads(command: true, shift: false, control: false, option: true, button: 0))
+        #expect(!LinkClick.downloads(command: false, shift: true, control: false, option: true, button: 0))
+        #expect(!LinkClick.downloads(command: false, shift: false, control: true, option: true, button: 0))
+        #expect(!LinkClick.downloads(command: false, shift: false, control: false, option: true, button: 4))
+        #expect(!LinkClick.downloads(command: false, shift: false, control: false, option: true, button: 2))
+        // ⌥ doesn't change where a ⌘-click or a plain click goes.
+        #expect(LinkClick.disposition(command: false, shift: false, control: false, button: 0) == .asUsual)
+    }
+
+    @Test func sameOriginForOptionClickCleaning() {
+        let u = URL(string: "https://a.example/f.pdf?fbclid=x")!
+        #expect(LinkClick.sameOrigin(scheme: "https", host: "a.example", port: 0, u))
+        #expect(LinkClick.sameOrigin(scheme: "https", host: "A.example", port: 443, u))
+        #expect(LinkClick.sameOrigin(scheme: "http", host: "127.0.0.1", port: 8812, URL(string: "http://127.0.0.1:8812/p")!))
+        // Another site, subdomain, scheme or port; an opaque origin.
+        #expect(!LinkClick.sameOrigin(scheme: "https", host: "b.example", port: 0, u))
+        #expect(!LinkClick.sameOrigin(scheme: "https", host: "cdn.a.example", port: 0, u))
+        #expect(!LinkClick.sameOrigin(scheme: "http", host: "a.example", port: 0, u))
+        #expect(!LinkClick.sameOrigin(scheme: "https", host: "a.example", port: 8443, u))
+        #expect(!LinkClick.sameOrigin(scheme: "", host: "", port: 0, u))
+        #expect(!LinkClick.sameOrigin(scheme: "file", host: "", port: 0, URL(string: "file:///etc/passwd")!))
+    }
+
     @Test func whichClicksMayOpenATab() {
         let web = URL(string: "https://a.example/p")!
         #expect(LinkClick.canOpenInNewTab(userClick: true, method: "GET", fromMainFrame: true, isRedirect: false, target: web))
