@@ -468,7 +468,17 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   no click, a redirect in the same tab, a frame steering the page, a
   `#fragment` jump, or a page that doesn't answer within 1 s go as written.
   A site that redirects back to the tracked address loads it once rather
-  than looping.
+  than looping. YouTube's and Spotify's `si=` share IDs (they name who
+  shared the link) go too, on those sites only.
+- Copy Link Without Tracking: right-click a link that carries any of those
+  IDs and the item sits right after Copy Link (Firefox shows its version on
+  every link, where people hit it by mistake; here it shows only when it
+  would copy something different). A link through Google's, Facebook's,
+  Instagram's or YouTube's click-logging redirect (`google.com/url?q=…`,
+  `l.facebook.com/l.php?u=…`) is copied as the address it leads to, so
+  whoever opens it isn't logged either. When the copy could differ from
+  where the click goes (two targets in one link, a `+`, a `user@` target,
+  a host that only looks like Google's) the item isn't offered.
 - Agent sidebar (⌘E): reads a snapshot of the current tab from an isolated
   `WKContentWorld`, drops text a human can't see (hidden, transparent, tiny,
   off-screen), strips invisible/bidi/tag characters, and shows it as
@@ -542,7 +552,7 @@ python3 -I scripts/serve-test-pages.py Tests/FormPages 8803   # in another termi
 .build/debug/ZeroBrowser --form-test out.png http://127.0.0.1:8803/index.html   # sending a form again: ⌘R/Back ask (Return/Escape cancel), Send Again sends once, a page can't re-send or loop the question, navigating, crashing, switching or closing the tab takes it away
 python3 -I scripts/serve-test-pages.py Tests/UserInfoPages 8809   # in another terminal (::1 too)
 .build/debug/ZeroBrowser --userinfo-test out.png http://127.0.0.1:8809/index.html   # addresses with a user name before the host (paypal.com@evil.com): a link and a page's script ask first with a sheet naming the real site, Return/Escape go back, a page can't re-ask a declined site, a typed one asks, Continue loads it, the bar and tab tooltip never show the user name or password, same-user-info relative links and plain addresses don't ask, a page's POST to one is refused without asking, Continue on a page's navigation loads it; international names: `xn--mnchen-3ya.de` reads as münchen.de in the bar and tab tooltip, a Cyrillic-a apple.com stays `xn--pple-43d.com` (simulated responses, no network)
-.build/debug/ZeroBrowser --linktracking-test out.png http://127.0.0.1:8811/index.html   # serve Tests/LinkTrackingPages: fbclid/gclid/msclkid out of a typed address, a link, a new tab and a new tab's redirect (the server's /seen log proves they never arrived); a GET form's field, a same-tab redirect, a script navigation with no click and a site with blocking off keep them; Site Info names what was removed
+.build/debug/ZeroBrowser --linktracking-test out.png http://127.0.0.1:8811/index.html   # serve Tests/LinkTrackingPages: fbclid/gclid/msclkid out of a typed address, a link, a new tab and a new tab's redirect (the server's /seen log proves they never arrived); a GET form's field, a same-tab redirect, a script navigation with no click and a site with blocking off keep them; Site Info names what was removed; a real right-click on a Google result link has Copy Link Without Tracking right after Copy Link and copies the clean target (to a test pasteboard), a clean link's menu doesn't have it
 .build/debug/ZeroBrowser --lookalike-test out.png   # no server, simulated pages: the lookalike bar on аpple.com, paypa1.com and paypal.com.account-check.xyz (and its blob: copy), Go to, Ignore, tab switches
 .build/debug/ZeroBrowser --watchdog-test out.png http://127.0.0.1:8807/index.html   # same server as --blocking-test: EasyList's compile hangs (test only), the watchdog (20 s here, 45 s in the app) lets the waiting typed page load with the starter list and EasyPrivacy (still blocking), and the shield and a new start page name the lists that are off until the next launch
 python3 -I scripts/serve-test-pages.py Tests/AudioPages 8805   # in another terminal (::1 too: the cross-site step uses localhost)

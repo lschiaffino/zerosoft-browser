@@ -89,6 +89,78 @@ import Testing
         #expect(!LinkTracking.isFragmentOnly(u("https://a.example/p?gclid=1#x"), from: nil))
     }
 
+    @Test func shareIDsOnlyOnTheirSites() {
+        #expect(cleaned("https://youtu.be/dQw4w9WgXcQ?si=AbC123") == "https://youtu.be/dQw4w9WgXcQ")
+        #expect(cleaned("https://www.youtube.com/watch?v=x&si=AbC&t=42") == "https://www.youtube.com/watch?v=x&t=42")
+        #expect(cleaned("https://music.youtube.com/watch?v=x&SI=1") == "https://music.youtube.com/watch?v=x")
+        #expect(cleaned("https://open.spotify.com/track/1?si=9f") == "https://open.spotify.com/track/1")
+        // Elsewhere si is an ordinary parameter; lookalike parents don't count.
+        #expect(LinkTracking.clean(u("https://a.example/?si=1")) == nil)
+        #expect(LinkTracking.clean(u("https://notyoutube.com/?si=1")) == nil)
+        #expect(LinkTracking.clean(u("https://youtube.com.evil.example/?si=1")) == nil)
+        #expect(LinkTracking.clean(u("https://spotify.com/?si=1")) == nil)
+    }
+
+    @Test func copyLinkWithoutTracking() {
+        func copy(_ s: String) -> String? { LinkTracking.linkToCopy(u(s))?.absoluteString }
+        // Nothing to take out: no extra menu item.
+        #expect(copy("https://shop.example/p?id=7&utm_source=news") == nil)
+        #expect(copy("https://www.google.com/search?q=shoes") == nil)
+        #expect(copy("mailto:a@b.example?gclid=1") == nil)
+        // Parameters, as on navigation.
+        #expect(copy("https://shop.example/p?id=7&fbclid=x#r") == "https://shop.example/p?id=7#r")
+        // Click-logging redirects: the address they lead to, itself cleaned.
+        #expect(copy("https://www.google.com/url?sa=t&url=https%3A%2F%2Fshop.example%2Fp%3Fid%3D7&ved=2ah") == "https://shop.example/p?id=7")
+        #expect(copy("https://www.google.com.ar/url?q=https://shop.example/a%3Fgclid%3D1%26b%3D2&sa=U") == "https://shop.example/a?b=2")
+        #expect(copy("https://google.co.uk/url?q=http://shop.example/") == "http://shop.example/")
+        #expect(copy("https://l.facebook.com/l.php?u=https%3A%2F%2Fnews.example%2Fa%3Ffbclid%3DIwAR&h=AT0") == "https://news.example/a")
+        #expect(copy("https://l.instagram.com/?u=https%3A%2F%2Fshop.example%2F&e=AT") == "https://shop.example/")
+        #expect(copy("https://www.youtube.com/redirect?event=video_description&q=https%3A%2F%2Fblog.example%2F&v=x") == "https://blog.example/")
+        // Two hops: a Google result to a Facebook redirect.
+        let inner = "https://l.facebook.com/l.php?u=https%3A%2F%2Fnews.example%2Fa"
+        let outer = "https://www.google.com/url?q=" + inner.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+        #expect(copy(outer) == "https://news.example/a")
+        // Not those redirects: left alone.
+        #expect(copy("https://google.evil.example/url?q=https://shop.example/") == nil)
+        #expect(copy("https://google.com.xyz/url?q=https://shop.example/") == nil)
+        #expect(copy("https://www.google.com/search?q=https://shop.example/") == nil)
+        #expect(copy("https://evil.example/l.php?u=https://shop.example/") == nil)
+        #expect(copy("https://www.google.com/url?q=javascript:alert(1)") == nil)
+        #expect(copy("https://www.google.com/url?q=file:///etc/passwd") == nil)
+        #expect(copy("https://www.google.com/url?q=") == nil)
+        #expect(copy("https://user@www.google.com/url?q=https://shop.example/") == nil)
+        // Whenever the copy could differ from the click: no item.
+        #expect(copy("https://www.google.com/url?q=https://evil.example/&url=https://good.example/") == nil)
+        #expect(copy("https://www.google.com/url?q=https://paypal.com@evil.example/") == nil)
+        #expect(copy("https://www.google.com/url?q=https://shop.example/a+b") == nil)
+        #expect(copy("https://google.top/url?q=https://shop.example/") == nil)
+        // Google's newer form: q holds the search words, url the target.
+        #expect(copy("https://www.google.com/url?q=red+shoes&url=https%3A%2F%2Fshop.example%2F&sa=t") == "https://shop.example/")
+        #expect(copy("https://www.google.com/url?q=&url=https%3A%2F%2Fshop.example%2F") == "https://shop.example/")
+        // The same target twice is fine; an encoded plus stays a plus.
+        #expect(copy("https://www.google.com/url?q=https://shop.example/&url=https://shop.example/") == "https://shop.example/")
+        #expect(copy("https://www.google.com/url?q=https://shop.example/a%2Bb") == "https://shop.example/a+b")
+        // The link's #fragment carries over, as across the real redirect.
+        #expect(copy("https://www.google.com/url?q=https://shop.example/a#sec") == "https://shop.example/a#sec")
+        #expect(copy("https://www.google.com/url?q=https://shop.example/a%23own#sec") == "https://shop.example/a#own")
+    }
+
+    @Test func spotifyKeepsInviteIDs() {
+        #expect(cleaned("https://open.spotify.com/intl-es/album/1?si=9f") == "https://open.spotify.com/intl-es/album/1")
+        #expect(LinkTracking.clean(u("https://open.spotify.com/socialsession/abc?si=1")) == nil)
+        #expect(LinkTracking.clean(u("https://open.spotify.com/?si=1")) == nil)
+    }
+
+    @Test func googleHosts() {
+        for h in ["google.com", "www.google.com", "www.google.com.ar", "google.co.uk", "google.de"] {
+            #expect(LinkTracking.isGoogleHost(h), "\(h)")
+        }
+        for h in ["google.evil.com", "google.com.xyz", "mygoogle.com", "google.", "google.c0m", "google.com.ar.x", "docs.google.com",
+                  "google.top", "google.xyz", "google.org.uk", "google.net.ar"] {
+            #expect(!LinkTracking.isGoogleHost(h), "\(h)")
+        }
+    }
+
     @Test func summary() {
         #expect(LinkTracking.summary(removed: []) == nil)
         #expect(LinkTracking.summary(removed: ["fbclid"]) == "Tracking removed from the link: fbclid.")
