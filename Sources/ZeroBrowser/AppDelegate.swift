@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var blockingTest: BlockingTest?
     var watchdogTest: WatchdogTest?
     var lookalikeTest: LookalikeTest?
+    var readerTest: ReaderTest?
     var linkTrackingTest: LinkTrackingTest?
     var linkClickTest: LinkClickTest?
     var trackerBench: TrackerBench?
@@ -41,7 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = CommandLine.arguments
-        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test", "--sitedata-test", "--settings-test", "--print-test", "--form-test", "--userinfo-test","--audio-test", "--pin-test", "--reorder-test", "--blocking-test", "--tracker-bench", "--watchdog-test", "--lookalike-test", "--linktracking-test", "--linkclick-test"].contains { args.contains($0) }
+        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test", "--sitedata-test", "--settings-test", "--print-test", "--form-test", "--userinfo-test","--audio-test", "--pin-test", "--reorder-test", "--blocking-test", "--tracker-bench", "--watchdog-test", "--lookalike-test", "--linktracking-test", "--linkclick-test", "--reader-test"].contains { args.contains($0) }
         // First, before anything reads a setting: tests never see or change
         // the user's real settings.
         if testMode {
@@ -270,6 +271,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             wc.showWindow(nil)
             userInfoTest = UserInfoTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.userInfoTest?.run() }
+        } else if let i = args.firstIndex(of: "--reader-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
+            let wc = BrowserWindowController(initialURL: nil)
+            windows.append(wc)
+            wc.showWindow(nil)
+            readerTest = ReaderTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.readerTest?.run() }
         } else if let i = args.firstIndex(of: "--zoom-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
             let wc = BrowserWindowController(initialURL: nil)
             windows.append(wc)
@@ -521,6 +528,8 @@ enum MainMenu {
             .keyEquivalentModifierMask = [.command, .option]
         // Safari's Reload Without Content Blockers: once, for a page that breaks.
         view.addItem(withTitle: "Reload Without Blocking", action: #selector(BrowserWindowController.reloadWithoutBlocking(_:)), keyEquivalent: "")
+        // ⇧⌘R, as in Safari: the article alone (ReaderMode.swift).
+        view.addItem(withTitle: "Show Reader", action: #selector(BrowserWindowController.toggleReader(_:)), keyEquivalent: "R")
         view.addItem(withTitle: "Toggle Agent", action: #selector(BrowserWindowController.toggleAgent(_:)), keyEquivalent: "e")
         let downloads = view.addItem(withTitle: "Show Downloads", action: #selector(BrowserWindowController.showDownloads(_:)), keyEquivalent: "l")
         downloads.keyEquivalentModifierMask = [.command, .option]

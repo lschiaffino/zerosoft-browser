@@ -186,6 +186,10 @@ extension BrowserWindowController: NSMenuItemValidation {
         if item.action == #selector(toggleBookmarksBar(_:)) {
             item.title = BookmarksBarSetting.isShown ? "Hide Bookmarks Bar" : "Show Bookmarks Bar"
         }
+        if item.action == #selector(toggleReader(_:)) {
+            item.title = isReaderShown ? "Hide Reader" : "Show Reader"
+            return isReaderShown || (current.map(canShowReader) ?? false)
+        }
         if item.action == #selector(closeOtherTabs(_:)) { return tabs.count > 1 }
         if item.action == #selector(stopLoading(_:)) { return canStopLoading }
         if item.action == #selector(moveTabLeft(_:)) { return canMoveCurrentTab(by: -1) }

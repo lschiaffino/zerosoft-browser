@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="240" viewBox="0 0 560 240">
+  <rect width="560" height="240" fill="#e8f1fb"/>
+  <path d="M0 120 C 70 20, 140 20, 210 120 S 350 220, 420 120 S 520 30, 560 80" fill="none" stroke="#1a5fb4" stroke-width="6"/>
+  <text x="20" y="225" font-family="Helvetica" font-size="18" fill="#1a5fb4">tide height, 24 h</text>
+</svg>

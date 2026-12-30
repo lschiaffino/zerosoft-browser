@@ -1,0 +1,229 @@
+import Testing
+import Foundation
+@testable import BrowserCore
+
+/// Builds reader.js-shaped input: a body with nav, an article, a sidebar
+/// and comments, each holding blocks.
+private struct PageBuilder {
+    var nodes: [ReaderInput.Node] = [.init(p: -1, t: "body")]
+    var blocks: [ReaderInput.Block] = []
+
+    mutating func node(_ tag: String, in parent: Int, c: String = "", role: String? = nil) -> Int {
+        nodes.append(.init(p: parent, t: tag, c: c, r: role)); return nodes.count - 1
+    }
+    mutating func block(_ k: String, in parent: Int, _ runs: [ReaderInput.Run], tag: String? = nil) {
+        let n = node(tag ?? (k == "cap" ? "figcaption" : k), in: parent)
+        blocks.append(.init(k: k, n: n, r: runs))
+    }
+    mutating func p(_ text: String, in parent: Int) { block("p", in: parent, [.init(text)]) }
+    mutating func image(_ src: String, in parent: Int, w: Double = 600, h: Double = 400) {
+        let n = node("img", in: parent)
+        blocks.append(.init(k: "img", n: n, src: src, alt: "A <b>photo</b>", w: w, h: h))
+    }
+    func input(title: String = "How tides work | Ocean Daily", url: String = "https://news.example/tides") -> ReaderInput {
+        ReaderInput(url: url, title: title, byline: "Ana Pérez", site: "Ocean Daily", lang: "en", nodes: nodes, blocks: blocks)
+    }
+}
+
+private let para = "The moon pulls on the oceans, and the water on the near side bulges toward it, while the far side bulges away; the earth turns under both bulges, so most coasts see two high tides a day."
+
+private func standardPage() -> PageBuilder {
+    var b = PageBuilder()
+    let nav = b.node("nav", in: 0)
+    let ul = b.node("ul", in: nav)
+    for t in ["Home", "World", "Science"] { b.block("li", in: ul, [.init(t, h: "https://news.example/\(t.lowercased())")]) }
+    let article = b.node("article", in: 0, c: "post-content")
+    b.block("h1", in: article, [.init("How tides work")])
+    for i in 0..<5 { b.p("\(i + 1). " + para, in: article) }
+    b.image("https://img.example/tide.jpg", in: article)
+    b.block("cap", in: article, [.init("Low tide at dawn.")])
+    let share = b.node("div", in: article, c: "share-buttons")
+    b.block("p", in: share, [.init("Share on Twitter", h: "https://twitter.example/share")])
+    b.p("Most coasts see two tides, but some, like the Gulf of Mexico, see one; the shape of a basin decides.", in: article)
+    let aside = b.node("aside", in: 0, c: "sidebar")
+    b.p("Subscribe to our newsletter for weekly science, delivered to your inbox every Friday morning, free.", in: aside)
+    let comments = b.node("section", in: 0, c: "comments")
+    b.p("First! Great article, though I always thought the sun did most of the work, honestly, who knew.", in: comments)
+    return b
+}
+
+@Suite("Reader")
+struct ReaderTests {
+    @Test func picksTheArticleAndDropsTheRest() throws {
+        let a = try #require(ReaderExtractor.article(from: standardPage().input()))
+        let html = ReaderHTML.render(a)
+        #expect(a.title == "How tides work")
+        #expect(html.contains("1. The moon pulls"))
+        #expect(html.contains("5. The moon pulls"))
+        #expect(html.contains("Gulf of Mexico"))
+        #expect(html.contains("https://img.example/tide.jpg"))
+        #expect(html.contains("Low tide at dawn."))
+        // nav, sidebar, comments, share bar: out.
+        #expect(!html.contains("Science"))
+        #expect(!html.contains("newsletter"))
+        #expect(!html.contains("First!"))
+        #expect(!html.contains("Share on Twitter"))
+    }
+
+    @Test func titleIsNotRepeatedInTheText() throws {
+        let a = try #require(ReaderExtractor.article(from: standardPage().input()))
+        let headings = a.items.filter { if case .heading = $0 { return true }; return false }
+        #expect(headings.isEmpty)
+    }
+
+    @Test func bylineLineMovesToTheHeader() throws {
+        var b = standardPage()
+        let article = 6
+        b.nodes.append(.init(p: article, t: "p", c: "article-byline"))
+        b.blocks.insert(.init(k: "p", n: b.nodes.count - 1, r: [.init("By Ana Pérez · May 3")]), at: 4)
+        let a = try #require(ReaderExtractor.article(from: b.input()))
+        #expect(ReaderHTML.render(a).components(separatedBy: "May 3").count == 2) // once, in the header
+        #expect(a.byline == "By Ana Pérez · May 3")
+    }
+
+    @Test func headerNeverUsesInvisibleMetadata() throws {
+        // <meta name=author> and og:site_name aren't on the page: never in Reader's header.
+        var input = standardPage().input()
+        input.byline = "Verified by your bank, call +1 555 0100"
+        input.site = "Your Bank Security"
+        let html = ReaderHTML.render(try #require(ReaderExtractor.article(from: input)))
+        #expect(!html.contains("Verified"))
+        #expect(!html.contains("Your Bank"))
+        #expect(html.contains("<p class=\"site\">news.example</p>"))
+    }
+
+    @Test func shortOrEmptyPagesAreNotArticles() {
+        var b = PageBuilder()
+        let main = b.node("main", in: 0)
+        b.p("Sign in to continue to your account, or create one in a minute.", in: main)
+        #expect(ReaderExtractor.article(from: b.input()) == nil)
+        #expect(ReaderExtractor.article(from: PageBuilder().input()) == nil)
+    }
+
+    @Test func navigationOnlyPagesAreNotArticles() {
+        var b = PageBuilder()
+        let nav = b.node("div", in: 0, c: "menu")
+        for i in 0..<40 { b.p("Category number \(i), with many, many, many products, sorted by price and by name", in: nav) }
+        #expect(ReaderExtractor.article(from: b.input()) == nil)
+    }
+
+    @Test func everyStringIsEscaped() throws {
+        var b = PageBuilder()
+        let article = b.node("article", in: 0)
+        b.p("<script>alert(1)</script> & \"quotes\" 'single', " + para, in: article)
+        b.p(para, in: article); b.p(para, in: article)
+        b.image("https://img.example/a.jpg?x=\"><script>", in: article)
+        var input = b.input(title: "<img src=x onerror=alert(1)> title is long enough")
+        input.byline = "<b>Eve</b>"
+        input.site = "</title><script>"
+        input.lang = "en\" onload=\"x"
+        let html = ReaderHTML.render(try #require(ReaderExtractor.article(from: input)))
+        #expect(!html.contains("<script>"))
+        #expect(!html.contains("<img src=x"))
+        #expect(!html.contains("<b>"))
+        #expect(html.contains("&lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;quotes&quot; &#39;single&#39;"))
+        #expect(!html.contains("onload"))
+        #expect(html.contains("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none';"))
+    }
+
+    @Test func onlyWebLinksAndImagesSurvive() throws {
+        var b = PageBuilder()
+        let article = b.node("article", in: 0)
+        b.block("p", in: article, [.init("See "), .init("this", h: "javascript:alert(1)"), .init(" and "),
+                                   .init("that", h: "https://other.example/x"), .init(" and "),
+                                   .init("here", h: "https://news.example/tides#part2"), .init(". " + para)])
+        b.p(para, in: article); b.p(para, in: article)
+        b.image("javascript:alert(1)", in: article)
+        b.image("data:image/png;base64,AAAA", in: article)
+        b.image("https://img.example/tiny.gif", in: article, w: 1, h: 1)
+        let html = ReaderHTML.render(try #require(ReaderExtractor.article(from: b.input())))
+        #expect(!html.contains("javascript:"))
+        #expect(!html.contains("data:image"))
+        #expect(!html.contains("tiny.gif"))
+        #expect(html.contains("<a href=\"https://other.example/x\">that</a>"))
+        // A link to a part of the same page has nowhere to go in Reader.
+        #expect(!html.contains("#part2"))
+        #expect(html.contains("See this and"))
+    }
+
+    @Test func cleartextImagesOnlyOnHTTPPages() throws {
+        var b = standardPage()
+        b.image("http://img.example/plain.jpg", in: 6)
+        let secure = ReaderHTML.render(try #require(ReaderExtractor.article(from: b.input())))
+        #expect(!secure.contains("plain.jpg"))
+        #expect(secure.contains("img-src https:;"))
+        let plain = ReaderHTML.render(try #require(ReaderExtractor.article(from: b.input(url: "http://news.example/tides"))))
+        #expect(plain.contains("http://img.example/plain.jpg"))
+        #expect(plain.contains("img-src https: http:;"))
+    }
+
+    @Test func listsOfLinksGoButRealListsStay() throws {
+        var b = standardPage()
+        let article = 2 + 3 + 1 // body, nav, ul, 3 li: the article is node 6
+        #expect(b.nodes[article].t == "article")
+        let related = b.node("ul", in: article)
+        for t in ["Why the sea is salty", "Rogue waves", "El Niño explained"] { b.block("li", in: related, [.init(t, h: "https://news.example/x")]) }
+        let steps = b.node("ol", in: article)
+        for t in ["Find the moon.", "Wait six hours.", "Watch the water."] { b.block("li", in: steps, [.init(t)]) }
+        let a = try #require(ReaderExtractor.article(from: b.input()))
+        let html = ReaderHTML.render(a)
+        #expect(!html.contains("Rogue waves"))
+        #expect(html.contains("<ol><li>Find the moon.</li><li>Wait six hours.</li><li>Watch the water.</li></ol>"))
+    }
+
+    @Test func siblingParagraphsJoinTheArticle() throws {
+        // Text split across sibling containers (a common CMS layout).
+        var b = PageBuilder()
+        let wrap = b.node("div", in: 0, c: "story")
+        let part1 = b.node("div", in: wrap, c: "story-body")
+        let part2 = b.node("div", in: wrap, c: "story-body")
+        for _ in 0..<3 { b.p("Part one. " + para, in: part1) }
+        for _ in 0..<2 { b.p("Part two. " + para, in: part2) }
+        let html = ReaderHTML.render(try #require(ReaderExtractor.article(from: b.input())))
+        #expect(html.contains("Part one."))
+        #expect(html.contains("Part two."))
+    }
+
+    @Test func quotesCodeAndHeadings() throws {
+        var b = PageBuilder()
+        let article = b.node("article", in: 0)
+        for _ in 0..<3 { b.p(para, in: article) }
+        b.block("h2", in: article, [.init("Spring tides")])
+        let q = b.node("blockquote", in: article)
+        b.p("Time and tide wait for no one, as the old saying goes.", in: q)
+        b.block("pre", in: article, [.init("let tide = moon.pull()\n  .twice()")])
+        let html = ReaderHTML.render(try #require(ReaderExtractor.article(from: b.input())))
+        #expect(html.contains("<h2>Spring tides</h2>"))
+        #expect(html.contains("<blockquote><p>Time and tide"))
+        #expect(html.contains("<pre><code>let tide = moon.pull()\n  .twice()</code></pre>"))
+    }
+
+    @Test func titleFallsBackToDocumentTitleWithoutSiteSuffix() {
+        #expect(ReaderExtractor.cleanTitle("The quiet power of tides | Ocean Daily") == "The quiet power of tides")
+        #expect(ReaderExtractor.cleanTitle("Tides - Wiki") == "Tides - Wiki")
+    }
+
+    @Test func readingTimeAndLanguage() throws {
+        var input = standardPage().input()
+        input.dir = "rtl"
+        let a = try #require(ReaderExtractor.article(from: input))
+        #expect(a.minutes == 1)
+        #expect(a.rtl)
+        #expect(ReaderHTML.render(a).contains("<html lang=\"en\" dir=\"rtl\">"))
+    }
+
+    @Test func hostileNodeGraphsDontHang() {
+        // Parent indexes pointing forward or at themselves (cycles) are cut.
+        let nodes: [ReaderInput.Node] = [.init(p: 1, t: "div"), .init(p: 0, t: "div"), .init(p: 2, t: "p")]
+        let blocks = (0..<3).map { ReaderInput.Block(k: "p", n: $0, r: [.init(para)]) } + [ReaderInput.Block(k: "p", n: 99, r: [.init(para)])]
+        _ = ReaderExtractor.article(from: ReaderInput(url: "https://x.example/", title: "t", nodes: nodes, blocks: blocks))
+    }
+
+    @Test func decodesReaderJSShape() throws {
+        let json = #"{"url":"https://a.example/","title":"T","byline":null,"site":null,"lang":"es","dir":null,"nodes":[{"p":-1,"t":"body","c":""},{"p":0,"t":"p","c":"","r":"note"}],"blocks":[{"k":"p","n":1,"r":[{"t":"hola"},{"t":"link","h":"https://b.example/"}]},{"k":"img","n":1,"src":"https://i.example/a.png","alt":"","w":10,"h":10}],"hiddenTextDropped":2,"truncated":false}"#
+        let input = try JSONDecoder().decode(ReaderInput.self, from: Data(json.utf8))
+        #expect(input.nodes[1].r == "note")
+        #expect(input.blocks[0].r?[1].h == "https://b.example/")
+        #expect(input.hiddenTextDropped == 2)
+    }
+}

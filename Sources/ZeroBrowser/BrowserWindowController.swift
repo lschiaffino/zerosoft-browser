@@ -56,6 +56,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// Star at the end of the address bar: filled when this page is bookmarked (⌘D).
     let bookmarkButton = BrowserWindowController.iconButton("star", "Bookmark This Page (⌘D)")
     private var bookmarkPopover: BookmarkPopover?
+    /// Reader (⇧⌘R) in the address bar, only on pages that read like an article.
+    let readerButton = BrowserWindowController.iconButton("doc.plaintext", "Show Reader (⇧⌘R)")
+    /// The window's reader page, made the first time Reader opens (ReaderMode.swift).
+    var readerViewStorage: ReaderView?
+    /// Test aid (--reader-test): what Reader opened (nil: refused), with its input and time in ms.
+    var readerOpenedForTest: ((ReaderArticle?, (ReaderInput, Double)?) -> Void)?
     /// "125%" before the star when the page isn't at 100%; click for 100%.
     let zoomButton = NSButton(title: "", target: nil, action: nil)
     private var zoomObserver: NSObjectProtocol?
@@ -215,6 +221,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         popupButton.isHidden = true
         bookmarkButton.target = self; bookmarkButton.action = #selector(bookmarkPage(_:))
         bookmarkButton.isHidden = true
+        readerButton.target = self; readerButton.action = #selector(toggleReader(_:))
+        readerButton.isHidden = true
         bookmarksObserver = NotificationCenter.default.addObserver(forName: BookmarkManager.didChange, object: nil, queue: .main) { [weak self] _ in
             self?.syncBookmarkButton()
             if self?.bookmarksBar.isHidden == false { self?.bookmarksBar.reload() }
@@ -306,7 +314,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         tabRow.spacing = 6
         tabRow.edgeInsets = NSEdgeInsets(top: 0, left: 78, bottom: 0, right: 10)
 
-        let toolbar = NSStackView(views: [backButton, forwardButton, reloadButton, securityButton, addressField, captureButton, audioButton, zoomButton, bookmarkButton, popupButton, shieldLabel, downloadsButton, agentButton])
+        let toolbar = NSStackView(views: [backButton, forwardButton, reloadButton, securityButton, addressField, captureButton, audioButton, readerButton, zoomButton, bookmarkButton, popupButton, shieldLabel, downloadsButton, agentButton])
         toolbar.orientation = .horizontal
         toolbar.spacing = 8
         toolbar.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
@@ -606,6 +614,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             wv.trailingAnchor.constraint(equalTo: webContainer.trailingAnchor),
         ])
         placeFindOverlay(above: wv)
+        syncReader()
         // Its process died while in the background: reload now that it's seen.
         if tab.reloadOnSelect, tab.crashNotice == nil {
             tab.reloadOnSelect = false
@@ -712,6 +721,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         syncCaptureButton()
         syncAudioButton()
         syncShieldLabel()
+        syncReaderButton()
     }
 
     @objc private func tabClicked(_ sender: NSButton) {
@@ -877,6 +887,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     func zoom(_ key: ZoomKey) {
         guard let tab = current else { return }
+        if zoomReader(key) { return }
         ZoomManager.shared.zoom(key, in: tab)
         zoomChanged()
     }
@@ -1011,6 +1022,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     /// ⌘F: opens the find bar (or focuses it) with its text selected.
     @objc func showFind(_ sender: Any?) {
+        // Find searches the page: Reader steps aside for it.
+        if let tab = current { closeReader(in: tab) }
         if !isFindOpen {
             findBar.isHidden = false
             findBarHeight?.constant = 34
@@ -1650,6 +1663,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard let tab = tabs.first(where: { $0.liveWebView === webView }) else { return }
         tab.committedURL = webView.url
+        readerPageCommitted(tab)
         ZoomManager.shared.pageCommitted(in: tab)
         tab.blockingCommitted()
         // A new page is up: crash panel, pending reload and fallbacks go.
@@ -1701,7 +1715,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         tabs.first(where: { $0.liveWebView === webView })?.httpsAttempts = [:]
         syncChrome()
         if isFindOpen, current?.liveWebView === webView { runFind(findBar.field.stringValue, reveal: false) }
-        if let tab = tabs.first(where: { $0.liveWebView === webView }) { onFinishLoad?(tab) }
+        if let tab = tabs.first(where: { $0.liveWebView === webView }) { probeReader(tab, webView: webView); onFinishLoad?(tab) }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -1795,6 +1809,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     func syncCrashPanel() {
         // Always re-placed: selecting a tab puts its web view on top.
         crashPanel.removeFromSuperview()
+        if current?.crashNotice != nil, current?.readerHTML != nil { syncReader() } // the panel, not the article
         guard let tab = current, let reason = tab.crashNotice, let wv = tab.liveWebView else { return }
         crashPanel.show(reason, host: tab.committedURL?.host ?? tab.url?.host ?? "")
         crashPanel.reloadButton.target = self

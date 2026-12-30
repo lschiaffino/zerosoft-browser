@@ -522,6 +522,26 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   whoever opens it isn't logged either. When the copy could differ from
   where the click goes (two targets in one link, a `+`, a `user@` target,
   a host that only looks like Google's) the item isn't offered.
+- Reader (⇧⌘R, View ▸ Show Reader, or the page icon in the address bar,
+  shown on pages that read like an article), as in Safari: the article
+  alone, over the page and full width (not a side panel as in Chrome), with
+  its title, the site's address, the byline as the page shows it, reading
+  time, headings, quotes, code, images and captions; nav, sidebars,
+  comments, share and cookie bars stay out. Unlike
+  Readability-based readers (Firefox's, Safari's), text a human can't see
+  on the page (hidden, transparent, tiny, same color as the background,
+  off-screen, clipped or covered, and images shown tiny, off-screen or
+  clipped away) never shows in Reader, and neither does `<meta>` author or
+  site-name text the page never showed: the page is read in
+  the agent's isolated world through the same filter as the agent snapshot,
+  and nothing is written to the page. The reader page is our own escaped
+  HTML in a web view with JavaScript off, a `default-src 'none'` CSP, no
+  cookies or storage, and the tracker rules. A link in it loads in the tab
+  as the page's own link (⌘-click: a new tab behind); ⌘+ / ⌘− size its
+  text without touching the site's zoom; a new page in the tab, a reload or
+  ⌘F (find searches the page) closes it, and a crashed page gets its panel,
+  not the old article. A page that sends more than 4 MB of article isn't
+  read. Light and dark follow the system
 - Agent sidebar (⌘E): reads a snapshot of the current tab from an isolated
   `WKContentWorld`, drops text a human can't see (hidden, transparent, tiny,
   off-screen), strips invisible/bidi/tag characters, and shows it as
@@ -572,6 +592,8 @@ BENCH_URL=http://127.0.0.1:8765/page.html scripts/bench.sh 3 8 --restore   # res
 .build/debug/ZeroBrowser --session-file f.json --session-shot out.png      # restore f.json, screenshot, quit (saves back)
 .build/debug/ZeroBrowser --keytest out.png [url]   # drive the tab shortcuts, PASS/FAIL per key
 .build/debug/ZeroBrowser --injection-suite Tests/InjectionPages/hidden-text.html   # hidden-instruction leaks (exit 0 = none)
+python3 -I scripts/serve-test-pages.py Tests/ReaderPages 8813   # in another terminal
+.build/debug/ZeroBrowser --reader-test out.png http://127.0.0.1:8813/index.html   # Reader: offered on the article (button, menu), shows its text, headings, quote, code, image and caption and none of the nav, sidebar, comments, share or cookie bar, the five hidden texts, the three hidden images or the <meta> site name; the page's DOM isn't touched; a tag in the text stays text; no scripts, default-src 'none' CSP; ⌘+ sizes Reader only; tab switch hides and restores it; a link loads in the tab and closes it; a sign-in page offers none; reload and ⌘F close it; a crash's reload closes it and a second crash shows the crash panel, not Reader
 .build/debug/ZeroBrowser --find-test out.png Tests/FindPages/find.html   # find on page: counts, scripts, what the page could observe (+ two controls)
 .build/debug/ZeroBrowser --history-file /tmp/h.json --history-test out.png   # address bar suggestions, PASS/FAIL per check (throwaway history)
 python3 -I scripts/serve-test-pages.py Tests/DownloadPages 8766   # in another terminal
