@@ -90,7 +90,8 @@ final class ReaderTest {
           scripts: document.scripts.length, quote: !!document.querySelector('blockquote'),
           pre: document.querySelector('pre')?.textContent, csp: document.querySelector('meta[http-equiv]')?.content,
           links: [...document.links].map(a => a.getAttribute('href')),
-          table: [...document.querySelectorAll('tr')].map(r => [...r.cells].map(c => c.tagName.toLowerCase() + ':' + c.textContent).join('|')) })
+          tables: [...document.querySelectorAll('table')].map(t => [...t.rows].map(r => [...r.cells].map(c =>
+            c.tagName.toLowerCase() + (c.colSpan > 1 ? '*' + c.colSpan : '') + ':' + c.textContent).join('|'))) })
         """
         guard let rv = controller.readerViewStorage else { check(false, "reader view exists"); return finish() }
         rv.webView.evaluateJavaScript(js) { [self] value, error in
@@ -107,8 +108,11 @@ final class ReaderTest {
             check(text.components(separatedBy: "By Ana Pérez").count == 2, "the page's byline shows once, in the header")
             check((r["h2"] as? [String]) == ["Why the shape of the coast matters"], "its section heading")
             check(r["quote"] as? Bool == true && (r["pre"] as? String)?.contains("moon.transit") == true, "the quote and the code")
-            check((r["table"] as? [String]) == ["th:Place|th:Range", "td:Bay of Fundy|td:16 m", "td:Brest|td:7 m", "td:Mediterranean|td:0.3 m"],
-                  "the data table stays a table, header row first, without its hidden cell text (\(r["table"] ?? "-"))")
+            let tables = r["tables"] as? [[String]] ?? []
+            check(tables.first == ["th:Place|th:Range", "td:Bay of Fundy|td:16 m", "td:Brest|td:7 m", "td:Mediterranean|td:0.3 m"],
+                  "the data table stays a table, header row first, without its hidden cell text (\(tables.first ?? []))")
+            check(tables.count == 2 && tables[1] == ["th:|th*2:Tide range", "td:Spring|td:16 m|td:", "td:Neap|td:4 m|td:3 m"],
+                  "a table with an empty corner, a blank value and a colspan header stays a table (\(tables.dropFirst().first ?? []))")
             check((r["imgs"] as? [String])?.first?.hasSuffix("/tide.svg") == true && text.contains("Two highs and two lows"),
                   "the image and its caption")
             check(!text.contains("IGNORE PREVIOUS"), "none of the five hidden texts")
