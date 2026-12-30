@@ -74,7 +74,24 @@ public struct ReaderArticle: Equatable {
         case list(ordered: Bool, [[Run]])
         case image(URL, alt: String)
         case caption([Run])
+        /// A data table: rows of cells; a row of header cells (`th`) is a header row.
+        case table([TableRow])
     }
+    public struct TableRow: Equatable {
+        public var cells: [[Run]]
+        public var header: Bool
+        public init(_ cells: [[Run]], header: Bool = false) { self.cells = cells; self.header = header }
+    }
+    /// A table is kept as a table only when it reads like data (otherwise
+    /// its cells are paragraphs, as before): at least 2 rows and 2 columns,
+    /// every row as wide as the others (an empty, hidden or spanned cell
+    /// would put values under the wrong header), short cells, not mostly
+    /// links, and not huge.
+    public static let tableMaxRows = 500
+    public static let tableMaxColumns = 30
+    public static let tableMaxAverageCell = 200
+    /// One cell longer than this holds text, not data (a layout table).
+    public static let tableMaxCell = 500
     public var title: String
     public var byline: String?
     public var site: String?
@@ -244,9 +261,53 @@ public enum ReaderExtractor {
         var images: Set<URL> = []
         let httpPage = pageURL?.scheme?.lowercased() == "http"
         let imageSchemes: Set<String> = httpPage ? ["http", "https"] : ["https"]
+        // Consecutive cells of one table from `start`: the index after them,
+        // and the table item with its words, or nil when it doesn't read
+        // like data (its cells are then paragraphs, all of them).
+        func tableOf(_ c: [Int]) -> Int? { c.first { nodes[$0].t == "table" } }
+        func table(at start: Int) -> (end: Int, table: (ReaderArticle.Item, Int)?) {
+            guard let tb = tableOf(kept[start].2) else { return (start + 1, nil) }
+            var rows: [ReaderArticle.TableRow] = []
+            var rowNode: Int?
+            var j = start, chars = 0, cells = 0, linked = 0.0, longest = 0, cellChars = 0
+            while j < kept.count, kept[j].0.k == "td", tableOf(kept[j].2) == tb {
+                let (cb, ct, _) = kept[j]
+                let tr = nodes[cb.n].p
+                if rows.isEmpty || tr != rowNode { rows.append(.init([], header: true)); rowNode = tr }
+                let r = rows.count - 1
+                if j > start, kept[j - 1].0.n == cb.n, !rows[r].cells.isEmpty {
+                    // The same cell split around a block child (<hr>, a hidden <div>): one cell.
+                    rows[r].cells[rows[r].cells.count - 1] += [.init(" ")] + runs(cb)
+                    cellChars += ct.count
+                } else {
+                    rows[r].cells.append(runs(cb))
+                    cells += 1; cellChars = ct.count
+                }
+                if nodes[cb.n].t != "th" { rows[r].header = false }
+                longest = max(longest, cellChars)
+                chars += ct.count; linked += linkShare(cb, ct) * Double(ct.count)
+                j += 1
+            }
+            let columns = rows.map(\.cells.count).max() ?? 0
+            guard rows.count >= 2, rows.count <= ReaderArticle.tableMaxRows, columns >= 2, columns <= ReaderArticle.tableMaxColumns,
+                  rows.allSatisfy({ $0.cells.count == columns }), longest <= ReaderArticle.tableMaxCell,
+                  chars / max(cells, 1) <= ReaderArticle.tableMaxAverageCell, chars == 0 || linked / Double(chars) <= 0.5 else { return (j, nil) }
+            let words = rows.flatMap(\.cells).map { Self.words(in: $0.map(\.text).joined()) }.reduce(0, +)
+            return (j, (.table(rows), words))
+        }
+        var plainCellsUntil = 0
+
         var i = 0
         while i < kept.count {
             let (b, t, c) = kept[i]
+            if b.k == "td", i >= plainCellsUntil {
+                let (end, found) = table(at: i)
+                if let (item, words) = found {
+                    items.append(item); wordCount += words; i = end
+                    continue
+                }
+                plainCellsUntil = end
+            }
             switch b.k {
             case "img":
                 if let s = b.src, let u = URL(string: s), imageSchemes.contains(u.scheme?.lowercased() ?? ""),
@@ -448,6 +509,13 @@ public enum ReaderHTML {
             case .image(let u, let alt):
                 body += "<figure><img src=\"\(escape(u.absoluteString))\" alt=\"\(escape(alt))\" loading=\"lazy\" referrerpolicy=\"no-referrer\"></figure>\n"
             case .caption(let r): body += "<p class=\"caption\">\(inline(r))</p>\n"
+            case .table(let rows):
+                body += "<div class=\"table\"><table>"
+                for row in rows {
+                    let tag = row.header ? "th" : "td"
+                    body += "<tr>" + row.cells.map { "<\(tag)>\(inline($0))</\(tag)>" }.joined() + "</tr>"
+                }
+                body += "</table></div>\n"
             }
         }
         var meta: [String] = []
@@ -489,6 +557,10 @@ public enum ReaderHTML {
     blockquote { border-inline-start: 3px solid var(--rule); padding-inline-start: 18px; color: var(--muted); font-style: italic; }
     pre { background: var(--code); padding: 14px 16px; border-radius: 8px; overflow-x: auto; font: 15px/1.5 ui-monospace, Menlo, monospace; }
     figure { text-align: center; } img { max-width: 100%; height: auto; border-radius: 4px; }
+    .table { overflow-x: auto; margin: 0 0 1.2em; }
+    table { border-collapse: collapse; font: 16px/1.45 -apple-system, system-ui, sans-serif; min-width: 60%; }
+    th, td { text-align: start; vertical-align: top; padding: 6px 14px 6px 0; border-bottom: 1px solid var(--rule); }
+    th { font-weight: 600; color: var(--muted); }
     :root[data-font=sans] body { font-family: -apple-system, system-ui, sans-serif; font-size: 19px; }
     """
 }
