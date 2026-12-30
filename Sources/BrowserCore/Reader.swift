@@ -423,6 +423,14 @@ public enum ReaderHTML {
         }.joined()
     }
 
+    /// The same reader page in another appearance: only the root's two
+    /// attributes change. Article text escapes `"`, so the first
+    /// `data-theme="…" data-font="…"` is always the root's.
+    public static func restyled(_ html: String, _ a: ReaderAppearance) -> String {
+        guard let r = html.range(of: #"data-theme="[a-z]+" data-font="[a-z]+""#, options: .regularExpression) else { return html }
+        return html.replacingCharacters(in: r, with: "data-theme=\"\(a.theme.rawValue)\" data-font=\"\(a.font.rawValue)\"")
+    }
+
     public static func render(_ a: ReaderArticle, appearance: ReaderAppearance = .default) -> String {
         var body = ""
         for item in a.items {

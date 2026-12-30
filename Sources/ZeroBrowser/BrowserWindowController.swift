@@ -1060,7 +1060,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// The Reader article finished loading (or failed to): search it if find is open.
     func readerFindLoaded() {
         guard isFindOpen, findsInReader else { return }
-        runFind(findBar.field.stringValue, reveal: readerFindReveal)
+        let reveal = readerFindReveal
+        readerFindReveal = false
+        runFind(findBar.field.stringValue, reveal: reveal)
     }
 
     func placeFindOverlay(above wv: NSView) {

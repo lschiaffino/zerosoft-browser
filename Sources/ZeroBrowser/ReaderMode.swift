@@ -109,9 +109,11 @@ final class ReaderView: NSView, WKNavigationDelegate {
     }
 
     /// The same article in another appearance: two attributes on the
-    /// loaded page's root (from the find world; the page runs no script),
-    /// so the reader keeps its place. An article still loading is loaded
-    /// again in the new appearance.
+    /// loaded page's root (from the find world; the page runs no script).
+    /// The block at the top of the view stays where it was (a new font
+    /// reflows the text), and find's highlights follow the text, with the
+    /// current match unchanged. An article still loading is loaded again in
+    /// the new appearance.
     func restyle(_ html: String, _ appearance: ReaderAppearance) {
         guard shownHTML != nil, html != shownHTML else { return }
         shownHTML = html
@@ -119,12 +121,25 @@ final class ReaderView: NSView, WKNavigationDelegate {
             if rulesReady { articleLoad = webView.loadHTMLString(html, baseURL: nil) }
             return
         }
-        webView.callAsyncJavaScript("document.documentElement.dataset.theme = t; document.documentElement.dataset.font = f;",
-                                    arguments: ["t": appearance.theme.rawValue, "f": appearance.font.rawValue],
-                                    in: nil, in: Tab.findWorld) { [weak self] _ in self?.onRestyle?() }
+        webView.callAsyncJavaScript(Self.restyleJS, arguments: ["t": appearance.theme.rawValue, "f": appearance.font.rawValue],
+                                    in: nil, in: Tab.findWorld) { _ in }
     }
-    /// The appearance changed on the loaded page (find highlights move).
-    var onRestyle: (() -> Void)?
+
+    static let restyleJS = """
+    const root = document.documentElement;
+    let anchor = null, top = 0;
+    if (window.scrollY > 0) {
+      for (const b of document.querySelectorAll('article p, article h2, article h3, article h4, article h5, article h6, article li, article pre, article figure, article header')) {
+        const r = b.getBoundingClientRect();
+        if (r.height > 0 && r.bottom > 0) { anchor = b; top = r.top; break; }
+      }
+    }
+    root.dataset.theme = t;
+    root.dataset.font = f;
+    if (anchor) window.scrollBy(0, anchor.getBoundingClientRect().top - top);
+    if (globalThis.zsFind) zsFind.report();
+    return true;
+    """
 
     /// Drops the page (memory) when no tab of the window is in Reader.
     func clear() {
@@ -221,7 +236,6 @@ extension BrowserWindowController {
         v.translatesAutoresizingMaskIntoConstraints = false
         v.onLink = { [weak self] url, flags, button in self?.openReaderLink(url, modifiers: flags, button: button) }
         v.onLoad = { [weak self] in self?.readerFindLoaded() }
-        v.onRestyle = { [weak self] in self?.readerFindLoaded() }
         v.onFindRects = { [weak self, weak v] current, others, width, generation in
             guard let self, let v, self.findsInReader else { return }
             self.showFindRects(current, others, viewportWidth: width, generation: generation, in: v.webView)
@@ -275,7 +289,6 @@ extension BrowserWindowController {
                 return
             }
             tab.readerHTML = ReaderHTML.render(article, appearance: Self.readerAppearance)
-            tab.readerArticle = article
             tab.readerURL = readAt
             self.readerOpenedForTest?(article, (input, ms))
             if tab === self.current {
@@ -288,7 +301,6 @@ extension BrowserWindowController {
     func closeReader(in tab: Tab) {
         guard tab.readerHTML != nil else { return }
         tab.readerHTML = nil
-        tab.readerArticle = nil
         tab.readerURL = nil
         guard tab === current else { return }
         // Focus goes back to the page only from Reader (not from the address bar
@@ -309,7 +321,7 @@ extension BrowserWindowController {
         }
         readerViewStorage?.removeFromSuperview()
         // A crashed or stopped page gets its panel, not the old article over it.
-        if let tab = current, tab.crashNotice != nil { tab.readerHTML = nil; tab.readerArticle = nil }
+        if let tab = current, tab.crashNotice != nil { tab.readerHTML = nil }
         guard let tab = current, let html = tab.readerHTML, let wv = tab.liveWebView else {
             if let v = readerViewStorage, !tabs.contains(where: { $0.readerHTML != nil }) { v.clear() }
             return
@@ -324,7 +336,10 @@ extension BrowserWindowController {
             rv.trailingAnchor.constraint(equalTo: wv.trailingAnchor),
         ])
         rv.webView.pageZoom = tab.readerZoom
-        rv.show(html)
+        // A tab in the background kept the appearance it was opened with.
+        let styled = ReaderHTML.restyled(html, Self.readerAppearance)
+        tab.readerHTML = styled
+        rv.show(styled)
     }
 
     func syncReaderButton() {
@@ -391,7 +406,6 @@ extension BrowserWindowController {
         for i in Self.readerAppearanceItems() {
             i.target = self
             menu.addItem(i)
-            _ = validateMenuItem(i)
         }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
     }
@@ -404,8 +418,9 @@ extension BrowserWindowController {
         return isReaderShown
     }
 
-    /// A theme or font: kept as the setting, applied at once to every tab
-    /// in Reader, in every window.
+    /// A theme or font: kept as the setting, applied at once to the
+    /// article on screen in every window (a tab in the background gets it
+    /// when it is shown).
     @objc func chooseReaderAppearance(_ sender: Any?) {
         guard let tag = (sender as? NSMenuItem)?.representedObject as? String else { return }
         var a = Self.readerAppearance
@@ -415,19 +430,16 @@ extension BrowserWindowController {
         else if parts[0] == "font", let f = ReaderAppearance.Font(rawValue: parts[1]) { a.font = f }
         else { return }
         BrowserSettings.setReaderAppearance(a, in: AppSettings.defaults)
-        var controllers = NSApp.windows.compactMap { $0.windowController as? BrowserWindowController }
+        var controllers = (NSApp.delegate as? AppDelegate)?.windows ?? []
         if !controllers.contains(where: { $0 === self }) { controllers.append(self) }
         for wc in controllers { wc.readerAppearanceChanged(a) }
     }
 
     func readerAppearanceChanged(_ a: ReaderAppearance) {
-        for tab in tabs {
-            guard let article = tab.readerArticle, tab.readerHTML != nil else { continue }
-            tab.readerHTML = ReaderHTML.render(article, appearance: a)
-        }
-        if let tab = current, let html = tab.readerHTML, let rv = readerViewStorage, rv.superview != nil {
-            rv.restyle(html, a)
-        }
+        guard let tab = current, let html = tab.readerHTML, let rv = readerViewStorage, rv.superview != nil else { return }
+        let styled = ReaderHTML.restyled(html, a)
+        tab.readerHTML = styled
+        rv.restyle(styled, a)
     }
 
     /// ⌘+ / ⌘− / ⌘0 while Reader is up: its text size, not the site's zoom.
