@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-30 | Reader tables. Nothing on the load path; when Reader opens, one pass over runs of cells (linear in the cells). Extraction of the test article (now with a table): 10 ms. Load average 3–4 | 79.6 | 205.3 | n/a | 268 (1-tab runs: 271) | 494 |
 | 2026-12-30 | Reader appearance (Aa: theme and font). Nothing on the load path; no second copy of the article (the stored page swaps two root attributes, for the tab on screen only; a background tab gets them when shown); a change on screen is one isolated-world call. Load average 4.6 | 78.8 | 205.5 | n/a | 268 (1-tab runs: 275) | 509 |
 | 2026-12-30 | Find in Reader (⌘F searches the article while Reader is up). Nothing on the load path; find.js runs in the reader view only while the bar is open over Reader, and that view already exists then. Load average 2–3 | 78.4 | 205.1 | n/a | 265 (1-tab runs: 280) | 527 |
 | 2026-12-30 | Reader closes on a site's pushState to another address (one URL comparison per address change of a tab in Reader; nothing otherwise). Machine calmer than for #77 (load average 8 falling from 18): back at #76's level, so flat | 79.8 | 202.5 | n/a | 265 (5-tab runs: 273) | 754 |

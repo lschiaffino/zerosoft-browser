@@ -299,6 +299,53 @@ struct ReaderTableTests {
         #expect(tables(nav).isEmpty)
     }
 
+    @Test func raggedTablesStayParagraphs() throws {
+        // An empty middle cell emits nothing: "7 m" would sit under the wrong header.
+        let a = try #require(ReaderExtractor.article(from: page([["Bay of Fundy", "16 m", "4 m"], ["Brest", "7 m"]], header: ["Place", "Spring", "Neap"])))
+        #expect(tables(a).isEmpty)
+        #expect(ReaderHTML.render(a).contains("<p>7 m</p>"), "no text lost")
+    }
+
+    @Test func oneLongCellMeansLayout() throws {
+        var rows = (0..<8).map { ["label \($0)", "v"] }
+        rows.append(["Story", String(repeating: "The moon pulls on the oceans and the water bulges. ", count: 12)])
+        let a = try #require(ReaderExtractor.article(from: page(rows)))
+        #expect(tables(a).isEmpty)
+    }
+
+    @Test func aCellSplitAroundABlockIsOneCell() throws {
+        var b = standardPage()
+        let article = b.nodes.firstIndex { $0.t == "article" }!
+        let table = b.node("table", in: article)
+        for (place, range) in [("Bay of Fundy", "16 m"), ("Brest", "7 m")] {
+            let tr = b.node("tr", in: table)
+            b.block("td", in: tr, [.init(place)], tag: "td")
+            // Two blocks for one <td> (text, <hr>, text): same element.
+            let td = b.node("td", in: tr)
+            b.blocks.append(.init(k: "td", n: td, r: [.init(range)]))
+            b.blocks.append(.init(k: "td", n: td, r: [.init("approx.")]))
+        }
+        b.p("After the table, the article goes on about tides for a while longer, as articles do.", in: article)
+        let a = try #require(ReaderExtractor.article(from: b.input()))
+        let t = try #require(tables(a).first)
+        #expect(t.map { $0.cells.map { $0.map(\.text).joined() } } == [["Bay of Fundy", "16 m approx."], ["Brest", "7 m approx."]])
+    }
+
+    @Test func aHeaderRowIsAllHeaderCells() throws {
+        var b = standardPage()
+        let article = b.nodes.firstIndex { $0.t == "article" }!
+        let table = b.node("table", in: article)
+        for (i, row) in [["Place", "Range"], ["Brest", "7 m"], ["Fundy", "16 m"]].enumerated() {
+            let tr = b.node("tr", in: table)
+            // Row headers (a th first) don't make a body row a header row.
+            for (k, c) in row.enumerated() { b.block("td", in: tr, [.init(c)], tag: i == 0 || k == 0 ? "th" : "td") }
+        }
+        b.p("After the table, the article goes on about tides for a while longer, as articles do.", in: article)
+        let a = try #require(ReaderExtractor.article(from: b.input()))
+        let t = try #require(tables(a).first)
+        #expect(t.map(\.header) == [true, false, false])
+    }
+
     @Test func hugeTablesAreNotTables() throws {
         let rows = (0..<(ReaderArticle.tableMaxRows + 1)).map { ["r\($0)", "v"] }
         let a = try #require(ReaderExtractor.article(from: page(rows)))

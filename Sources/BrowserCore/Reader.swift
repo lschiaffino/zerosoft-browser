@@ -84,10 +84,14 @@ public struct ReaderArticle: Equatable {
     }
     /// A table is kept as a table only when it reads like data (otherwise
     /// its cells are paragraphs, as before): at least 2 rows and 2 columns,
-    /// short cells, not mostly links, and not huge.
+    /// every row as wide as the others (an empty, hidden or spanned cell
+    /// would put values under the wrong header), short cells, not mostly
+    /// links, and not huge.
     public static let tableMaxRows = 500
     public static let tableMaxColumns = 30
     public static let tableMaxAverageCell = 200
+    /// One cell longer than this holds text, not data (a layout table).
+    public static let tableMaxCell = 500
     public var title: String
     public var byline: String?
     public var site: String?
@@ -264,19 +268,29 @@ public enum ReaderExtractor {
         func table(at start: Int) -> (end: Int, table: (ReaderArticle.Item, Int)?) {
             guard let tb = tableOf(kept[start].2) else { return (start + 1, nil) }
             var rows: [ReaderArticle.TableRow] = []
-            var rowNode = Int.min
-            var j = start, chars = 0, cells = 0, linked = 0.0
+            var rowNode: Int?
+            var j = start, chars = 0, cells = 0, linked = 0.0, longest = 0, cellChars = 0
             while j < kept.count, kept[j].0.k == "td", tableOf(kept[j].2) == tb {
                 let (cb, ct, _) = kept[j]
                 let tr = nodes[cb.n].p
-                if tr != rowNode { rows.append(.init([], header: true)); rowNode = tr }
-                rows[rows.count - 1].cells.append(runs(cb))
-                if nodes[cb.n].t != "th" { rows[rows.count - 1].header = false }
-                chars += ct.count; cells += 1; linked += linkShare(cb, ct) * Double(ct.count)
+                if rows.isEmpty || tr != rowNode { rows.append(.init([], header: true)); rowNode = tr }
+                let r = rows.count - 1
+                if j > start, kept[j - 1].0.n == cb.n, !rows[r].cells.isEmpty {
+                    // The same cell split around a block child (<hr>, a hidden <div>): one cell.
+                    rows[r].cells[rows[r].cells.count - 1] += [.init(" ")] + runs(cb)
+                    cellChars += ct.count
+                } else {
+                    rows[r].cells.append(runs(cb))
+                    cells += 1; cellChars = ct.count
+                }
+                if nodes[cb.n].t != "th" { rows[r].header = false }
+                longest = max(longest, cellChars)
+                chars += ct.count; linked += linkShare(cb, ct) * Double(ct.count)
                 j += 1
             }
             let columns = rows.map(\.cells.count).max() ?? 0
             guard rows.count >= 2, rows.count <= ReaderArticle.tableMaxRows, columns >= 2, columns <= ReaderArticle.tableMaxColumns,
+                  rows.allSatisfy({ $0.cells.count == columns }), longest <= ReaderArticle.tableMaxCell,
                   chars / max(cells, 1) <= ReaderArticle.tableMaxAverageCell, chars == 0 || linked / Double(chars) <= 0.5 else { return (j, nil) }
             let words = rows.flatMap(\.cells).map { Self.words(in: $0.map(\.text).joined()) }.reduce(0, +)
             return (j, (.table(rows), words))
