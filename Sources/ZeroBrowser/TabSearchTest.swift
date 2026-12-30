@@ -45,6 +45,16 @@ final class TabSearchTest {
         _ = s.control(s.field, textView: (s.field.currentEditor() as? NSTextView) ?? NSTextView(), doCommandBy: sel)
     }
 
+    /// Types `text` into `w`'s address bar; returns the "Switch to Tab" titles offered.
+    private func typeInBar(_ w: BrowserWindowController, _ text: String) -> [String] {
+        let bar = w.addressFieldForTest
+        w.window?.makeFirstResponder(bar)
+        bar.stringValue = text
+        (bar.currentEditor() as? NSTextView)?.string = text
+        w.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: bar))
+        return w.suggestions.rows.compactMap { if case .tab(let t) = $0 { return t.title } else { return nil } }
+    }
+
     private func opens(_ s: TabSearchOverlay) -> [String] { s.rowsForTest.filter { $0.hasPrefix("open:") }.map { String($0.dropFirst(5)) } }
 
     func run() {
@@ -171,6 +181,37 @@ final class TabSearchTest {
         type(ps2, "secret")
         check(opens(ps2).isEmpty, "a private window can't find another private window's tab (\(opens(ps2)))")
         ps2.close()
+
+        // Address bar: "Switch to Tab" rows.
+        controller.window?.makeKeyAndOrderFront(nil)
+        check(typeInBar(controller, "e").isEmpty, "one letter offers no tab")
+        let rowsEcho = typeInBar(controller, "echo inv")
+        check(rowsEcho.first == "Echo invoices", "typing in the address bar offers the open tab first (\(rowsEcho))")
+        shoot(suffix: "-bar") { [self] in addressBar(s, b, p) }
+    }
+
+    private func addressBar(_ s: TabSearchOverlay, _ b: BrowserWindowController, _ p: BrowserWindowController) {
+        let bar = controller.addressFieldForTest
+        let editor = (bar.currentEditor() as? NSTextView) ?? NSTextView()
+        b.select(b.tabs[0]) // so switching has something to do
+        // select() in another window drops nothing here; this window's rows stay.
+        _ = controller.control(bar, textView: editor, doCommandBy: #selector(NSResponder.moveDown(_:)))
+        _ = controller.control(bar, textView: editor, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+        check(b.current?.displayTitle == "Echo invoices", "↓ Return on it switches to that tab in its window (\(b.current?.displayTitle ?? "none"))")
+        check(controller.addressBarText != "echo inv" && controller.addressBarText.contains("127.0.0.1"),
+              "this window's bar shows its own page again, not the typed text (\(controller.addressBarText))")
+        check(controller.window?.firstResponder === controller.current?.liveWebView,
+              "this window's page has focus after switching to another window's tab")
+        check(!typeInBar(controller, "audio test").contains("Audio test, quiet page"), "never the tab the bar belongs to")
+        // A tab closed while you type is no longer offered.
+        check(typeInBar(controller, "brav") == ["Bravo weather"], "\"brav\" offers Bravo weather")
+        if let bravo = controller.tabs.first(where: { $0.displayTitle == "Bravo weather" }) { controller.close(bravo) }
+        check(typeInBar(controller, "bravo").isEmpty, "a tab closed during the edit is no longer offered")
+        p.window?.makeKeyAndOrderFront(nil)
+        check(typeInBar(p, "echo").isEmpty, "a private window's bar offers no normal tab")
+        check(typeInBar(p, "secret").contains("Secret private thing"),
+              "a private window's bar offers its own tabs")
+        p.window?.makeFirstResponder(p.current?.liveWebView)
 
         // Escape while typing in the address bar puts focus back there.
         controller.window?.makeKeyAndOrderFront(nil)

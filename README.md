@@ -26,6 +26,14 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   in under 10 ms per keystroke in a debug build, see PERF.md). Titles and
   addresses are read up to 300 characters, so a page can't slow the list
   with a huge title or path
+- Switch to Tab in the address bar, as in Chrome and Firefox: from two typed
+  characters, up to two open tabs matching the text (title or address) come
+  first in the suggestions, marked "Switch to Tab · host". ↓ Return or a
+  click brings that tab forward in its window instead of loading the page
+  again. A history row for the same page isn't listed twice. Return
+  with no row highlighted still opens what you typed. The same scope as
+  Search Tabs applies: a private window offers only its own tabs, and the tab
+  you are on is never offered
 - The standard menu items and keys of Safari: Stop (⌘.), Reload Page From
   Origin (⌥⌘R, skips the cache), Close Window (⇧⌘W), Paste and Match Style
   (⌥⇧⌘V), Hide Others (⌥⌘H), Show All, Enter Full Screen (⌃⌘F or fn-F),

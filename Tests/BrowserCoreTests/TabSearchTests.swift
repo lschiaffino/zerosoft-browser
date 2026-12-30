@@ -122,6 +122,42 @@ import Testing
     }
 }
 
+@Suite struct SwitchToTabTests {
+    typealias I = TabSearch.Item<Int>
+    let now = Date(timeIntervalSince1970: 1_000_000)
+    func item(_ id: Int, _ title: String, _ url: String, ago: Double = 0) -> I {
+        I(id: id, title: title, url: URL(string: url), lastActive: now.addingTimeInterval(-ago))
+    }
+
+    @Test func needsTwoCharactersAndSkipsTheCurrentTab() {
+        let items = [item(1, "GitHub", "https://github.com/"), item(2, "GitLab", "https://gitlab.com/", ago: 5),
+                     item(3, "Gizmo", "https://gizmo.example/", ago: 9)]
+        #expect(TabSearch.switchCandidates(items, typed: "g", excluding: nil).isEmpty, "one letter matches nearly every tab")
+        #expect(TabSearch.switchCandidates(items, typed: "  ", excluding: nil).isEmpty)
+        #expect(TabSearch.switchCandidates(items, typed: "git", excluding: nil).map(\.id) == [1, 2])
+        #expect(TabSearch.switchCandidates(items, typed: "git", excluding: 1).map(\.id) == [2], "never the tab the bar belongs to")
+        #expect(TabSearch.switchCandidates(items, typed: "gi", excluding: nil, limit: 2).count == 2, "at most two rows")
+    }
+
+    @Test func typedAddressesMatchOnHostAndPath() {
+        let items = [item(1, "Issue 42", "https://github.com/apple/swift/issues/42"), item(2, "Home", "https://example.com/")]
+        #expect(TabSearch.switchCandidates(items, typed: "https://github.com/apple/swift", excluding: nil).map(\.id) == [1])
+        #expect(TabSearch.switchCandidates(items, typed: "www.example.com", excluding: nil).map(\.id) == [2])
+        #expect(TabSearch.switchCandidates(items, typed: "github.com/apple", excluding: nil).map(\.id) == [1])
+    }
+
+    @Test func samePageIgnoresOnlyTheFragment() {
+        func u(_ s: String) -> URL? { URL(string: s) }
+        #expect(TabSearch.samePage(u("https://Example.com/a#top"), u("https://example.com/a")))
+        #expect(TabSearch.samePage(u("https://example.com"), u("https://example.com/")))
+        #expect(!TabSearch.samePage(u("https://youtube.com/watch?v=1"), u("https://youtube.com/watch?v=2")), "another query is another page")
+        #expect(!TabSearch.samePage(u("http://example.com/"), u("https://example.com/")))
+        #expect(!TabSearch.samePage(u("https://example.com/a"), u("https://example.com/b")))
+        #expect(!TabSearch.samePage(nil, nil))
+        #expect(!TabSearch.samePage(u("about:blank"), u("about:blank")))
+    }
+}
+
 @Suite struct ClosedTabStackRemoveTests {
     @Test func removesOneEntry() {
         var s = ClosedTabStack<String>(limit: 5)

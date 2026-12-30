@@ -603,6 +603,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         siteInfoPopover?.close()
         suggestions.close()
         tabSearch?.close() // what it lists is stale once another tab is in front
+        switchTabItems = nil // so are the address bar's "Switch to Tab" rows
+        switchTabs = [:]
         if isFindOpen, current !== tab { findCall("return zsFind.stop();") }
         current?.liveWebView?.removeFromSuperview()
         current?.markActive()
@@ -1284,7 +1286,64 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         case .bookmark(let b): if let url = URL(string: b.url) { open(url, typed: true) }
         case .page(let e): if let url = URL(string: e.url) { open(url, typed: true) }
         case .search(let q): if let url = Omnibox.url(for: q) { open(url, typed: true) }
+        case .tab(let t): switchToTab(t)
         }
+    }
+
+    /// Open tabs as the address bar matches them, taken on the first
+    /// keystroke of an edit (titles folded once) and dropped when it ends.
+    private var switchTabItems: [TabSearch.Item<ObjectIdentifier>]?
+    private var switchTabs: [ObjectIdentifier: WeakTabRef] = [:]
+
+    /// "Switch to Tab" rows for what was typed: the same windows Search
+    /// Tabs lists (a private window: its own tabs only), never this tab.
+    private func switchTabRows(for typed: String) -> [SuggestionsPopup.SwitchTab] {
+        guard typed.trimmingCharacters(in: .whitespacesAndNewlines).count >= TabSearch.switchMinLength else { return [] }
+        if switchTabItems == nil {
+            let all = (NSApp.delegate as? AppDelegate)?.windows ?? [self]
+            var items: [TabSearch.Item<ObjectIdentifier>] = []
+            switchTabs = [:]
+            for w in TabSearch.scope(from: self, isPrivate: \.isPrivate, all: all, same: { $0 === $1 }) {
+                for t in w.tabs where !t.closing {
+                    let id = ObjectIdentifier(t)
+                    switchTabs[id] = WeakTabRef(tab: t)
+                    items.append(.init(id: id, title: t.displayTitle, url: t.url, lastActive: t.lastActive))
+                }
+            }
+            switchTabItems = items
+        }
+        let cur = current.map(ObjectIdentifier.init)
+        // Closed since the edit began: out before ranking, so they don't take a row.
+        let live = (switchTabItems ?? []).filter { switchTabs[$0.id]?.tab.map { !$0.closing } ?? false }
+        return TabSearch.switchCandidates(live, typed: typed, excluding: cur).compactMap { item in
+            guard let t = switchTabs[item.id]?.tab, !t.closing else { return nil }
+            return SuggestionsPopup.SwitchTab(id: item.id, title: t.displayTitle, host: TabSearch.shownHost(t.url), url: t.url)
+        }
+    }
+
+    /// Picked "Switch to Tab": this window's bar shows its page's address
+    /// again, then the tab comes to the front wherever it is now.
+    private func switchToTab(_ row: SuggestionsPopup.SwitchTab) {
+        suggestions.close()
+        typedPrefix = ""
+        if let tab = current { address.reset(to: Self.addressText(for: tab)) }
+        addressField.stringValue = address.text
+        let cached = switchTabs[row.id]?.tab
+        switchTabItems = nil
+        switchTabs = [:]
+        let all = [self] + ((NSApp.delegate as? AppDelegate)?.windows ?? [])
+        guard let tab = cached, !tab.closing,
+              let w = all.first(where: { w in w.isPrivate == isPrivate && (isPrivate ? w === self : true) && w.tabs.contains { $0 === tab } })
+        else { NSSound.beep(); return }
+        // This window's bar stops editing (as after Escape or a load), so
+        // coming back to it finds the page focused.
+        if w !== self { window?.makeFirstResponder(current?.liveWebView) }
+        if let win = w.window {
+            if win.isMiniaturized { win.deminiaturize(nil) }
+            if w !== self { win.makeKeyAndOrderFront(nil) }
+        }
+        if w.current !== tab { w.select(tab) }
+        w.window?.makeFirstResponder(tab.liveWebView)
     }
 
     /// ⇧⌫: forgets the highlighted history page. Bookmarks and the search
@@ -1330,9 +1389,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     private func refreshSuggestions() {
         let mgr = HistoryManager.shared, marks = BookmarkManager.shared.bookmarks
-        // Bookmarks are suggested even with history off: they were saved on purpose.
-        guard mgr.enabled || !marks.isEmpty, addressField.currentEditor() != nil else { suggestions.close(); return }
-        suggestions.show(SuggestionsPopup.rows(for: typedPrefix, history: mgr.enabled ? mgr.history : nil, bookmarks: marks, now: Date()),
+        // Bookmarks and open tabs are suggested even with history off.
+        guard addressField.currentEditor() != nil else { suggestions.close(); return }
+        let tabs = switchTabRows(for: typedPrefix)
+        guard mgr.enabled || !marks.isEmpty || !tabs.isEmpty else { suggestions.close(); return }
+        suggestions.show(SuggestionsPopup.rows(for: typedPrefix, history: mgr.enabled ? mgr.history : nil, bookmarks: marks, now: Date(), tabs: tabs),
                          below: addressField)
     }
 
@@ -1342,6 +1403,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         guard (obj.object as? NSTextField) === addressField else { return }
         suggestions.close()
         typedPrefix = ""
+        switchTabItems = nil
+        switchTabs = [:]
         guard let tab = current else { return }
         address.reset(to: Self.addressText(for: tab))
         addressField.stringValue = address.text
@@ -2176,3 +2239,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     @objc func suspendBackgroundTabsNow(_ sender: Any?) { suspendBackgroundTabs(.memoryPressure) }
 }
+
+/// A tab the address bar may offer, without keeping it alive.
+struct WeakTabRef { weak var tab: Tab? }
