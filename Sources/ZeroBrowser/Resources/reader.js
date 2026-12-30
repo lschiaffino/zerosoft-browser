@@ -45,6 +45,10 @@
 
   const blocks = [];
   let chars = 0;
+  // Where the first text was lost (a block index): Reader says it may not
+  // show everything only when the article runs up to that point.
+  let stop = -1;
+  const cut = () => { truncated = true; if (stop < 0) stop = blocks.length; };
   const full = () => exhausted() || blocks.length >= MAX_BLOCKS || chars >= MAX_CHARS;
   const web = (u) => {
     try {
@@ -57,7 +61,7 @@
   // An image as big on the page as it is in Reader: its rendered box (not
   // its file's size), on the page and not clipped away by its ancestors.
   const image = (img) => {
-    if (full()) { truncated = true; return; }
+    if (full()) { cut(); return; }
     if (elHidden(img) || opacityOf(img) < 0.1 || cs(img).visibility !== 'visible') return;
     const r = img.getBoundingClientRect();
     if (r.right + scrollX < 0 || r.bottom + scrollY < 0) return;
@@ -87,7 +91,9 @@
     const pre = kind === 'pre';
     const runs = [], imgs = [];
     const push = (t, h) => {
-      if (!t || chars >= MAX_CHARS) return;
+      if (!t) return;
+      if (chars + t.length > MAX_CHARS) cut();
+      if (chars >= MAX_CHARS) return;
       t = wf(t.slice(0, MAX_CHARS - chars));
       if (h) chars += h.length;
       const last = runs[runs.length - 1];
@@ -129,7 +135,7 @@
         push(pre ? raw : raw.replace(/\s+/g, ' '), linkOf(n.parentElement));
       }
     };
-    for (const c of list) { if (full()) break; visit(c); }
+    for (const c of list) { if (full()) { cut(); break; } visit(c); }
     const hasText = runs.some((r) => r.t.trim());
     if (hasText || (cell && !full())) {
       const b = { k: kind, n: idOf(owner), r: hasText ? runs : [] };
@@ -146,11 +152,11 @@
   };
 
   const walk = (e, depth) => {
-    // Out of room: Reader says it shows only the start.
-    if (full()) { truncated = true; return; }
-    if (depth > MAX_DEPTH) { truncated = true; return; }
     const tag = e.tagName;
-    if (SKIP.has(tag)) return;
+    if (SKIP.has(tag)) return; // a trailing <script> isn't text lost
+    // Out of room: Reader may show only the start.
+    if (full()) { cut(); return; }
+    if (depth > MAX_DEPTH) { cut(); return; }
     if (elHidden(e)) { if (e.textContent.trim()) hidden++; return; }
     if (tag === 'IMG') { image(e); return; }
     if (tag === 'BR' || tag === 'HR') return;
@@ -167,6 +173,8 @@
     flush();
   };
   if (document.body) walk(document.body, 0);
+  // Out of time or nodes (visible.js): text was lost after the last block.
+  if (truncated && stop < 0) stop = blocks.length;
 
   // No <meta> author or site name: the user never saw them on the page, so
   // they can't speak in Reader's header (the byline comes from the text).
@@ -174,6 +182,6 @@
   return JSON.stringify({
     url: wf(location.href.slice(0, MAX_URL)), title: wf(document.title.slice(0, 500)),
     lang: attr(document.documentElement.lang, 40), dir: attr(document.documentElement.dir, 10),
-    nodes, blocks, hiddenTextDropped: hidden, truncated
+    nodes, blocks, hiddenTextDropped: hidden, truncated, stop: truncated ? stop : null
   });
 })();

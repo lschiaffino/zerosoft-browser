@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>The tide log, every hour | Ocean Daily</title></head>
+<body>
+<article class="post-content">
+  <h1>The tide log, every hour</h1>
+  <p>This page keeps a reading of the water level at the harbour wall for every hour of the year, which makes it very long, far longer than any article should be.</p>
+  <p>Readers who want the whole log should open the page itself; the summary at the top explains how the readings were taken, with a float gauge and a pen on paper, checked twice a day.</p>
+  <div id="log"></div>
+</article>
+<script>
+  // More paragraphs than Reader reads (its block limit is 4,000).
+  const log = document.getElementById('log');
+  const parts = [];
+  for (let i = 0; i < 4500; i++) parts.push('<p>Hour ' + i + ': the water stood at ' + (2 + Math.sin(i / 2)).toFixed(2) + ' m against the wall, calm, with a light wind.</p>');
+  log.innerHTML = parts.join('');
+</script>
+</body></html>

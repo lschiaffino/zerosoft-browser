@@ -560,7 +560,11 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   (header row, escaped cells, empty cells and colspan kept). A layout
   table, a one-column or one-row table, a grid of links, a huge table, a
   rowspan, or a row short of a cell hidden on the page stays paragraphs,
-  so a value never lands under the wrong header. Unlike
+  so a value never lands under the wrong header. Reader reads up to 4,000
+  blocks, 400,000 characters and 3 s of a page, so a huge or hostile page
+  can't stall it. When text is lost where the article was still going (not
+  only in comments after it), the article ends with a note in our words:
+  Reader may not show all of this page. Unlike
   Readability-based readers (Firefox's, Safari's), text a human can't see
   on the page (hidden, transparent, tiny, same color as the background,
   off-screen, clipped or covered, and images shown tiny, off-screen or
@@ -636,7 +640,7 @@ BENCH_URL=http://127.0.0.1:8765/page.html scripts/bench.sh 3 8 --restore   # res
 .build/debug/ZeroBrowser --keytest out.png [url]   # drive the tab shortcuts, PASS/FAIL per key
 .build/debug/ZeroBrowser --injection-suite Tests/InjectionPages/hidden-text.html   # hidden-instruction leaks (exit 0 = none)
 python3 -I scripts/serve-test-pages.py Tests/ReaderPages 8813   # in another terminal
-.build/debug/ZeroBrowser --reader-test out.png http://127.0.0.1:8813/index.html   # Reader: offered on the article (button, menu), shows its text, headings, quote, code, image and caption, the data table (header row, without its hidden cell) and none of the nav, sidebar, comments, share or cookie bar, the five hidden texts, the three hidden images or the <meta> site name; the page's DOM isn't touched; a tag in the text stays text; no scripts, default-src 'none' CSP; Sepia and Sans-serif apply in place (no reload, same scroll), are checked in the menu and kept for the next article; ⌘+ sizes Reader only; tab switch hides and restores it; a #fragment jump keeps it, a pushState to another address closes it; a link loads in the tab and closes it; a sign-in page offers none; a reload closes it; ⌘F finds in the article (once, highlighted over Reader), not the hidden text nor the nav, the page again when Reader is hidden and the article when it's back; Done gives the keyboard back to Reader; a crash's reload closes it and a second crash shows the crash panel, not Reader
+.build/debug/ZeroBrowser --reader-test out.png http://127.0.0.1:8813/index.html   # Reader: offered on the article (button, menu), shows its text, headings, quote, code, image and caption, the data table (header row, without its hidden cell) and none of the nav, sidebar, comments, share or cookie bar, the five hidden texts, the three hidden images or the <meta> site name; the page's DOM isn't touched; a tag in the text stays text; no scripts, default-src 'none' CSP; Sepia and Sans-serif apply in place (no reload, same scroll), are checked in the menu and kept for the next article; ⌘+ sizes Reader only; tab switch hides and restores it; a #fragment jump keeps it, a pushState to another address closes it; a link loads in the tab and closes it; a sign-in page offers none; a reload closes it; ⌘F finds in the article (once, highlighted over Reader), not the hidden text nor the nav, the page again when Reader is hidden and the article when it's back; Done gives the keyboard back to Reader; a crash's reload closes it and a second crash shows the crash panel, not Reader; a page longer than Reader reads (long.html) opens with its start and ends with the "may not show all of this page" note
 .build/debug/ZeroBrowser --find-test out.png Tests/FindPages/find.html   # find on page: counts, scripts, what the page could observe (+ two controls)
 .build/debug/ZeroBrowser --history-file /tmp/h.json --history-test out.png   # address bar suggestions, PASS/FAIL per check (throwaway history)
 python3 -I scripts/serve-test-pages.py Tests/DownloadPages 8766   # in another terminal

@@ -57,10 +57,13 @@ public struct ReaderInput: Decodable, Equatable {
     public var blocks: [Block]
     public var hiddenTextDropped: Int
     public var truncated: Bool
+    /// When truncated: the index of the first block after the lost text.
+    public var stop: Int?
     public init(url: String, title: String, byline: String? = nil, site: String? = nil, lang: String? = nil, dir: String? = nil,
-                nodes: [Node], blocks: [Block], hiddenTextDropped: Int = 0, truncated: Bool = false) {
+                nodes: [Node], blocks: [Block], hiddenTextDropped: Int = 0, truncated: Bool = false, stop: Int? = nil) {
         self.url = url; self.title = title; self.byline = byline; self.site = site; self.lang = lang; self.dir = dir
         self.nodes = nodes; self.blocks = blocks; self.hiddenTextDropped = hiddenTextDropped; self.truncated = truncated
+        self.stop = stop
     }
 }
 
@@ -112,6 +115,11 @@ public struct ReaderArticle: Equatable {
     /// page only https images do (no cleartext request the page didn't make).
     public var httpImages = false
     public var items: [Item]
+    /// reader.js lost text (its block, character, depth, node or time limit)
+    /// where the article was still going: Reader says it may not show
+    /// everything. Text lost only in comments or lists after the article
+    /// doesn't count.
+    public var truncated = false
     public var words: Int
     /// Minutes at 230 words a minute, at least 1.
     public var minutes: Int { max(1, Int((Double(words) / 230).rounded())) }
@@ -231,8 +239,9 @@ public enum ReaderExtractor {
 
         // Blocks under a root, minus nav/sidebars/comments inside it and link lists.
         var kept: [(ReaderInput.Block, String, [Int])] = []
+        var keptAt: [Int] = [] // each kept block's index in `blocks`
         var foundByline: String?
-        for (b, t) in zip(blocks, blockText) {
+        for (bi, (b, t)) in zip(blocks, blockText).enumerated() {
             let c = chain(b.n)
             guard let r = c.firstIndex(where: { roots.contains($0) }) else { continue }
             if c[..<r].contains(where: { isJunk(nodes[$0]) }) { continue }
@@ -241,6 +250,7 @@ public enum ReaderExtractor {
                 continue
             }
             kept.append((b, t, c))
+            keptAt.append(bi)
         }
 
         let pageURL = URL(string: input.url)
@@ -404,7 +414,22 @@ public enum ReaderExtractor {
         // The site, from the browser (the address, as the address bar shows it), not from the page.
         let site = pageURL?.host.map(HostDisplay.displayHost).flatMap { $0.isEmpty ? nil : $0 }
         return ReaderArticle(title: String(title.prefix(300)), byline: byline, site: site, lang: lang,
-                             rtl: input.dir?.lowercased() == "rtl", httpImages: httpPage, items: items, words: wordCount)
+                             rtl: input.dir?.lowercased() == "rtl", httpImages: httpPage, items: items,
+                             truncated: Self.articleCut(input, keptAt: keptAt, blockCount: blocks.count), words: wordCount)
+    }
+
+    /// Within this many blocks of the stop point, the article counts as cut there
+    /// (a share bar or byline line may sit between its last paragraph and the cut).
+    static let cutSlack = 3
+
+    /// Whether the text reader.js lost was in the article: the article starts
+    /// at or before the stop point and still runs within `cutSlack` blocks of it.
+    /// Without a stop point (an older answer), the flag stands.
+    static func articleCut(_ input: ReaderInput, keptAt: [Int], blockCount: Int) -> Bool {
+        guard input.truncated else { return false }
+        guard let stop = input.stop.map({ min(max($0, 0), blockCount) }) else { return true }
+        guard let first = keptAt.first, let last = keptAt.last else { return false }
+        return first <= stop && last >= stop - 1 - cutSlack
     }
 
     static func words(in s: String) -> Int {
@@ -551,6 +576,11 @@ public enum ReaderHTML {
         meta.append("\(a.minutes) min read")
         let site = a.site.map { "<p class=\"site\">\(escape($0))</p>" } ?? ""
         let lang = a.lang.map { " lang=\"\(escape($0))\"" } ?? ""
+        // Our words, never the page's: a long page may go past what Reader reads
+        // (in English and left to right, whatever the article's language).
+        if a.truncated {
+            body += "<p class=\"truncated\" role=\"note\" lang=\"en\" dir=\"ltr\">Reader may not show all of this page. Press ⇧⌘R to see it whole.</p>\n"
+        }
         return """
         <!doctype html>
         <html\(lang) dir="\(a.rtl ? "rtl" : "auto")" data-theme="\(appearance.theme.rawValue)" data-font="\(appearance.font.rawValue)"><head><meta charset="utf-8">
@@ -580,6 +610,7 @@ public enum ReaderHTML {
     h2 { font-size: 26px; } h3 { font-size: 22px; } h4, h5, h6 { font-size: 19px; }
     .site, .byline, .caption { font: 15px/1.4 -apple-system, system-ui, sans-serif; color: var(--muted); margin: 0 0 6px; }
     .caption { margin: -12px 0 24px; text-align: center; }
+    .truncated { font: 15px/1.4 -apple-system, system-ui, sans-serif; color: var(--muted); border-top: 1px solid var(--rule); padding-top: 12px; margin-top: 32px; }
     p, ul, ol, blockquote, pre, figure { margin: 0 0 1em; }
     a { color: var(--link); text-decoration: none; } a:hover { text-decoration: underline; }
     blockquote { border-inline-start: 3px solid var(--rule); padding-inline-start: 18px; color: var(--muted); font-style: italic; }
