@@ -18,6 +18,8 @@ final class TabSearchTest {
     private var failures = 0
     private var other: BrowserWindowController?
     private var priv: BrowserWindowController?
+    /// A third normal window with one tab, closed from the list.
+    private var lone: BrowserWindowController?
 
     init(controller: BrowserWindowController, output: URL, page: URL) {
         self.controller = controller
@@ -73,7 +75,14 @@ final class TabSearchTest {
         let b = BrowserWindowController(initialURL: nil)
         app?.show(b)
         sleeping("Echo invoices", "https://billing.example/echo", in: b)
+        sleeping("Foxtrot shop", "https://shop.example/foxtrot", in: b)
         other = b
+        let c = BrowserWindowController(initialURL: nil)
+        app?.show(c)
+        // Local HTML: the tab comes to the front of its window, with no network.
+        c.addTab(html: "<title>Golf club</title><p>Golf</p>")
+        if let start = c.tabs.first, c.tabs.count == 2 { c.close(start, remember: false) }
+        lone = c
         let p = BrowserWindowController(initialURL: nil, mode: .private)
         app?.show(p)
         sleeping("Secret private thing", "https://secret.example/", in: p)
@@ -88,7 +97,7 @@ final class TabSearchTest {
         guard let s = controller.tabSearch, s.isShown else { check(false, "⇧⌘A shows Search Tabs"); return finish() }
         check(controller.window?.firstResponder === s.field.currentEditor(), "the search field has focus")
         let all = opens(s)
-        let expected = controller.tabs.count + b.tabs.count
+        let expected = controller.tabs.count + b.tabs.count + (lone?.tabs.count ?? 0)
         check(all.count == expected, "every normal window's tabs are listed (\(all.count) of \(expected))")
         check(!all.contains { $0.contains("Secret") }, "a private window's tab is never listed in a normal window")
         check(all.contains("Echo invoices"), "a tab in the other normal window is listed")
@@ -126,7 +135,115 @@ final class TabSearchTest {
         s.fieldAction()
         check(opens(s).count == all.count, "clearing the field lists every tab again (\(opens(s).count))")
         type(s, "a")
-        shoot(suffix: "") { [self] in switching(s, b, p) }
+        shoot(suffix: "") { [self] in closing(s, b, p) }
+    }
+
+    private func row(_ s: TabSearchOverlay, _ text: String) -> Int? { s.rowsForTest.firstIndex(of: text) }
+
+    /// Closing from the list (X and ⌘⌫), and the list following tab changes.
+    private func closing(_ s: TabSearchOverlay, _ b: BrowserWindowController, _ p: BrowserWindowController) {
+        type(s, "")
+        let here = "open:" + (controller.current?.displayTitle ?? "")
+        guard let cafe = row(s, "open:Café Tortoni"), let me = row(s, here) else { check(false, "rows to close"); return finish() }
+        check(s.closeButtonForTest(me) == nil, "the tab in front of this window has no X (⌘W closes it)")
+        check(s.closeButtonForTest(cafe) != nil, "another tab's row has an X")
+        let sel = s.selectedRowForTest
+        let hiddenElsewhere = s.rowsForTest.indices.filter { $0 != sel && $0 != cafe }.allSatisfy { !s.closeShownForTest($0) }
+        check(s.closeShownForTest(sel) && hiddenElsewhere, "only the highlighted row shows its X")
+        s.setHoverForTest(cafe, true)
+        check(s.closeShownForTest(cafe), "hovering a row shows its X")
+        s.setHoverForTest(cafe, false)
+        check(sel == cafe || !s.closeShownForTest(cafe), "and leaving it hides it again")
+
+        // The X closes the tab and the list stays, with the query.
+        type(s, "cafe")
+        let before = controller.tabs.count
+        s.closeButtonForTest(1)?.performClick(nil)
+        check(controller.tabs.count == before - 1 && !controller.tabs.contains { $0.displayTitle == "Café Tortoni" },
+              "the X closes that tab (\(controller.tabs.map(\.displayTitle)))")
+        check(s.isShown && s.field.stringValue == "cafe" && controller.window?.firstResponder === s.field.currentEditor(),
+              "the list stays up with the query and focus in the field")
+        check(s.rowsForTest == ["header:Recently Closed", "closed:Café Tortoni"],
+              "the closed tab moves to Recently Closed right away (\(s.rowsForTest))")
+        // Nothing else changes meanwhile (Café was asleep): no second rebuild comes later.
+        let closeRefreshes = s.refreshesForTest
+        after(0.3) { [self] in
+            check(s.refreshesForTest == closeRefreshes, "a close from the list rebuilds it once, not again later")
+            closingKeys(s, b, p)
+        }
+    }
+
+    private func closingKeys(_ s: TabSearchOverlay, _ b: BrowserWindowController, _ p: BrowserWindowController) {
+
+        // With text in the field, ⌘⌫ edits the text and closes nothing.
+        type(s, "foxtrot")
+        let editor = (s.field.currentEditor() as? NSTextView) ?? NSTextView()
+        let handled = s.control(s.field, textView: editor, doCommandBy: #selector(NSResponder.deleteToBeginningOfLine(_:)))
+        check(!handled && b.tabs.contains { $0.displayTitle == "Foxtrot shop" }, "with a query typed, ⌘⌫ is left to the field")
+        // Empty field: ⌘⌫ closes the highlighted tab, in another window too.
+        type(s, "")
+        if let f = row(s, "open:Foxtrot shop") { s.table.selectRowIndexes([f], byExtendingSelection: false) }
+        let foxRow = s.selectedRowForTest
+        key(s, #selector(NSResponder.deleteToBeginningOfLine(_:)))
+        check(!b.tabs.contains { $0.displayTitle == "Foxtrot shop" }, "⌘⌫ closes the highlighted tab in the other window")
+        check(s.rowsForTest.contains("closed:Foxtrot shop") && !s.rowsForTest.contains("open:Foxtrot shop"),
+              "it is listed under Recently Closed (\(s.rowsForTest))")
+        check(s.selectedRowForTest == foxRow && s.isPickable(foxRow), "the highlight moves to the row now in its place")
+        if let f = row(s, "closed:Foxtrot shop") { s.table.selectRowIndexes([f], byExtendingSelection: false) }
+        key(s, #selector(NSResponder.insertNewline(_:)))
+        check(b.tabs.contains { $0.displayTitle == "Foxtrot shop" }, "Return on it brings it back")
+        controller.window?.makeKeyAndOrderFront(nil)
+        controller.searchTabs(nil)
+
+        // ⌘⌫ on the tab in front: nothing closes.
+        type(s, "")
+        if let me2 = row(s, "open:" + (controller.current?.displayTitle ?? "")) { s.table.selectRowIndexes([me2], byExtendingSelection: false) }
+        let count = controller.tabs.count
+        key(s, #selector(NSResponder.deleteToBeginningOfLine(_:)))
+        check(controller.tabs.count == count && s.isShown, "⌘⌫ on the tab in front closes nothing")
+        live(s, b, p)
+    }
+
+    private func live(_ s: TabSearchOverlay, _ b: BrowserWindowController, _ p: BrowserWindowController) {
+        // The list follows a tab closed elsewhere (its page, ⌘W in another window).
+        guard let bank = row(s, "open:Bank login"),
+              let evil = controller.tabs.first(where: { $0.displayTitle.hasPrefix("Evil") }) else { check(false, "live rows"); return finish() }
+        s.table.selectRowIndexes([bank], byExtendingSelection: false)
+        let refreshes = s.refreshesForTest
+        controller.close(evil)
+        after(0.3) { [self] in
+            check(!s.rowsForTest.contains { $0.hasPrefix("open:Evil") } && s.rowsForTest.contains { $0.hasPrefix("closed:Evil") },
+                  "a tab closed meanwhile leaves the list and shows as closed (\(s.rowsForTest))")
+            // At least one: the reopened Foxtrot tab may still be retitling itself (exactly-once is checked above, while quiet).
+            check(s.refreshesForTest > refreshes, "the change rebuilt the list (\(s.refreshesForTest - refreshes))")
+            check(s.rowsForTest.indices.contains(s.selectedRowForTest) && s.rowsForTest[s.selectedRowForTest] == "open:Bank login",
+                  "the highlight stays on the same tab")
+            // A private window's changes are never looked at.
+            let r2 = s.refreshesForTest
+            p.renderTabs()
+            after(0.3) { [self] in
+                check(s.refreshesForTest == r2, "a private window's tab changes don't touch a normal window's list")
+                lastTab(s, b, p)
+            }
+        }
+    }
+
+    /// Closing another window's only tab closes that window; the list then forgets it.
+    private func lastTab(_ s: TabSearchOverlay, _ b: BrowserWindowController, _ p: BrowserWindowController) {
+        guard let golf = row(s, "open:Golf club") else { check(false, "the lone window's tab is listed"); return finish() }
+        check(s.closeTab(at: golf), "the X closes another window's only tab")
+        after(0.5) { [self] in
+            check(lone?.window?.isVisible != true && !(app?.windows.contains { $0 === lone } ?? false), "that window closes")
+            check(!s.rowsForTest.contains { $0.hasSuffix("Golf club") }, "and the list no longer offers its tab (\(s.rowsForTest))")
+            check(s.isShown && s.isPickable(s.selectedRowForTest), "the list stays up with a highlighted row")
+            do {
+                if let i = row(s, "open:Bank login") { s.setHoverForTest(i, true) }
+                controller.window?.contentView?.layoutSubtreeIfNeeded()
+                check(s.heightConstraintsForTest == 1 && s.frame.height > 300,
+                      "opened again, the list still sizes to its rows (\(s.heightConstraintsForTest) height constraints, \(Int(s.frame.height)) pt)")
+                shoot(suffix: "-close") { [self] in switching(s, b, p) }
+            }
+        }
     }
 
     private func switching(_ s: TabSearchOverlay, _ b: BrowserWindowController, _ p: BrowserWindowController) {

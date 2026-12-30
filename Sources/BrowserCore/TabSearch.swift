@@ -152,4 +152,17 @@ public enum TabSearch {
         if !out.contains(where: { same($0, window) }) { out.insert(window, at: 0) }
         return out
     }
+
+    /// The row to highlight after the list is rebuilt while it is up (a tab closed
+    /// from it or by its page, a title changed). `rows` holds each row's id, nil for
+    /// headers. The highlight stays on the same item if it is still listed. If it
+    /// isn't, it goes to the first pickable row at or after `index` (the one that took
+    /// its place), else the last pickable row. nil when nothing was highlighted
+    /// (`index` < 0) or nothing is pickable.
+    public static func reselect<ID: Hashable>(previous: ID?, at index: Int, in rows: [ID?]) -> Int? {
+        if let previous, let i = rows.firstIndex(where: { $0 == previous }) { return i }
+        guard index >= 0 else { return nil }
+        let pickable = rows.indices.filter { rows[$0] != nil }
+        return pickable.first { $0 >= index } ?? pickable.last
+    }
 }

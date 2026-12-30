@@ -712,6 +712,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         }
         // Every tab change (open, close, select, navigate, title) passes here.
         SessionManager.shared.scheduleSave()
+        // Search Tabs, if up in a window listing this one, follows.
+        NotificationCenter.default.post(name: .browserTabsChanged, object: self)
     }
 
     func syncChrome() {
@@ -770,7 +772,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         tab.closeOutDialogs(otherTabPIDs: otherTabPIDs(excluding: tab))
         tab.liveWebView?.removeFromSuperview()
         tabs.remove(at: i)
-        if tabs.isEmpty { current = nil; window?.close(); return }
+        if tabs.isEmpty {
+            current = nil
+            NotificationCenter.default.post(name: .browserTabsChanged, object: self)
+            window?.close()
+            return
+        }
         guard tab === current else { renderTabs(); return }
         if let returnTo, tabs.contains(where: { $0 === returnTo }) { select(returnTo); return }
         // The tab that took its place, else its left neighbour, else any tab but `avoid`.

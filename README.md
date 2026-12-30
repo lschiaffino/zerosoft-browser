@@ -25,7 +25,14 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   overview search is reported to hang past 50 tabs; ours ranks 1,000 tabs
   in under 10 ms per keystroke in a debug build, see PERF.md). Titles and
   addresses are read up to 300 characters, so a page can't slow the list
-  with a huge title or path
+  with a huge title or path.
+  Close tabs from the list: the highlighted or hovered row shows an X (Chrome
+  shows it on hover only), and ⌘⌫ with the field empty closes the
+  highlighted tab. The tab in front has no X, since ⌘W closes it. A closed tab
+  moves straight to Recently Closed in the same list, one Return away. The
+  list stays live while it's up: a tab that closes, opens, sleeps or changes
+  title in a listed window updates its row, and the query and highlight are
+  kept
 - Switch to Tab in the address bar, as in Chrome and Firefox: from two typed
   characters, up to two open tabs matching the text (title or address) come
   first in the suggestions, marked "Switch to Tab · host". ↓ Return or a
