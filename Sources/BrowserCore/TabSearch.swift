@@ -113,6 +113,36 @@ public enum TabSearch {
         return scored.prefix(max(0, limit)).map(\.0)
     }
 
+    /// Address bar "Switch to Tab" rows: the open tabs (never the one the
+    /// bar belongs to) best matching what was typed, at most `limit`, and
+    /// only once `minLength` characters are typed (one letter matches nearly
+    /// every tab). An address typed in full ("https://…") is matched on its
+    /// host and path, as tabs are.
+    public static let switchMinLength = 2
+    public static func switchCandidates<ID>(_ items: [Item<ID>], typed: String, excluding current: ID?, limit: Int = 2) -> [Item<ID>] {
+        var q = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard q.count >= switchMinLength else { return [] }
+        if let u = URL(string: q), u.scheme == "http" || u.scheme == "https", u.host != nil { q = address(u) }
+        else if q.lowercased().hasPrefix("www.") { q = String(q.dropFirst(4)) }
+        return rank(items.filter { $0.id != current }, query: q, limit: limit)
+    }
+
+    /// Same page as an open tab (the whole address but the #fragment; a
+    /// different query is a different page, as `watch?v=1` and `?v=2`): its
+    /// history row is dropped in favour of "Switch to Tab".
+    public static func samePage(_ a: URL?, _ b: URL?) -> Bool {
+        func key(_ u: URL?) -> String? {
+            guard let u, var c = URLComponents(url: u, resolvingAgainstBaseURL: false), c.host != nil else { return nil }
+            c.fragment = nil
+            c.scheme = c.scheme?.lowercased()
+            c.host = c.host?.lowercased()
+            if c.path.isEmpty { c.path = "/" }
+            return c.string
+        }
+        guard let ka = key(a) else { return false }
+        return ka == key(b)
+    }
+
     /// Which windows' tabs a window's search lists. A normal window lists every
     /// normal window. A private window lists only its own tabs, because each private
     /// window has its own store. A normal window never lists a private one.

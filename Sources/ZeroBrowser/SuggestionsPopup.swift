@@ -8,7 +8,16 @@ import BrowserCore
 /// A borderless child panel that never becomes key, so the address field
 /// keeps focus and the page can't draw over it (it is our own window).
 final class SuggestionsPopup {
+    /// An open tab the typed text matches (TabSearch.switchCandidates).
+    struct SwitchTab: Equatable {
+        let id: ObjectIdentifier
+        let title: String
+        let host: String
+        let url: URL?
+    }
+
     enum Row: Equatable {
+        case tab(SwitchTab)
         case bookmark(Bookmark)
         case page(HistoryEntry)
         case search(String)
@@ -61,15 +70,18 @@ final class SuggestionsPopup {
 
     /// Rows for `typed` (the user's own text, without inline completion).
     /// `history` nil: history is off (bookmarks still show).
-    static func rows(for typed: String, history: History?, bookmarks: Bookmarks, now: Date) -> [Row] {
+    /// `tabs`: open tabs to offer first as "Switch to Tab"; a history page
+    /// that is one of them isn't listed again.
+    static func rows(for typed: String, history: History?, bookmarks: Bookmarks, now: Date, tabs: [SwitchTab] = []) -> [Row] {
         let merged = Bookmarks.merge(bookmarks: bookmarks.suggestions(for: typed, limit: maxBookmarks),
                                      pages: history?.suggestions(for: typed, limit: maxPages, now: now) ?? [],
                                      maxBookmarks: maxBookmarks, total: maxPages)
-        guard !merged.strong.isEmpty || !merged.pages.isEmpty || !merged.weak.isEmpty else { return [] }
+        guard !tabs.isEmpty || !merged.strong.isEmpty || !merged.pages.isEmpty || !merged.weak.isEmpty else { return [] }
         let q = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         // A search row only when Return would search (not for "example.com").
         let isSearch = Omnibox.url(for: q)?.host == "duckduckgo.com" && !q.lowercased().contains("duckduckgo.com")
-        return merged.strong.map { .bookmark($0) } + merged.pages.map { .page($0) } + merged.weak.map { .bookmark($0) }
+        let pages = merged.pages.filter { e in !tabs.contains { TabSearch.samePage($0.url, URL(string: e.url)) } }
+        return tabs.map { .tab($0) } + merged.strong.map { .bookmark($0) } + pages.map { .page($0) } + merged.weak.map { .bookmark($0) }
             + (isSearch ? [.search(q)] : [])
     }
 
@@ -141,6 +153,13 @@ private final class SuggestionRowView: NSView {
         // truncates first, so a long title can't push the real site out.
         var hostFirst = false
         switch row {
+        case .tab(let t):
+            // Open already: Return switches to it instead of loading it again.
+            icon = "square.on.square"
+            title = t.title
+            // Never the title alone: a page without a host says so.
+            detail = "Switch to Tab · " + (t.host.isEmpty ? "local page" : t.host)
+            hostFirst = true
         case .bookmark(let b):
             // The name is the page's (or the user's); the address next to it is the truth.
             icon = "star"
