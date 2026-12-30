@@ -108,6 +108,39 @@ final class ReaderView: NSView, WKNavigationDelegate {
         if rulesReady { articleLoad = webView.loadHTMLString(html, baseURL: nil) }
     }
 
+    /// The same article in another appearance: two attributes on the
+    /// loaded page's root (from the find world; the page runs no script).
+    /// The block at the top of the view stays where it was (a new font
+    /// reflows the text), and find's highlights follow the text, with the
+    /// current match unchanged. An article still loading is loaded again in
+    /// the new appearance.
+    func restyle(_ html: String, _ appearance: ReaderAppearance) {
+        guard shownHTML != nil, html != shownHTML else { return }
+        shownHTML = html
+        guard isLoaded else {
+            if rulesReady { articleLoad = webView.loadHTMLString(html, baseURL: nil) }
+            return
+        }
+        webView.callAsyncJavaScript(Self.restyleJS, arguments: ["t": appearance.theme.rawValue, "f": appearance.font.rawValue],
+                                    in: nil, in: Tab.findWorld) { _ in }
+    }
+
+    static let restyleJS = """
+    const root = document.documentElement;
+    let anchor = null, top = 0;
+    if (window.scrollY > 0) {
+      for (const b of document.querySelectorAll('article p, article h2, article h3, article h4, article h5, article h6, article li, article pre, article figure, article header')) {
+        const r = b.getBoundingClientRect();
+        if (r.height > 0 && r.bottom > 0) { anchor = b; top = r.top; break; }
+      }
+    }
+    root.dataset.theme = t;
+    root.dataset.font = f;
+    if (anchor) window.scrollBy(0, anchor.getBoundingClientRect().top - top);
+    if (globalThis.zsFind) zsFind.report();
+    return true;
+    """
+
     /// Drops the page (memory) when no tab of the window is in Reader.
     func clear() {
         shownHTML = nil
@@ -255,7 +288,7 @@ extension BrowserWindowController {
                 self.readerOpenedForTest?(nil, input.map { ($0, ms) })
                 return
             }
-            tab.readerHTML = ReaderHTML.render(article)
+            tab.readerHTML = ReaderHTML.render(article, appearance: Self.readerAppearance)
             tab.readerURL = readAt
             self.readerOpenedForTest?(article, (input, ms))
             if tab === self.current {
@@ -303,7 +336,10 @@ extension BrowserWindowController {
             rv.trailingAnchor.constraint(equalTo: wv.trailingAnchor),
         ])
         rv.webView.pageZoom = tab.readerZoom
-        rv.show(html)
+        // A tab in the background kept the appearance it was opened with.
+        let styled = ReaderHTML.restyled(html, Self.readerAppearance)
+        tab.readerHTML = styled
+        rv.show(styled)
     }
 
     func syncReaderButton() {
@@ -313,6 +349,7 @@ extension BrowserWindowController {
                                      accessibilityDescription: open ? "Hide Reader" : "Show Reader")
         readerButton.contentTintColor = open ? .controlAccentColor : nil
         readerButton.toolTip = open ? "Hide Reader (⇧⌘R)" : "Show Reader (⇧⌘R)"
+        readerStyleButton.isHidden = !open
     }
 
     /// After each load: does the page read like an article? (button only).
@@ -340,6 +377,69 @@ extension BrowserWindowController {
         guard tab.readerHTML != nil, let wv = tab.liveWebView, !wv.isLoading,
               !ReaderExtractor.stillShows(opened: tab.readerURL, now: wv.url) else { return }
         closeReader(in: tab)
+    }
+
+    // MARK: Reader appearance
+
+    static var readerAppearance: ReaderAppearance { BrowserSettings.readerAppearance(in: AppSettings.defaults) }
+
+    /// The theme and font items, for the "Aa" button and View ▸ Reader Appearance.
+    static func readerAppearanceItems() -> [NSMenuItem] {
+        var items: [NSMenuItem] = []
+        for t in ReaderAppearance.Theme.allCases {
+            let i = NSMenuItem(title: t.title, action: #selector(chooseReaderAppearance(_:)), keyEquivalent: "")
+            i.representedObject = "theme:" + t.rawValue
+            items.append(i)
+        }
+        items.append(.separator())
+        for f in ReaderAppearance.Font.allCases {
+            let i = NSMenuItem(title: f.title, action: #selector(chooseReaderAppearance(_:)), keyEquivalent: "")
+            i.representedObject = "font:" + f.rawValue
+            items.append(i)
+        }
+        return items
+    }
+
+    /// The "Aa" button next to the Reader button: the menu under it.
+    @objc func showReaderAppearanceMenu(_ sender: NSButton) {
+        let menu = NSMenu(title: "Reader Appearance")
+        for i in Self.readerAppearanceItems() {
+            i.target = self
+            menu.addItem(i)
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
+    }
+
+    /// The item's state (a checkmark on the current theme and font); only while Reader is up.
+    func validateReaderAppearance(_ item: NSMenuItem) -> Bool {
+        guard let tag = item.representedObject as? String else { return false }
+        let a = Self.readerAppearance
+        item.state = tag == "theme:" + a.theme.rawValue || tag == "font:" + a.font.rawValue ? .on : .off
+        return isReaderShown
+    }
+
+    /// A theme or font: kept as the setting, applied at once to the
+    /// article on screen in every window (a tab in the background gets it
+    /// when it is shown).
+    @objc func chooseReaderAppearance(_ sender: Any?) {
+        guard let tag = (sender as? NSMenuItem)?.representedObject as? String else { return }
+        var a = Self.readerAppearance
+        let parts = tag.split(separator: ":", maxSplits: 1).map(String.init)
+        guard parts.count == 2 else { return }
+        if parts[0] == "theme", let t = ReaderAppearance.Theme(rawValue: parts[1]) { a.theme = t }
+        else if parts[0] == "font", let f = ReaderAppearance.Font(rawValue: parts[1]) { a.font = f }
+        else { return }
+        BrowserSettings.setReaderAppearance(a, in: AppSettings.defaults)
+        var controllers = (NSApp.delegate as? AppDelegate)?.windows ?? []
+        if !controllers.contains(where: { $0 === self }) { controllers.append(self) }
+        for wc in controllers { wc.readerAppearanceChanged(a) }
+    }
+
+    func readerAppearanceChanged(_ a: ReaderAppearance) {
+        guard let tab = current, let html = tab.readerHTML, let rv = readerViewStorage, rv.superview != nil else { return }
+        let styled = ReaderHTML.restyled(html, a)
+        tab.readerHTML = styled
+        rv.restyle(styled, a)
     }
 
     /// ⌘+ / ⌘− / ⌘0 while Reader is up: its text size, not the site's zoom.

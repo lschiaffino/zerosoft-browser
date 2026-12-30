@@ -530,6 +530,10 @@ enum MainMenu {
         view.addItem(withTitle: "Reload Without Blocking", action: #selector(BrowserWindowController.reloadWithoutBlocking(_:)), keyEquivalent: "")
         // ⇧⌘R, as in Safari: the article alone (ReaderMode.swift).
         view.addItem(withTitle: "Show Reader", action: #selector(BrowserWindowController.toggleReader(_:)), keyEquivalent: "R")
+        // Theme and font of Reader, as in Safari's "Aa" menu (also the button by the Reader button).
+        let readerLook = NSMenu(title: "Reader Appearance")
+        for i in BrowserWindowController.readerAppearanceItems() { readerLook.addItem(i) }
+        view.addItem(withTitle: "Reader Appearance", action: nil, keyEquivalent: "").submenu = readerLook
         view.addItem(withTitle: "Toggle Agent", action: #selector(BrowserWindowController.toggleAgent(_:)), keyEquivalent: "e")
         let downloads = view.addItem(withTitle: "Show Downloads", action: #selector(BrowserWindowController.showDownloads(_:)), keyEquivalent: "l")
         downloads.keyEquivalentModifierMask = [.command, .option]

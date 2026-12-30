@@ -126,4 +126,15 @@ private func withSuite(_ body: (UserDefaults) -> Void) {
         BrowserSettings.setSwitchToNewTabs(false, in: d)
         #expect(!BrowserSettings.switchToNewTabs(in: d))
     }
+
+    @Test func readerAppearanceRoundTrips() {
+        withSuite { d in
+            #expect(BrowserSettings.readerAppearance(in: d) == .default)
+            BrowserSettings.setReaderAppearance(ReaderAppearance(theme: .sepia, font: .sans), in: d)
+            #expect(BrowserSettings.readerAppearance(in: d) == ReaderAppearance(theme: .sepia, font: .sans))
+            d.set("neon", forKey: BrowserSettings.readerThemeKey)
+            #expect(BrowserSettings.readerAppearance(in: d).theme == .automatic)
+            #expect(BrowserSettings.readerAppearance(in: d).font == .sans)
+        }
+    }
 }

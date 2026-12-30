@@ -42,6 +42,21 @@ public enum BrowserSettings {
         d.set(on, forKey: switchToNewTabsKey)
     }
 
+    // MARK: Reader appearance
+
+    /// The Reader "Aa" menu (and View ▸ Reader Appearance): theme and font.
+    public static let readerThemeKey = "readerTheme"
+    public static let readerFontKey = "readerFont"
+
+    public static func readerAppearance(in d: UserDefaults) -> ReaderAppearance {
+        ReaderAppearance(theme: d.string(forKey: readerThemeKey), font: d.string(forKey: readerFontKey))
+    }
+
+    public static func setReaderAppearance(_ a: ReaderAppearance, in d: UserDefaults) {
+        d.set(a.theme.rawValue, forKey: readerThemeKey)
+        d.set(a.font.rawValue, forKey: readerFontKey)
+    }
+
     // MARK: Remove history items after…
 
     /// The choices offered, in days. The longest is history's own cap

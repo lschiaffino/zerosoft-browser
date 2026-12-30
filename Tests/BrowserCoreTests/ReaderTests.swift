@@ -220,7 +220,7 @@ struct ReaderTests {
         let a = try #require(ReaderExtractor.article(from: input))
         #expect(a.minutes == 1)
         #expect(a.rtl)
-        #expect(ReaderHTML.render(a).contains("<html lang=\"en\" dir=\"rtl\">"))
+        #expect(ReaderHTML.render(a).contains("<html lang=\"en\" dir=\"rtl\" "))
     }
 
     @Test func hostileNodeGraphsDontHang() {
@@ -236,5 +236,49 @@ struct ReaderTests {
         #expect(input.nodes[1].r == "note")
         #expect(input.blocks[0].r?[1].h == "https://b.example/")
         #expect(input.hiddenTextDropped == 2)
+    }
+}
+
+@Suite("Reader appearance")
+struct ReaderAppearanceTests {
+    @Test func theRootCarriesThemeAndFont() throws {
+        let a = try #require(ReaderExtractor.article(from: standardPage().input()))
+        let plain = ReaderHTML.render(a)
+        #expect(plain.contains("data-theme=\"automatic\" data-font=\"serif\""), "default: follow the system, serif")
+        let sepia = ReaderHTML.render(a, appearance: ReaderAppearance(theme: .sepia, font: .sans))
+        #expect(sepia.contains("data-theme=\"sepia\" data-font=\"sans\""))
+        // Same article, only the two attributes differ.
+        #expect(sepia.replacingOccurrences(of: "data-theme=\"sepia\" data-font=\"sans\"", with: "data-theme=\"automatic\" data-font=\"serif\"") == plain)
+    }
+
+    @Test func restyledChangesOnlyTheRoot() throws {
+        var b = standardPage()
+        // An article that writes the attributes itself can't be the one swapped.
+        b.p("Trick: data-theme=\"dark\" data-font=\"sans\" is just text in this long enough paragraph about tides and the moon.",
+            in: try #require(b.nodes.firstIndex { $0.t == "article" }))
+        let a = try #require(ReaderExtractor.article(from: b.input()))
+        let plain = ReaderHTML.render(a)
+        let dark = ReaderHTML.restyled(plain, ReaderAppearance(theme: .dark, font: .sans))
+        #expect(dark == ReaderHTML.render(a, appearance: ReaderAppearance(theme: .dark, font: .sans)))
+        #expect(ReaderHTML.restyled(dark, .default) == plain, "and back")
+        #expect(ReaderHTML.restyled("<p>no root attributes</p>", .default) == "<p>no root attributes</p>")
+    }
+
+    @Test func everyThemeAndFontHasItsStyle() throws {
+        let html = ReaderHTML.render(try #require(ReaderExtractor.article(from: standardPage().input())))
+        for t in ReaderAppearance.Theme.allCases where t != .automatic {
+            #expect(html.contains(":root[data-theme=\(t.rawValue)]"), "\(t)")
+        }
+        #expect(html.contains(":root[data-font=sans] body"))
+        // Still only our own style: no font or stylesheet fetched.
+        #expect(!html.contains("@import") && !html.contains("@font-face") && !html.contains("url("))
+    }
+
+    @Test func storedValuesThatAreNotChoicesReadAsDefault() {
+        #expect(ReaderAppearance(theme: nil, font: nil) == .default)
+        #expect(ReaderAppearance(theme: "Sepia", font: "comic") == .default, "case matters; unknown fonts aren't used")
+        #expect(ReaderAppearance(theme: "dark", font: "sans") == ReaderAppearance(theme: .dark, font: .sans))
+        #expect(ReaderAppearance.Theme.allCases.map(\.title) == ["Automatic", "Light", "Sepia", "Dark"])
+        #expect(ReaderAppearance.Font.allCases.map(\.title) == ["Serif", "Sans-serif"])
     }
 }
