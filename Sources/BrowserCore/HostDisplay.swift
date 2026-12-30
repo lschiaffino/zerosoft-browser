@@ -43,7 +43,17 @@ public enum HostDisplay {
         for (i, label) in labels.enumerated() where label.lowercased().hasPrefix("xn--") {
             if !isSafeLabel(decoded[i], tld: tld) { return host }
         }
-        return decoded.joined(separator: ".")
+        let shown = decoded.joined(separator: ".")
+        // What's shown must open the same site when typed, pasted or
+        // completed back: IDNA maps some letters elsewhere (`straße` →
+        // `strasse`, `ſ` → `s`, `ª` → `a`), which would load another host.
+        guard roundTrips(shown, to: host) else { return host }
+        return shown
+    }
+
+    /// `shown`, typed as an address, reaches exactly `host`.
+    static func roundTrips(_ shown: String, to host: String) -> Bool {
+        URL(string: "https://\(shown)/")?.host?.lowercased() == host.lowercased()
     }
 
     /// `url`'s address as shown: user info dropped (see `URLUserInfo`) and

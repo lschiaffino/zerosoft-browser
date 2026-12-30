@@ -147,7 +147,8 @@ public struct Bookmarks: Codable, Equatable, Sendable {
     /// "https://www.Example.com:8443/x" → "example.com:8443".
     public static func siteLabel(_ url: String) -> String {
         guard let c = URLComponents(string: url) else { return "" }
-        var h = History.bareHost(c.url)
+        // As written when safe (`münchen.de`); lookalikes stay `xn--`.
+        var h = HostDisplay.displayHost(History.bareHost(c.url))
         if let port = c.port { h += ":\(port)" }
         return h
     }

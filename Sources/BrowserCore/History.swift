@@ -4,7 +4,7 @@ import Foundation
 /// untrusted display text (capped, control characters removed).
 public struct HistoryEntry: Codable, Equatable, Sendable {
     public let url: String
-    public var title: String? { didSet { lowerTitle = title?.lowercased() ?? ""; haystack = Self.haystack(display, lowerTitle) } }
+    public var title: String? { didSet { lowerTitle = title?.lowercased() ?? ""; haystack = Self.haystack(searchURL, lowerTitle) } }
     /// Times the page was visited, and how many of those were typed or
     /// picked in the address bar (a stronger signal of intent).
     public var visits: Int
@@ -16,6 +16,8 @@ public struct HistoryEntry: Codable, Equatable, Sendable {
     /// stored on disk) so a keystroke doesn't re-parse 10k URLs.
     public let display: String
     public let host: String
+    /// `host` as the list shows it (`münchen.de`; lookalikes stay `xn--`).
+    public let displayHost: String
     private(set) var lowerTitle: String
     /// display + "\n" + lowercased title as UTF-8, for fast term matching.
     private(set) var haystack: [UInt8]
@@ -24,9 +26,18 @@ public struct HistoryEntry: Codable, Equatable, Sendable {
         self.url = url; self.title = title; self.visits = visits; self.typed = typed; self.lastVisit = lastVisit
         display = History.displayForm(url)
         host = History.bareHost(URL(string: url))
+        displayHost = HostDisplay.displayHost(host)
         lowerTitle = title?.lowercased() ?? ""
-        haystack = Self.haystack(display, lowerTitle)
+        haystack = Self.haystack(Self.searchURL(url: url, display: display, unicodeHost: displayHost != host), lowerTitle)
     }
+
+    /// What queries match on the address side: the shown form, plus the
+    /// ASCII form when the host differs (a pasted
+    /// `https://xn--mnchen-3ya.de/stadt` still finds `münchen.de/stadt`).
+    static func searchURL(url: String, display: String, unicodeHost: Bool) -> String {
+        unicodeHost ? display + "\n" + History.displayForm(url, unicode: false) : display
+    }
+    var searchURL: String { Self.searchURL(url: url, display: display, unicodeHost: displayHost != host) }
 
     static func haystack(_ display: String, _ title: String) -> [UInt8] { Array((display + "\n" + title).utf8) }
 
@@ -234,13 +245,21 @@ public struct History: Codable, Equatable, Sendable {
         var best: (Double, String)?
         var hostScores: [String: Double] = [:]
         for e in entries.values where e.typed > 0 {
-            let h = e.host
+            // As written ("münch" → "en.de"); the ASCII form still completes
+            // what was typed in it ("xn--mnch" → "en-3ya.de").
+            let h = e.displayHost.utf8.starts(with: q.utf8) ? e.displayHost : e.host
             guard h.utf8.count > q.utf8.count, h.utf8.starts(with: q.utf8) else { continue }
             hostScores[h] = max(hostScores[h] ?? 0, Self.frecency(e, now: now))
         }
         for (h, s) in hostScores where best == nil || s > best!.0 || (s == best!.0 && h < best!.1) { best = (s, h) }
         guard let host = best?.1 else { return nil }
-        return String(host.dropFirst(q.count))
+        // Cut where the bytes matched (a Character count could differ); never
+        // in the middle of a character (`ह` + `ि…`): no completion then.
+        let rest = String(decoding: host.utf8.dropFirst(q.utf8.count), as: UTF8.self)
+        if let first = rest.unicodeScalars.first,
+           [.nonspacingMark, .spacingMark, .enclosingMark].contains(first.properties.generalCategory)
+            || first.properties.isGraphemeExtend || first.value == 0x200D { return nil }
+        return rest
     }
 
     /// (visits + 2 × typed) × recency weight.
@@ -257,7 +276,8 @@ public struct History: Codable, Equatable, Sendable {
     /// Lowercased, trimmed, without a leading scheme or "www." — so
     /// "https://www.Git" and "git" mean the same thing.
     public static func normalizedQuery(_ query: String) -> String {
-        var q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        // NFC, as hosts are shown: a pasted decomposed "mu\u{308}nchen" matches.
+        var q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().precomposedStringWithCanonicalMapping
         for p in ["https://", "http://"] where q.hasPrefix(p) { q.removeFirst(p.count) }
         if q.hasPrefix("www.") { q.removeFirst(4) }
         return q
@@ -270,9 +290,12 @@ public struct History: Codable, Equatable, Sendable {
     }
 
     /// "https://www.Example.com/a?b" → "example.com/a?b"; a bare root drops its "/".
-    public static func displayForm(_ s: String) -> String {
+    /// International names read as written (`münchen.de/stadt`) unless they
+    /// could pass for another site, which stay `xn--` (`HostDisplay`, the
+    /// address bar's rule).
+    public static func displayForm(_ s: String, unicode: Bool = true) -> String {
         guard let c = URLComponents(string: s) else { return s.lowercased() }
-        var out = bareHost(c.url)
+        var out = unicode ? HostDisplay.displayHost(bareHost(c.url)) : bareHost(c.url)
         if let port = c.port { out += ":\(port)" }
         let path = c.percentEncodedPath
         if path != "/" { out += path }
