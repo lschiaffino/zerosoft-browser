@@ -56,7 +56,7 @@ final class ReaderView: NSView, WKNavigationDelegate {
     var onLink: ((URL, NSEvent.ModifierFlags, Int) -> Void)?
     /// Test aid (--reader-test): the reader page finished loading.
     var onLoadForTest: (() -> Void)?
-    /// The article on screen finished loading (find searches it again).
+    /// The article on screen finished loading, or failed to (find searches it again).
     var onLoad: (() -> Void)?
     /// Find highlights from find.js in this view: current, others, viewport width, generation.
     var onFindRects: (([FindGeometry.Rect], [FindGeometry.Rect], Double, Int) -> Void)?
@@ -140,12 +140,45 @@ final class ReaderView: NSView, WKNavigationDelegate {
         decisionHandler(ours ? .allow : .cancel)
     }
 
+    /// An article is on its way (rules compiling or the HTML loading): find
+    /// waits for it. After a failed load nothing is coming, and find answers
+    /// "No results" rather than waiting forever.
+    var isWaitingForLoad: Bool {
+        shownHTML != nil && !isLoaded && (articleLoad != nil || !rulesReady)
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         // Only the article on screen now (not a late answer for an older
         // one, nor the empty page of clear()).
-        isLoaded = navigation != nil && navigation === articleLoad && shownHTML != nil
-        if isLoaded { onLoad?() }
+        if navigation != nil, navigation === articleLoad, shownHTML != nil {
+            isLoaded = true
+            onLoad?()
+        }
         onLoadForTest?()
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        loadFailed(navigation)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        loadFailed(navigation)
+    }
+
+    private func loadFailed(_ navigation: WKNavigation?) {
+        guard navigation != nil, navigation === articleLoad else { return }
+        articleLoad = nil
+        isLoaded = false
+        onLoad?() // find stops waiting
+    }
+
+    /// The reader's own web process died: load the article again (a find
+    /// in flight waits for it).
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        isLoaded = false
+        articleLoad = nil
+        if rulesReady, let h = shownHTML { articleLoad = webView.loadHTMLString(h, baseURL: nil) }
+        if articleLoad == nil { onLoad?() }
     }
 }
 

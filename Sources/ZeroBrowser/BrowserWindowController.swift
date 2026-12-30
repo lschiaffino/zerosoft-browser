@@ -1040,12 +1040,22 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         if wasReader { readerViewStorage?.findCall("return zsFind.stop();") { _ in } }
         else { current?.findCall("return zsFind.stop();") { _ in } }
         findOverlay.current = []; findOverlay.others = []
+        // A page still loading (a commit closed Reader) is searched by its didFinish.
+        if !reader, current?.liveWebView?.isLoading == true {
+            findGeneration += 1
+            find.clear(); findBar.show(find)
+            return
+        }
         runFind(findBar.field.stringValue, reveal: false)
     }
 
-    /// The Reader article finished loading: search it if find is open.
+    /// Whether the search that waits for the Reader article scrolls to its first match.
+    private var readerFindReveal = false
+
+    /// The Reader article finished loading (or failed to): search it if find is open.
     func readerFindLoaded() {
-        if isFindOpen, findsInReader { runFind(findBar.field.stringValue, reveal: false) }
+        guard isFindOpen, findsInReader else { return }
+        runFind(findBar.field.stringValue, reveal: readerFindReveal)
     }
 
     func placeFindOverlay(above wv: NSView) {
@@ -1126,8 +1136,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             return
         }
         inFlightGeneration = generation
-        // The Reader article is still loading: its load searches again.
-        if findsInReader, readerViewStorage?.isLoaded != true { return }
+        // The Reader article is still loading: its load searches again. The
+        // count shown until then isn't the old target's.
+        if findsInReader, readerViewStorage?.isWaitingForLoad == true {
+            readerFindReveal = reveal
+            find.clear(); findBar.show(find)
+            return
+        }
         let inReader = findsInReader
         findCall("return zsFind.search(q, g);", ["q": q, "g": generation]) { [weak self, weak tab] value in
             guard let self, generation == self.findGeneration else { return }

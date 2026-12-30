@@ -222,15 +222,34 @@ final class ReaderTest {
                 let subs = controller.webContainer.subviews
                 let o = subs.firstIndex(of: controller.findOverlay), r = controller.readerViewStorage.flatMap { subs.firstIndex(of: $0) }
                 check(o != nil && r != nil && o! > r!, "the highlights are over the Reader view")
-                shot("-find") { [self] in
-                    search("IGNORE PREVIOUS") { [self] s in
-                        check(s.count == 0 && s.label == "No results", "the page's hidden text isn't found in Reader (\(s.label))")
-                        search("Newsletter") { [self] s in
-                            check(s.count == 0, "nav text isn't in Reader (\(s.label))")
-                            findAfterToggle()
-                        }
-                    }
+                shot("-find") { [self] in stepInReader() }
+            }
+        }
+    }
+
+    /// ⌘G moves to the next match in the article: the highlight moves.
+    private func stepInReader() {
+        search("tides") { [self] s in
+            check(s.count > 1, "\"tides\" has several matches in the article (\(s.label))")
+            after(0.4) { [self] in
+                let first = controller.findOverlay.current.first
+                controller.findNext(nil)
+                after(0.5) { [self] in
+                    check(controller.find.label == "2 of \(s.count)", "⌘G goes to the second (\(controller.find.label))")
+                    let second = controller.findOverlay.current.first
+                    check(first != nil && second != nil && first != second, "and its highlight moves in Reader")
+                    hiddenAndNav()
                 }
+            }
+        }
+    }
+
+    private func hiddenAndNav() {
+        search("IGNORE PREVIOUS") { [self] s in
+            check(s.count == 0 && s.label == "No results", "the page's hidden text isn't found in Reader (\(s.label))")
+            search("Newsletter") { [self] s in
+                check(s.count == 0, "nav text isn't in Reader (\(s.label))")
+                findAfterToggle()
             }
         }
     }
