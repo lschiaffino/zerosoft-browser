@@ -1337,15 +1337,21 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     /// The page's `window.open(url, '_blank', 'noopener')`, run in our
     /// isolated world; createWebViewWith recognizes it by `pendingLinkOpens`.
-    private func reaskAsNewTab(_ url: URL, foreground: Bool, noReferrer: Bool, in tab: Tab, webView: WKWebView) {
-        tab.pendingLinkOpens.append((url, foreground))
+    /// `newWindow`: the new tab then moves to a window of its own.
+    /// `onFail`: the page couldn't open it (its CSP sandbox, say).
+    func reaskAsNewTab(_ url: URL, foreground: Bool, noReferrer: Bool, newWindow: Bool = false, in tab: Tab, webView: WKWebView,
+                       onFail: (() -> Void)? = nil) {
+        tab.pendingLinkOpens.append((url, foreground, newWindow))
         if tab.pendingLinkOpens.count > 8 { tab.pendingLinkOpens.removeFirst() }
         webView.callAsyncJavaScript("window.open(u, '_blank', f)",
                                     arguments: ["u": url.absoluteString, "f": noReferrer ? "noopener,noreferrer" : "noopener"],
                                     in: nil, in: Tab.agentWorld) { [weak tab] _ in
             // Not used (the page's CSP sandbox, say): nothing may inherit it.
             DispatchQueue.main.async {
-                if let tab, let i = tab.pendingLinkOpens.firstIndex(where: { $0.url == url }) { tab.pendingLinkOpens.remove(at: i) }
+                if let tab, let i = tab.pendingLinkOpens.firstIndex(where: { $0.url == url }) {
+                    tab.pendingLinkOpens.remove(at: i)
+                    onFail?()
+                }
             }
         }
     }

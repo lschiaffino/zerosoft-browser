@@ -30,3 +30,30 @@ public enum LinkClick {
         return true
     }
 }
+
+/// The "open" part of a link's context menu, in place of WebKit's lone
+/// "Open Link in New Window": New Tab and New Window as in Safari and
+/// Chrome, and in a normal window New Private Window, Safari's ⌥ alternate
+/// of New Window. Web addresses only: any other link keeps WebKit's menu.
+public enum LinkMenu {
+    public enum Item: Equatable, Sendable {
+        case newTab
+        case newWindow
+        /// Shown while ⌥ is down, in place of New Window.
+        case newPrivateWindow
+    }
+
+    public static func items(link: URL?, isPrivate: Bool) -> [Item] {
+        guard let scheme = link?.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              link?.host?.isEmpty == false else { return [] }
+        return isPrivate ? [.newTab, .newWindow] : [.newTab, .newWindow, .newPrivateWindow]
+    }
+
+    public static func title(_ item: Item) -> String {
+        switch item {
+        case .newTab: "Open Link in New Tab"
+        case .newWindow: "Open Link in New Window"
+        case .newPrivateWindow: "Open Link in New Private Window"
+        }
+    }
+}

@@ -36,3 +36,27 @@ import Testing
         #expect(!LinkClick.canOpenInNewTab(userClick: true, method: "GET", fromMainFrame: true, isRedirect: false, target: nil))
     }
 }
+
+@Suite struct LinkMenuTests {
+    @Test func webLinksGetTheOpenItems() {
+        let web = URL(string: "https://a.example/p?q=1")!
+        #expect(LinkMenu.items(link: web, isPrivate: false) == [.newTab, .newWindow, .newPrivateWindow])
+        #expect(LinkMenu.items(link: URL(string: "HTTP://a.example/"), isPrivate: false).count == 3)
+        // A private window's new window is private already: no ⌥ item.
+        #expect(LinkMenu.items(link: web, isPrivate: true) == [.newTab, .newWindow])
+    }
+
+    @Test func otherLinksKeepWebKitsMenu() {
+        for s in ["javascript:alert(1)", "mailto:a@b.example", "file:///etc/passwd", "data:text/html,x",
+                  "blob:https://a.example/1", "about:blank", "http:///nohost"] {
+            #expect(LinkMenu.items(link: URL(string: s), isPrivate: false).isEmpty, "\(s)")
+        }
+        #expect(LinkMenu.items(link: nil, isPrivate: false).isEmpty)
+    }
+
+    @Test func titlesAsInSafari() {
+        #expect(LinkMenu.title(.newTab) == "Open Link in New Tab")
+        #expect(LinkMenu.title(.newWindow) == "Open Link in New Window")
+        #expect(LinkMenu.title(.newPrivateWindow) == "Open Link in New Private Window")
+    }
+}

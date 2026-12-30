@@ -17,7 +17,9 @@ extension BrowserWindowController {
     @objc(_webView:getContextMenuFromProposedMenu:forElement:userInfo:completionHandler:)
     func pageContextMenu(_ webView: WKWebView, proposedMenu menu: NSMenu, forElement element: AnyObject?,
                          userInfo: AnyObject?, completionHandler: @escaping (NSMenu?) -> Void) {
-        Self.addCopyWithoutTracking(to: menu, link: Self.linkURL(of: element), target: self)
+        let link = Self.linkURL(of: element)
+        addOpenLinkItems(to: menu, link: link, webView: webView)
+        Self.addCopyWithoutTracking(to: menu, link: link, target: self)
         contextMenuForTest?(menu)
         completionHandler(menu)
     }

@@ -57,7 +57,12 @@ extension BrowserWindowController {
         // page's window.open: the gate already let it through (one-shot).
         let pendingIndex = (url == nil || fromSubframe) ? nil : opener.pendingLinkOpens.firstIndex { $0.url == url }
         let pinnedLink = pendingIndex != nil
-        let pendingForeground = pendingIndex.map { opener.pendingLinkOpens.remove(at: $0).foreground } ?? true
+        let pending = pendingIndex.map { opener.pendingLinkOpens.remove(at: $0) }
+        let pendingForeground = pending?.foreground ?? true
+        // Open Link in New Window: a normal window's own new window (a
+        // private window's tabs can't leave its store; its menu opens a new
+        // private window instead, never through here).
+        let toNewWindow = pending?.newWindow == true && !isPrivate
         // A target=_blank link the user ⌘-clicked or middle-clicked: the
         // tab they asked for, behind this one unless ⇧ is down. One per
         // real click (a page's synthetic ⌘-clicks share its gesture).
@@ -108,8 +113,8 @@ extension BrowserWindowController {
             }
             return nil
         }
-        let tab = makeTab(selecting: foreground, at: index, popup: configuration)
-        if navigationAction.navigationType == .linkActivated || pinnedLink { opener.lastLinkTab = tab }
+        let tab = makeTab(selecting: foreground && !toNewWindow, at: index, popup: configuration)
+        if !toNewWindow, navigationAction.navigationType == .linkActivated || pinnedLink { opener.lastLinkTab = tab }
         tab.openedByPage = true
         tab.opener = opener
         if opener.isMuted { tab.setMuted(true) } // a page can't escape its mute through a new window
@@ -127,6 +132,14 @@ extension BrowserWindowController {
         tab.openedByClick = pinnedLink || (trusted && gesture)
         // Downloads the new tab starts are asked about for its opener.
         tab.openerHost = frameHost
+        // Once WebKit has the web view: the live tab moves to its own window
+        // (if it can't, a beep, and it stays here as a background tab).
+        if toNewWindow {
+            DispatchQueue.main.async { [weak self, weak tab] in
+                guard let self, let tab, self.tabs.contains(where: { $0 === tab }) else { return }
+                self.moveToNewWindow(tab)
+            }
+        }
         return tab.liveWebView
     }
 
