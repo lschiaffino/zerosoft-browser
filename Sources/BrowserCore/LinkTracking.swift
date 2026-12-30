@@ -25,6 +25,34 @@ public enum LinkTracking {
         "ml_subscriber", "ml_subscriber_hash", "ss_email_id", "bsft_clkid", "bsft_uid",
     ]
 
+    /// Share IDs that only some sites put on their links (`?si=` names who
+    /// shared a YouTube video or a Spotify track). Elsewhere `si` is an
+    /// ordinary parameter and stays. Keys are hosts or parent domains.
+    public static let siteParameters: [String: Set<String>] = [
+        "youtube.com": ["si"], "youtu.be": ["si"], "youtube-nocookie.com": ["si"],
+        "open.spotify.com": ["si"],
+    ]
+
+    /// Spotify pages whose `si` is only the share ID. Jam, Blend and other
+    /// invite links may need theirs, so they keep it.
+    static let spotifyContentPaths = ["track", "album", "playlist", "episode", "show", "artist"]
+
+    static func siteParameters(forHost host: String?, path: String = "") -> Set<String> {
+        guard var h = host?.lowercased(), !h.isEmpty else { return [] }
+        if h.hasSuffix(".") { h.removeLast() }
+        if h == "open.spotify.com" {
+            // /track/…, /intl-es/track/…
+            var parts = path.split(separator: "/")
+            if parts.first?.hasPrefix("intl-") == true { parts.removeFirst() }
+            guard parts.count >= 2, spotifyContentPaths.contains(String(parts[0])) else { return [] }
+        }
+        while true {
+            if let set = siteParameters[h] { return set }
+            guard let dot = h.firstIndex(of: ".") else { return [] }
+            h = String(h[h.index(after: dot)...])
+        }
+    }
+
     public struct Cleaned: Equatable, Sendable {
         public let url: URL
         /// The names taken out, in address order, as they were written.
@@ -52,12 +80,13 @@ public enum LinkTracking {
         guard let q = beforeFragment.firstIndex(of: "?") else { return nil }
         let base = String(beforeFragment[..<q])
         let query = beforeFragment[beforeFragment.index(after: q)...]
+        let local = siteParameters(forHost: url.host, path: url.path)
         var kept: [Substring] = []
         var removed: [String] = []
         for item in query.split(separator: "&", omittingEmptySubsequences: false) {
             let rawName = item.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).first ?? ""
             let name = String(rawName).removingPercentEncoding ?? String(rawName)
-            if parameters.contains(name.lowercased()) {
+            if parameters.contains(name.lowercased()) || local.contains(name.lowercased()) {
                 removed.append(name)
             } else {
                 kept.append(item)
@@ -94,6 +123,96 @@ public enum LinkTracking {
             }
             last = (url, now)
             return true
+        }
+    }
+
+    // MARK: Copy Link Without Tracking
+
+    /// The address "Copy Link Without Tracking" puts on the pasteboard, or
+    /// nil when the link has nothing to take out (the menu then shows only
+    /// Copy Link, so the extra item appears exactly when it differs).
+    ///
+    /// Beyond the parameters `clean` removes, a link that goes through a
+    /// big platform's click-logging redirect (Google results, Facebook,
+    /// Instagram, YouTube descriptions) is copied as the address it leads
+    /// to: the link a friend opens then skips the redirect that would log
+    /// their click too. Only for those fixed hosts and paths, and only when
+    /// the target is itself an http(s) address. (The friend also skips the
+    /// platform's own link warning page, as with any direct link.)
+    public static func linkToCopy(_ url: URL) -> URL? {
+        var current = url
+        var changed = false
+        // Two hops at most (a Google result to a Facebook redirect).
+        for _ in 0..<2 {
+            guard let inner = redirectTarget(current) else { break }
+            current = inner
+            changed = true
+        }
+        if let c = clean(current) {
+            current = c.url
+            changed = true
+        }
+        return changed ? current : nil
+    }
+
+    /// The address a known click-logging redirect leads to. Refuses (nil)
+    /// whenever the copy could differ from where the click goes: two
+    /// different targets in the link, a literal `+` (the platforms decode it
+    /// as a space), a target with user info (`paypal.com@evil.example`).
+    static func redirectTarget(_ url: URL) -> URL? {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              var host = url.host?.lowercased(), url.user == nil, url.password == nil,
+              let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let items = comps.queryItems, let raw = comps.percentEncodedQueryItems else { return nil }
+        if host.hasSuffix(".") { host.removeLast() }
+        let path = url.path
+        let keys: [String]
+        if isGoogleHost(host), path == "/url" {
+            keys = ["url", "q"]
+        } else if ["l.facebook.com", "lm.facebook.com", "l.messenger.com"].contains(host), path == "/l.php" {
+            keys = ["u"]
+        } else if host == "l.instagram.com", path == "/" || path.isEmpty {
+            keys = ["u"]
+        } else if ["www.youtube.com", "youtube.com", "m.youtube.com"].contains(host), path == "/redirect" {
+            keys = ["q"]
+        } else {
+            return nil
+        }
+        var targets: [URL] = []
+        for key in keys {
+            for (item, rawItem) in zip(items, raw) where item.name == key {
+                guard let value = item.value, !value.isEmpty else { continue }
+                guard rawItem.value?.contains("+") != true,
+                      let target = URL(string: value), let s = target.scheme?.lowercased(), s == "http" || s == "https",
+                      let h = target.host, !h.isEmpty, target.user == nil, target.password == nil else {
+                    // Google's q holds the search words on some links: not a target, not a conflict.
+                    if key == "q", keys.count > 1 { continue }
+                    return nil
+                }
+                targets.append(target)
+            }
+        }
+        guard var target = targets.first, targets.allSatisfy({ $0 == target }) else { return nil }
+        // A browser carries the link's #fragment over a redirect that has none.
+        if let fragment = url.fragment, target.fragment == nil,
+           let withFragment = URL(string: target.absoluteString + "#" + fragment) {
+            target = withFragment
+        }
+        return target
+    }
+
+    /// google.com, www.google.com.ar, google.co.uk, google.de: Google's own
+    /// `google.com`, `google.<cc>`, `google.com.<cc>` and `google.co.<cc>`
+    /// forms (not google.evil.com, not a new gTLD like google.top).
+    static func isGoogleHost(_ host: String) -> Bool {
+        let h = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        guard h.hasPrefix("google.") else { return false }
+        let tld = h.dropFirst("google.".count).split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+        func cc(_ s: String) -> Bool { s.count == 2 && s.allSatisfy { $0.isASCII && $0.isLetter } }
+        switch tld.count {
+        case 1: return tld[0] == "com" || cc(tld[0])
+        case 2: return (tld[0] == "com" || tld[0] == "co") && cc(tld[1])
+        default: return false
         }
     }
 

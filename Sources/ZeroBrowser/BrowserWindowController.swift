@@ -118,6 +118,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// Test aid (--print-test): the next window.print() saves a PDF here
     /// with no panel (the sheet's Print is greyed out with no printer).
     var pagePrintToFileForTest: URL?
+    /// --linktracking-test: sees each page context menu before it shows,
+    /// and gets the copied link on its own pasteboard (not the user's).
+    var contextMenuForTest: ((NSMenu) -> Void)?
+    var copyPasteboardForTest: NSPasteboard?
     /// Over the current tab when its page crashed and wasn't reloaded.
     let crashPanel = CrashPanel()
     /// Over the top of the current tab while its page isn't responding.

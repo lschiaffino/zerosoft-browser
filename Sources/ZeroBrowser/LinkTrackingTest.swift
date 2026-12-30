@@ -158,7 +158,82 @@ final class LinkTrackingTest {
         load({ [self] in controller.open(url("/script.html"), typed: true) }, landing: true) { [self] tab in
             check(tab.committedURL?.query == "fbclid=SCRIPT&id=11", "script navigation without a click: as written: \(tab.committedURL?.absoluteString ?? "nil")")
             check(tab.strippedOnPage.isEmpty, "script navigation: nothing reported removed")
-            seen()
+            copyLink()
+        }
+    }
+
+    // 6c. Copy Link Without Tracking, from a real right-click: on a tracked
+    // link the item is right after Copy Link and copies the clean target;
+    // on a clean link it isn't there. The copy goes to a test pasteboard.
+    private func copyLink() {
+        let pb = NSPasteboard(name: NSPasteboard.Name("zs-linktracking-test"))
+        pb.clearContents()
+        controller.copyPasteboardForTest = pb
+        openIndex { [self] in
+            rightClick("copytracked") { [self] menu in
+                guard let menu else { check(false, "copy: a context menu opened on the tracked link"); return copyDone() }
+                let copy = menu.items.firstIndex { $0.identifier == BrowserWindowController.copyLinkIdentifier }
+                let clean = menu.items.firstIndex { $0.identifier == BrowserWindowController.copyCleanLinkIdentifier }
+                print("linktracking-test: menu: \(menu.items.map { $0.isSeparatorItem ? "—" : $0.title })")
+                check(copy != nil && clean == copy.map { $0 + 1 }, "copy: Copy Link Without Tracking right after Copy Link")
+                check(clean.map { menu.items[$0].title } == "Copy Link Without Tracking", "copy: the item's title")
+                if let clean { menu.performActionForItem(at: clean) }
+                check(pb.string(forType: .string) == "https://shop.example/p?id=3", "copy: the clean target was copied: \(pb.string(forType: .string) ?? "nil")")
+                check((pb.readObjects(forClasses: [NSURL.self]) as? [URL])?.first?.absoluteString == "https://shop.example/p?id=3", "copy: also as a URL")
+                after(0.5) { [self] in rightClick("copyplain") { [self] menu in
+                    check(menu?.items.contains { $0.identifier == BrowserWindowController.copyLinkIdentifier } == true, "copy: a clean link has Copy Link")
+                    check(menu?.items.contains { $0.identifier == BrowserWindowController.copyCleanLinkIdentifier } == false, "copy: and no Without Tracking item")
+                    // Paste the clean link into the address bar for the screenshot.
+                    controller.addressFieldForTest.stringValue = pb.string(forType: .string) ?? ""
+                    let shot = URL(fileURLWithPath: output.deletingPathExtension().path + "-copied.png")
+                    SelfTest.writeWindowPNG(of: controller, to: shot) { [self] _ in print("linktracking-test: wrote \(shot.path)"); copyDone() }
+                } }
+            }
+        }
+    }
+
+    private func copyDone() {
+        controller.contextMenuForTest = nil
+        controller.copyPasteboardForTest?.releaseGlobally()
+        controller.copyPasteboardForTest = nil
+        seen()
+    }
+
+    /// Right-clicks the element; `then` gets the menu WebKit built (nil if
+    /// none came within 5 s). The menu is closed as soon as it shows.
+    private func rightClick(_ id: String, then: @escaping (NSMenu?) -> Void) {
+        guard let wv = controller.current?.liveWebView, let window = controller.window else { return then(nil) }
+        var done = false
+        controller.contextMenuForTest = { [weak self] menu in
+            guard !done else { return }
+            done = true
+            // Close it once tracking starts (the timer runs in the menu's run-loop mode).
+            var ticks = 0
+            let t = Timer(timeInterval: 0.2, repeats: true) { timer in
+                menu.cancelTracking()
+                ticks += 1
+                if ticks >= 5 { timer.invalidate() }
+            }
+            RunLoop.main.add(t, forMode: .eventTracking)
+            RunLoop.main.add(t, forMode: .default)
+            self?.after(1.5) { then(menu) }
+        }
+        after(5) { if !done { done = true; then(nil) } }
+        wv.evaluateJavaScript("(()=>{const e=document.getElementById('\(id)');e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return [r.x+Math.min(20,r.width/2),r.y+r.height/2]})()") { [weak self] v, err in
+            guard let xy = v as? [Double], xy.count == 2 else {
+                print("linktracking-test: couldn't find #\(id): \(err.map { "\($0)" } ?? "no rect")")
+                if !done { done = true; self?.controller.contextMenuForTest = nil; then(nil) }
+                return
+            }
+            let y = wv.isFlipped ? xy[1] : wv.bounds.height - xy[1]
+            let loc = wv.convert(NSPoint(x: xy[0], y: y), to: nil)
+            for type in [NSEvent.EventType.rightMouseDown, .rightMouseUp] {
+                if let e = NSEvent.mouseEvent(with: type, location: loc, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                                              pressure: type == .rightMouseDown ? 1 : 0) {
+                    if type == .rightMouseDown { wv.rightMouseDown(with: e) } else { wv.rightMouseUp(with: e) }
+                }
+            }
         }
     }
 
