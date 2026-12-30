@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var blockingTest: BlockingTest?
     var watchdogTest: WatchdogTest?
     var lookalikeTest: LookalikeTest?
+    var linkTrackingTest: LinkTrackingTest?
     var trackerBench: TrackerBench?
     var pinTest: PinTest?
     var reorderTest: ReorderTest?
@@ -39,7 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = CommandLine.arguments
-        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test", "--sitedata-test", "--settings-test", "--print-test", "--form-test", "--userinfo-test","--audio-test", "--pin-test", "--reorder-test", "--blocking-test", "--tracker-bench", "--watchdog-test", "--lookalike-test"].contains { args.contains($0) }
+        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test", "--sitedata-test", "--settings-test", "--print-test", "--form-test", "--userinfo-test","--audio-test", "--pin-test", "--reorder-test", "--blocking-test", "--tracker-bench", "--watchdog-test", "--lookalike-test", "--linktracking-test"].contains { args.contains($0) }
         // First, before anything reads a setting: tests never see or change
         // the user's real settings.
         if testMode {
@@ -212,6 +213,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             wc.showWindow(nil)
             lookalikeTest = LookalikeTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]))
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.lookalikeTest?.run() }
+        } else if let i = args.firstIndex(of: "--linktracking-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
+            let wc = BrowserWindowController(initialURL: nil)
+            windows.append(wc)
+            wc.showWindow(nil)
+            linkTrackingTest = LinkTrackingTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.linkTrackingTest?.run() }
         } else if let i = args.firstIndex(of: "--watchdog-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
             let wc = BrowserWindowController(initialURL: nil)
             windows.append(wc)

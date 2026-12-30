@@ -16,6 +16,8 @@ enum SiteInfo {
         /// The site is excepted now (may differ until the page reloads).
         let siteOff: Bool
         let isPrivate: Bool
+        /// Tracking parameters taken out of this page's address.
+        var stripped: [String] = []
     }
 
     /// Judged only from the committed page (what is on screen), and hidden
@@ -188,7 +190,21 @@ extension SiteInfo {
         let button = ActionButton(title: BlockingStatus.toggleTitle(off: blocking.off), handler: onToggle)
         button.toolTip = BlockingStatus.toggleToolTip(off: blocking.off)
         button.setAccessibilityIdentifier("toggleBlocking")
-        let box = NSStackView(views: [row, button])
+        var views: [NSView] = [row]
+        if let text = LinkTracking.summary(removed: blocking.stripped) {
+            let line = NSTextField(wrappingLabelWithString: text)
+            line.font = .systemFont(ofSize: 12)
+            line.textColor = .secondaryLabelColor
+            line.preferredMaxLayoutWidth = 280
+            line.setAccessibilityIdentifier("linkTrackingSummary")
+            let icon = NSImageView(image: NSImage(systemSymbolName: "link", accessibilityDescription: nil) ?? NSImage())
+            icon.contentTintColor = .secondaryLabelColor
+            let strippedRow = NSStackView(views: [icon, line])
+            strippedRow.spacing = 6
+            views.append(strippedRow)
+        }
+        views.append(button)
+        let box = NSStackView(views: views)
         box.orientation = .vertical
         box.alignment = .leading
         box.spacing = 6

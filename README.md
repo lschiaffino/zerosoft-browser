@@ -449,6 +449,26 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   page's site: that site embedded in another site's page stays blocked, and
   a page can't turn its own blocking off. Kept in memory until you quit; a
   private window starts with blocking on everywhere and keeps its own. View ▸ Reload Without Blocking (Safari's Reload Without Content Blockers) does it once, for this page only; the next load is blocked again.
+- Link tracking protection, in every window (Safari only does it in Private
+  Browsing; Chrome not at all): the per-click and per-recipient IDs that ad
+  and mail platforms add to links (`fbclid`, `gclid`, `msclkid`, `twclid`,
+  `mc_eid`, `_hsenc`, … `BrowserCore/LinkTracking.swift`) are taken out of
+  a page's address before the request goes out, also from the redirect a
+  link tracker answers with when it opens in a new tab. Campaign tags that
+  are the same for everyone (`utm_*`, `ref`), the other parameters (byte
+  for byte) and the `#fragment` stay; so do GET form fields, reloads,
+  Back/Forward, and every address on a site whose blocking you turned off.
+  Site Info says what was removed ("Tracking removed from the link:
+  fbclid."). The clean load is never more privileged than the link: a
+  link you click is re-issued from that page's own document (or a new
+  tab's blank one), never as a browser load, so it gets no
+  SameSite=Strict cookies the link wouldn't have (addresses you type or
+  pick, and the https-only retry of an http link, which were browser loads
+  already, are cleaned before they load). A page's script navigation with
+  no click, a redirect in the same tab, a frame steering the page, a
+  `#fragment` jump, or a page that doesn't answer within 1 s go as written.
+  A site that redirects back to the tracked address loads it once rather
+  than looping.
 - Agent sidebar (⌘E): reads a snapshot of the current tab from an isolated
   `WKContentWorld`, drops text a human can't see (hidden, transparent, tiny,
   off-screen), strips invisible/bidi/tag characters, and shows it as
@@ -522,6 +542,7 @@ python3 -I scripts/serve-test-pages.py Tests/FormPages 8803   # in another termi
 .build/debug/ZeroBrowser --form-test out.png http://127.0.0.1:8803/index.html   # sending a form again: ⌘R/Back ask (Return/Escape cancel), Send Again sends once, a page can't re-send or loop the question, navigating, crashing, switching or closing the tab takes it away
 python3 -I scripts/serve-test-pages.py Tests/UserInfoPages 8809   # in another terminal (::1 too)
 .build/debug/ZeroBrowser --userinfo-test out.png http://127.0.0.1:8809/index.html   # addresses with a user name before the host (paypal.com@evil.com): a link and a page's script ask first with a sheet naming the real site, Return/Escape go back, a page can't re-ask a declined site, a typed one asks, Continue loads it, the bar and tab tooltip never show the user name or password, same-user-info relative links and plain addresses don't ask, a page's POST to one is refused without asking, Continue on a page's navigation loads it; international names: `xn--mnchen-3ya.de` reads as münchen.de in the bar and tab tooltip, a Cyrillic-a apple.com stays `xn--pple-43d.com` (simulated responses, no network)
+.build/debug/ZeroBrowser --linktracking-test out.png http://127.0.0.1:8811/index.html   # serve Tests/LinkTrackingPages: fbclid/gclid/msclkid out of a typed address, a link, a new tab and a new tab's redirect (the server's /seen log proves they never arrived); a GET form's field, a same-tab redirect, a script navigation with no click and a site with blocking off keep them; Site Info names what was removed
 .build/debug/ZeroBrowser --lookalike-test out.png   # no server, simulated pages: the lookalike bar on аpple.com, paypa1.com and paypal.com.account-check.xyz (and its blob: copy), Go to, Ignore, tab switches
 .build/debug/ZeroBrowser --watchdog-test out.png http://127.0.0.1:8807/index.html   # same server as --blocking-test: EasyList's compile hangs (test only), the watchdog (20 s here, 45 s in the app) lets the waiting typed page load with the starter list and EasyPrivacy (still blocking), and the shield and a new start page name the lists that are off until the next launch
 python3 -I scripts/serve-test-pages.py Tests/AudioPages 8805   # in another terminal (::1 too: the cross-site step uses localhost)
