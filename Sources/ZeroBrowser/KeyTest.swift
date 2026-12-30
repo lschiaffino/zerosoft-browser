@@ -237,6 +237,7 @@ final class KeyTest {
         has("Zoom", "", [.command])
         has("Bring All to Front", "", [.command])
         has("Merge All Windows", "", [.command])
+        has("Search Tabs…", "A", [.command])
         // View ▸ Enter Full Screen: ours is ⌃⌘F, as in Safari. AppKit shows
         // it as fn-F (the globe key) and keeps ⌃⌘F on a hidden twin.
         let view = NSApp.mainMenu?.items.first { $0.submenu?.title == "View" }?.submenu

@@ -77,6 +77,18 @@ final class SelfTest {
             // Find highlights are a native overlay over the web view.
             let overlay = controller.findOverlay
             if overlay.superview != nil { overlay.paintForCapture(at: overlay.convert(overlay.bounds, to: content)) }
+            // Search Tabs (⇧⌘A) sits over the page.
+            // cacheDisplay draws no material (and nothing at all in dark mode
+            // without the view's appearance), so fill under it as it looks.
+            if let ts = controller.tabSearch, ts.isShown, let trep = ts.bitmapImageRepForCachingDisplay(in: ts.bounds) {
+                let r = ts.convert(ts.bounds, to: content)
+                ts.effectiveAppearance.performAsCurrentDrawingAppearance {
+                    NSColor.windowBackgroundColor.setFill()
+                    NSBezierPath(roundedRect: r, xRadius: 10, yRadius: 10).fill()
+                    ts.cacheDisplay(in: ts.bounds, to: trep)
+                    trep.draw(in: r)
+                }
+            }
             // A sheet (e.g. the HTTPS-only question) is its own window: draw it
             // where AppKit shows it, top center.
             if let sheet = controller.window?.attachedSheet?.contentView,

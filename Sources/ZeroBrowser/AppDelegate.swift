@@ -27,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var linkClickTest: LinkClickTest?
     var trackerBench: TrackerBench?
     var pinTest: PinTest?
+    var tabSearchTest: TabSearchTest?
     var reorderTest: ReorderTest?
     var privateTest: PrivateTest?
     var siteDataTest: SiteDataTest?
@@ -42,7 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = CommandLine.arguments
-        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test", "--sitedata-test", "--settings-test", "--print-test", "--form-test", "--userinfo-test","--audio-test", "--pin-test", "--reorder-test", "--blocking-test", "--tracker-bench", "--watchdog-test", "--lookalike-test", "--linktracking-test", "--linkclick-test", "--reader-test"].contains { args.contains($0) }
+        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test", "--sitedata-test", "--settings-test", "--print-test", "--form-test", "--userinfo-test","--audio-test", "--pin-test", "--tabsearch-test", "--reorder-test", "--blocking-test", "--tracker-bench", "--watchdog-test", "--lookalike-test", "--linktracking-test", "--linkclick-test", "--reader-test"].contains { args.contains($0) }
         // First, before anything reads a setting: tests never see or change
         // the user's real settings.
         if testMode {
@@ -186,6 +187,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             wc.showWindow(nil)
             pinTest = PinTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.pinTest?.run() }
+        } else if let i = args.firstIndex(of: "--tabsearch-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
+            let wc = BrowserWindowController(initialURL: nil)
+            show(wc)
+            tabSearchTest = TabSearchTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.tabSearchTest?.run() }
         } else if let i = args.firstIndex(of: "--reorder-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
             let wc = BrowserWindowController(initialURL: nil)
             windows.append(wc)
@@ -561,6 +567,8 @@ enum MainMenu {
         win.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         win.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         win.addItem(.separator())
+        // ⇧⌘A, as in Chrome: find a tab by its title or address, in every window.
+        win.addItem(withTitle: "Search Tabs…", action: #selector(BrowserWindowController.searchTabs(_:)), keyEquivalent: "A")
         win.addItem(withTitle: "Show Previous Tab", action: #selector(BrowserWindowController.selectPreviousTab(_:)), keyEquivalent: "{")
         win.addItem(withTitle: "Show Next Tab", action: #selector(BrowserWindowController.selectNextTab(_:)), keyEquivalent: "}")
         // ⌃⇧PageUp / ⌃⇧PageDown, as in Chrome and Firefox (fn⌃⇧↑ / ↓ on a laptop).

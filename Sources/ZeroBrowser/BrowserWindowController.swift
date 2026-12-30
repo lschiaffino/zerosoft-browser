@@ -108,6 +108,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     private var closedTabs = ClosedTabStack<Tab.Closed>()
     /// How many closed tabs ⌘⇧T can bring back.
     var reopenableLimit: Int { closedTabs.limit }
+    /// Search Tabs (⇧⌘A) over this window, made the first time (TabSearchOverlay.swift).
+    var tabSearch: TabSearchOverlay?
+    /// This window's closed tabs, oldest first (Search Tabs lists them).
+    var closedTabEntries: [Tab.Closed] { closedTabs.entries }
+    /// Search Tabs: brings back one chosen closed tab in its place, history included.
+    @discardableResult func reopenClosedTab(id: UUID) -> Tab? {
+        guard let i = closedTabs.entries.firstIndex(where: { $0.id == id }), let closed = closedTabs.remove(at: i) else { return nil }
+        let tab = makeTab(selecting: false, at: closed.index, restoring: closed)
+        select(tab)
+        return tab
+    }
     /// "Close N tabs?" while it is up (tests).
     var closeTabsAlert: NSAlert?
     /// Find in page (⌘F): bar under the toolbar, native highlights over the page.
@@ -591,6 +602,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         if let shown = current, shown !== tab { shown.lastLinkTab = nil }
         siteInfoPopover?.close()
         suggestions.close()
+        tabSearch?.close() // what it lists is stale once another tab is in front
         if isFindOpen, current !== tab { findCall("return zsFind.stop();") }
         current?.liveWebView?.removeFromSuperview()
         current?.markActive()
@@ -1335,7 +1347,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         addressField.stringValue = address.text
     }
 
-    func windowDidResignKey(_ notification: Notification) { suggestions.close() }
+    func windowDidResignKey(_ notification: Notification) { suggestions.close(); tabSearch?.close() }
     func windowDidResize(_ notification: Notification) { suggestions.close() }
 
     // MARK: WKNavigationDelegate / WKUIDelegate
