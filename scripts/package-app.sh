@@ -31,6 +31,8 @@ cp "$BIN/ZeroBrowser" "$APP/Contents/MacOS/ZeroBrowser"
 cp Sources/ZeroBrowser/Resources/blocklist.json \
    Sources/ZeroBrowser/Resources/snapshot.js \
    Sources/ZeroBrowser/Resources/find.js \
+   Sources/ZeroBrowser/Resources/visible.js \
+   Sources/ZeroBrowser/Resources/reader.js \
    Sources/ZeroBrowser/Resources/easyprivacy.txt \
    Sources/ZeroBrowser/Resources/easylist.txt "$APP/Contents/Resources/"
 

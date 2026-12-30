@@ -456,6 +456,12 @@ final class Tab: NSObject {
     /// True while this tab shows our own start page (local HTML). Cleared by
     /// the first navigation to anything else.
     var showsStartPage = false
+    /// Reader page for this tab while Reader is up (closes on the next commit).
+    var readerHTML: String?
+    /// The page on screen read like an article when it finished loading.
+    var readerAvailable = false
+    /// Reader's own text size (⌘+ / ⌘− while it is up), kept per tab.
+    var readerZoom: CGFloat = 1
     /// Bumped by every load the tab starts and every navigation decision held
     /// for the blocker's rules: when the rules come in, only the newest of
     /// them goes ahead (a typed address beats a link clicked before it).
@@ -669,8 +675,7 @@ final class Tab: NSObject {
 
     /// Reads a sanitized snapshot of the page from the isolated agent world.
     func snapshot(completion: @escaping (Result<String, Error>) -> Void) {
-        guard let url = AppResources.url(forResource: "snapshot", withExtension: "js"),
-              let js = try? String(contentsOf: url, encoding: .utf8) else {
+        guard let js = PageScripts.source("snapshot") else {
             completion(.failure(NSError(domain: "zerosoft", code: 1, userInfo: [NSLocalizedDescriptionKey: "snapshot.js missing"])))
             return
         }
