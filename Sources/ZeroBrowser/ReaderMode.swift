@@ -56,14 +56,26 @@ final class ReaderView: NSView, WKNavigationDelegate {
     var onLink: ((URL, NSEvent.ModifierFlags, Int) -> Void)?
     /// Test aid (--reader-test): the reader page finished loading.
     var onLoadForTest: (() -> Void)?
+    /// The article on screen finished loading (find searches it again).
+    var onLoad: (() -> Void)?
+    /// Find highlights from find.js in this view: current, others, viewport width, generation.
+    var onFindRects: (([FindGeometry.Rect], [FindGeometry.Rect], Double, Int) -> Void)?
+    /// The HTML in `shownHTML` is loaded (find can search it).
+    private(set) var isLoaded = false
+    private var articleLoad: WKNavigation?
 
     override init(frame: NSRect) {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.defaultWebpagePreferences.allowsContentJavaScript = false
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        // Find in Reader: the same find.js and handler as on a page, in this
+        // view's find world only (the reader page itself runs no script).
+        let handler = ReaderFindHandler()
+        config.userContentController.add(handler, contentWorld: Tab.findWorld, name: "zsFind")
         webView = WKWebView(frame: .zero, configuration: config)
         super.init(frame: frame)
+        handler.reader = self
         webView.navigationDelegate = self
         webView.allowsBackForwardNavigationGestures = false
         webView.allowsLinkPreview = false
@@ -83,22 +95,34 @@ final class ReaderView: NSView, WKNavigationDelegate {
     func show(_ html: String) {
         guard html != shownHTML else { return }
         shownHTML = html
+        isLoaded = false
         if !rulesAttached {
             rulesAttached = true
             ContentBlocker.shared.attach(to: webView.configuration.userContentController) { [weak self] in
                 guard let self else { return }
                 self.rulesReady = true
-                if let h = self.shownHTML { self.webView.loadHTMLString(h, baseURL: nil) }
+                if let h = self.shownHTML { self.articleLoad = self.webView.loadHTMLString(h, baseURL: nil) }
             }
             return
         }
-        if rulesReady { webView.loadHTMLString(html, baseURL: nil) }
+        if rulesReady { articleLoad = webView.loadHTMLString(html, baseURL: nil) }
     }
 
     /// Drops the page (memory) when no tab of the window is in Reader.
     func clear() {
         shownHTML = nil
+        isLoaded = false
+        articleLoad = nil
         if rulesReady { webView.loadHTMLString("", baseURL: nil) }
+    }
+
+    /// Runs `call` in this view's find world (see Tab.findCall). Nothing
+    /// until the article is loaded: `onLoad` searches again then.
+    func findCall(_ call: String, _ args: [String: Any] = [:], completion: @escaping (Any?) -> Void) {
+        guard isLoaded, shownHTML != nil, !Tab.findJS.isEmpty else { completion(nil); return }
+        webView.callAsyncJavaScript(Tab.findJS + "\n" + call, arguments: args, in: nil, in: Tab.findWorld) { result in
+            completion(try? result.get())
+        }
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
@@ -116,7 +140,27 @@ final class ReaderView: NSView, WKNavigationDelegate {
         decisionHandler(ours ? .allow : .cancel)
     }
 
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { onLoadForTest?() }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        // Only the article on screen now (not a late answer for an older
+        // one, nor the empty page of clear()).
+        isLoaded = navigation != nil && navigation === articleLoad && shownHTML != nil
+        if isLoaded { onLoad?() }
+        onLoadForTest?()
+    }
+}
+
+/// Find rectangles from the Reader view's find world (the reader page has no
+/// scripts of its own, and the handler exists in that world only).
+final class ReaderFindHandler: NSObject, WKScriptMessageHandler {
+    weak var reader: ReaderView?
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, let reader, message.webView === reader.webView, reader.isLoaded,
+              let body = message.body as? [String: Any] else { return }
+        let width = (body["viewportWidth"] as? NSNumber)?.doubleValue ?? 0
+        let generation = (body["generation"] as? NSNumber)?.intValue ?? -1
+        reader.onFindRects?(FindGeometry.parse(body["current"], limit: 64), FindGeometry.parse(body["others"]), width, generation)
+    }
 }
 
 extension BrowserWindowController {
@@ -125,6 +169,11 @@ extension BrowserWindowController {
         let v = ReaderView()
         v.translatesAutoresizingMaskIntoConstraints = false
         v.onLink = { [weak self] url, flags, button in self?.openReaderLink(url, modifiers: flags, button: button) }
+        v.onLoad = { [weak self] in self?.readerFindLoaded() }
+        v.onFindRects = { [weak self, weak v] current, others, width, generation in
+            guard let self, let v, self.findsInReader else { return }
+            self.showFindRects(current, others, viewportWidth: width, generation: generation, in: v.webView)
+        }
         readerViewStorage = v
         return v
     }
@@ -197,7 +246,13 @@ extension BrowserWindowController {
 
     /// Puts the reader over the current tab's page, or takes it away.
     func syncReader() {
-        defer { syncReaderButton() }
+        // Find with its bar open follows what's on screen: the article or the page.
+        // (On screen is what counts: closeReader has already cleared readerHTML.)
+        let searchedReader = readerViewStorage?.superview != nil
+        defer {
+            syncReaderButton()
+            findTargetMayHaveChanged(wasReader: searchedReader)
+        }
         readerViewStorage?.removeFromSuperview()
         // A crashed or stopped page gets its panel, not the old article over it.
         if let tab = current, tab.crashNotice != nil { tab.readerHTML = nil }

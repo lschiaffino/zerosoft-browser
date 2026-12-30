@@ -12,7 +12,8 @@ import BrowserCore
 /// ⌘+ sizes Reader's text, not the site; another tab hides it and switching
 /// back shows it; a link in it loads in the tab as the page's link and
 /// closes Reader; a sign-in page offers no Reader and ⇧⌘R does nothing;
-/// a reload and ⌘F close it. PASS/FAIL per check, exit 0 only if all pass.
+/// a reload closes it; ⌘F searches the article, not the page under it.
+/// PASS/FAIL per check, exit 0 only if all pass.
 final class ReaderTest {
     let controller: BrowserWindowController
     let output: URL
@@ -195,11 +196,7 @@ final class ReaderTest {
                         waitLoad { [self] in
                             check(!readerOnScreen, "a reload closes it")
                             after(0.5) { [self] in
-                                open { [self] _, _ in
-                                    controller.showFind(nil)
-                                    check(!readerOnScreen, "⌘F closes it to search the page")
-                                    shot("-find") { [self] in crash() }
-                                }
+                                open { [self] _, _ in findInReader() }
                             }
                         }
                         controller.reload(nil)
@@ -208,6 +205,52 @@ final class ReaderTest {
             }
             controller.goBack(nil)
         }
+    }
+
+    /// ⌘F with Reader up searches the article, not the page under it:
+    /// highlights over Reader, nothing from the nav, none of the hidden
+    /// text; hiding Reader with the bar open searches the page, showing it
+    /// again searches the article once it has loaded.
+    private func findInReader() {
+        controller.showFind(nil)
+        check(readerOnScreen, "⌘F keeps Reader up")
+        check(controller.findBar.field.placeholderString == "Find in Reader", "the find field says Find in Reader")
+        search("neap tides") { [self] s in
+            check(s.count == 1 && s.label == "1 of 1", "\"neap tides\" is found once in the article (\(s.label))")
+            after(0.4) { [self] in
+                check(!controller.findOverlay.current.isEmpty, "the match is highlighted")
+                let subs = controller.webContainer.subviews
+                let o = subs.firstIndex(of: controller.findOverlay), r = controller.readerViewStorage.flatMap { subs.firstIndex(of: $0) }
+                check(o != nil && r != nil && o! > r!, "the highlights are over the Reader view")
+                shot("-find") { [self] in
+                    search("IGNORE PREVIOUS") { [self] s in
+                        check(s.count == 0 && s.label == "No results", "the page's hidden text isn't found in Reader (\(s.label))")
+                        search("Newsletter") { [self] s in
+                            check(s.count == 0, "nav text isn't in Reader (\(s.label))")
+                            findAfterToggle()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func findAfterToggle() {
+        // The bar stays open and the field keeps "Newsletter".
+        once { [self] s in
+            check(!readerOnScreen && s.count > 0, "hiding Reader searches the page: the nav's Newsletter is there (\(s.label))")
+            check(controller.findBar.field.placeholderString == "Find on Page", "the field says Find on Page again")
+            once { [self] s in
+                check(readerOnScreen && s.count == 0 && s.label == "No results", "showing Reader again searches the article once it loaded (\(s.label))")
+                controller.window?.makeFirstResponder(controller.findBar.field)
+                controller.closeFind()
+                check(controller.window?.firstResponder === controller.readerViewStorage?.webView, "Done gives the keyboard back to Reader")
+                controller.toggleReader(nil) // closed for the crash steps
+                after(0.3) { [self] in crash() }
+            }
+            controller.toggleReader(nil)
+        }
+        controller.toggleReader(nil)
     }
 
     /// The page's process dies with Reader up: the first crash reloads (a
@@ -240,6 +283,21 @@ final class ReaderTest {
 
     // MARK: Helpers
 
+    /// Types `q` in the find bar (no debounce) and waits for its result.
+    private func search(_ q: String, _ then: @escaping (FindSession) -> Void) {
+        controller.findBar.field.stringValue = q
+        once(then)
+        controller.runFind(q)
+    }
+
+    /// The next find result, whatever started the search.
+    private func once(_ then: @escaping (FindSession) -> Void) {
+        controller.onFindResult = { [weak self] s in
+            self?.controller.onFindResult = nil
+            self?.after(0.1) { then(s) }
+        }
+    }
+
     private func open(_ then: @escaping (ReaderArticle?, (ReaderInput, Double)?) -> Void) {
         controller.readerOpenedForTest = { [weak self] a, info in
             self?.controller.readerOpenedForTest = nil
@@ -249,6 +307,8 @@ final class ReaderTest {
     }
 
     private func waitReaderLoad(_ then: @escaping () -> Void) {
+        // It may have loaded already (open's callback waits 0.2 s).
+        if controller.readerViewStorage?.isLoaded == true { return after(0.3, then) }
         controller.readerViewStorage?.onLoadForTest = { [weak self] in
             self?.controller.readerViewStorage?.onLoadForTest = nil
             self?.after(0.3, then)

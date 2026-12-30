@@ -102,3 +102,15 @@ public enum FindGeometry {
         return out
     }
 }
+
+/// What find searches: the Reader article while Reader is up over the page
+/// (Safari and Firefox search Reader; Chrome's side-panel reading mode
+/// can't be searched), the page otherwise. Reader "open" for the tab but not
+/// on screen (no live page under it) searches the page.
+public enum FindTarget: Equatable, Sendable {
+    case page, reader
+
+    public static func of(readerOpen: Bool, readerOnScreen: Bool) -> FindTarget {
+        readerOpen && readerOnScreen ? .reader : .page
+    }
+}

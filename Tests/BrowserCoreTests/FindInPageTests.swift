@@ -85,3 +85,17 @@ import Testing
         #expect(FindGeometry.parse(many, limit: 64).count == 64)
     }
 }
+
+@Suite struct FindTargetTests {
+    @Test func readerOnScreenIsSearched() {
+        #expect(FindTarget.of(readerOpen: true, readerOnScreen: true) == .reader)
+    }
+
+    @Test func pageOtherwise() {
+        #expect(FindTarget.of(readerOpen: false, readerOnScreen: false) == .page)
+        // The shared Reader view still up while another tab is selected.
+        #expect(FindTarget.of(readerOpen: false, readerOnScreen: true) == .page)
+        // The tab is in Reader but its page isn't live (nothing on screen).
+        #expect(FindTarget.of(readerOpen: true, readerOnScreen: false) == .page)
+    }
+}
