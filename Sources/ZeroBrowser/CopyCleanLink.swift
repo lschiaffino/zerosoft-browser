@@ -18,18 +18,24 @@ extension BrowserWindowController {
     func pageContextMenu(_ webView: WKWebView, proposedMenu menu: NSMenu, forElement element: AnyObject?,
                          userInfo: AnyObject?, completionHandler: @escaping (NSMenu?) -> Void) {
         let link = Self.linkURL(of: element)
-        addOpenLinkItems(to: menu, link: link, inMainFrame: Self.isInMainFrame(element), webView: webView)
+        let inMainFrame = Self.isInMainFrame(element)
+        addOpenLinkItems(to: menu, link: link, inMainFrame: inMainFrame, webView: webView)
+        addOpenImageItems(to: menu, image: Self.hitTestURL(of: element, "absoluteImageURL"), inMainFrame: inMainFrame, webView: webView)
         Self.addCopyWithoutTracking(to: menu, link: link, target: self)
         contextMenuForTest?(menu)
         completionHandler(menu)
     }
 
     /// The link under the pointer: `_WKContextMenuElementInfo.hitTestResult.absoluteLinkURL`.
-    static func linkURL(of element: AnyObject?) -> URL? {
+    static func linkURL(of element: AnyObject?) -> URL? { hitTestURL(of: element, "absoluteLinkURL") }
+
+    /// A URL from the hit test (`absoluteLinkURL`, `absoluteImageURL`), nil
+    /// when this WebKit doesn't have it.
+    static func hitTestURL(of element: AnyObject?, _ key: String) -> URL? {
         guard let element = element as? NSObject, element.responds(to: NSSelectorFromString("hitTestResult")),
               let hit = element.value(forKey: "hitTestResult") as? NSObject,
-              hit.responds(to: NSSelectorFromString("absoluteLinkURL")) else { return nil }
-        return hit.value(forKey: "absoluteLinkURL") as? URL
+              hit.responds(to: NSSelectorFromString(key)) else { return nil }
+        return hit.value(forKey: key) as? URL
     }
 
     /// Whether the right-click was in the page's main frame

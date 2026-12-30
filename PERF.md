@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-30 | Image context menu: Open Image in New Tab / New Window (work only when an image's menu opens or an item is chosen; nothing on the load path). Against #74: 0.0 / −0.1 MB, startup +3 ms, first load −1 ms: flat | 79.6 | 202.3 | n/a | 277 (5-tab runs: 271) | 790 |
 | 2026-12-30 | ⌥-click downloads the link (one modifier check per clicked link's decision). A/B with main in the same session: main 79.3 / 202.9 MB, startup 284 ms; this 79.6 / 202.4 MB, startup 274 ms (first 1-tab run cold: 699). Three earlier runs of this branch right after the e2e suites read 211–214 MB at 5 tabs; the same build later read 202.4, so that was machine load, not the change | 79.6 | 202.4 | n/a | 274 (5-tab runs: 261) | 791 |
 | 2026-12-30 | Link context menu: New Tab / New Window / ⌥ New Private Window (work only when a link's menu opens or an item is chosen; nothing on the load path). Against #72: −0.2 / −0.2 MB, startup +2 ms, first load +9 ms: flat | 79.6 | 202.3 | n/a | 266 (5-tab runs: 272) | 754 |
 | 2026-12-30 | ⌘-click / middle click into a new tab (one modifier check per clicked link's decision; nothing else on the load path). Against #71: −0.4 / −7.5 MB, startup −3 ms, first load −35 ms; against #70: +0.2 / −0.1 MB, so #71's 5-tab 210 MB was the machine's spread | 79.8 | 202.5 | n/a | 264 (5-tab runs: 265) | 745 |

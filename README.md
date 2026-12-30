@@ -309,6 +309,13 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   beep instead of nothing. Links that aren't web addresses, and links
   inside an embedded frame (an ad, a sandbox), keep WebKit's menu: the top
   page never asks for a frame's link with its own cookies.
+- An image's context menu has Open Image in New Tab and Open Image in New
+  Window, as in Safari, in place of WebKit's lone New Window item. Same
+  path as the link items (behind this tab in click order, no opener, no
+  Referer); on a page whose CSP sandbox forbids opening windows (some
+  raw-file hosts) you hear a beep. A `data:` or `blob:` image (it would
+  open a blank tab, as in Firefox) and an image inside an embedded frame
+  keep WebKit's own item, untouched.
 - Pop-ups. A page (or an ad frame in it) can open a new tab only from a
   click: `window.open` on load, from a timer or from a script `click()` is
   blocked, and one click opens one popup (a handler calling `window.open`

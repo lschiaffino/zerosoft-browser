@@ -5,7 +5,8 @@ import WebKit
 /// Open Link in New Tab / New Window (and, with ⌥ in a normal window, New
 /// Private Window) in a link's context menu, in place of WebKit's lone
 /// "Open Link in New Window", which went through the pop-up path and
-/// never opened a window of ours.
+/// never opened a window of ours. The same for an image's "Open Image in
+/// New Window": Open Image in New Tab and New Window, as in Safari.
 extension BrowserWindowController {
     static let webKitOpenLinkInNewWindowIdentifier = NSUserInterfaceItemIdentifier("WKMenuItemIdentifierOpenLinkInNewWindow")
     static func openLinkIdentifier(_ item: LinkMenu.Item) -> NSUserInterfaceItemIdentifier {
@@ -13,6 +14,14 @@ extension BrowserWindowController {
         case .newTab: NSUserInterfaceItemIdentifier("zsOpenLinkInNewTab")
         case .newWindow: NSUserInterfaceItemIdentifier("zsOpenLinkInNewWindow")
         case .newPrivateWindow: NSUserInterfaceItemIdentifier("zsOpenLinkInNewPrivateWindow")
+        }
+    }
+    static let webKitOpenImageInNewWindowIdentifier = NSUserInterfaceItemIdentifier("WKMenuItemIdentifierOpenImageInNewWindow")
+    static func openImageIdentifier(_ item: LinkMenu.Item) -> NSUserInterfaceItemIdentifier {
+        switch item {
+        case .newTab: NSUserInterfaceItemIdentifier("zsOpenImageInNewTab")
+        case .newWindow: NSUserInterfaceItemIdentifier("zsOpenImageInNewWindow")
+        case .newPrivateWindow: NSUserInterfaceItemIdentifier("zsOpenImageInNewPrivateWindow")
         }
     }
 
@@ -38,17 +47,36 @@ extension BrowserWindowController {
     /// top page would be asking for it (its SameSite cookies, its pop-up
     /// rights), as ⌘-click there loads in the frame.
     func addOpenLinkItems(to menu: NSMenu, link: URL?, inMainFrame: Bool, webView: WKWebView) {
-        let items = LinkMenu.items(link: link, isPrivate: isPrivate)
-        guard let link, !items.isEmpty, inMainFrame,
-              let i = menu.items.firstIndex(where: { $0.identifier == Self.webKitOpenLinkInNewWindowIdentifier }),
-              !menu.items.contains(where: { $0.identifier == Self.openLinkIdentifier(.newTab) }) else { return }
+        replaceOpenItem(in: menu, webKitItem: Self.webKitOpenLinkInNewWindowIdentifier,
+                        url: link, kinds: LinkMenu.items(link: link, isPrivate: isPrivate),
+                        inMainFrame: inMainFrame, webView: webView,
+                        title: LinkMenu.title, identifier: Self.openLinkIdentifier)
+    }
+
+    /// The same for an image: WebKit's "Open Image in New Window" becomes
+    /// Open Image in New Tab and New Window, as in Safari. Web images in
+    /// the page itself only (a data: image, one inside a frame: WebKit's).
+    func addOpenImageItems(to menu: NSMenu, image: URL?, inMainFrame: Bool, webView: WKWebView) {
+        replaceOpenItem(in: menu, webKitItem: Self.webKitOpenImageInNewWindowIdentifier,
+                        url: image, kinds: ImageMenu.items(image: image),
+                        inMainFrame: inMainFrame, webView: webView,
+                        title: ImageMenu.title, identifier: Self.openImageIdentifier)
+    }
+
+    private func replaceOpenItem(in menu: NSMenu, webKitItem: NSUserInterfaceItemIdentifier, url: URL?,
+                                 kinds: [LinkMenu.Item], inMainFrame: Bool, webView: WKWebView,
+                                 title: (LinkMenu.Item) -> String,
+                                 identifier: (LinkMenu.Item) -> NSUserInterfaceItemIdentifier) {
+        guard let url, !kinds.isEmpty, inMainFrame,
+              let i = menu.items.firstIndex(where: { $0.identifier == webKitItem }),
+              !menu.items.contains(where: { $0.identifier == identifier(.newTab) }) else { return }
         let page = tabs.first { $0.liveWebView === webView }?.committedURL
         menu.removeItem(at: i)
-        for (n, kind) in items.enumerated() {
-            let item = NSMenuItem(title: LinkMenu.title(kind), action: #selector(openLinkFromMenu(_:)), keyEquivalent: "")
-            item.identifier = Self.openLinkIdentifier(kind)
+        for (n, kind) in kinds.enumerated() {
+            let item = NSMenuItem(title: title(kind), action: #selector(openLinkFromMenu(_:)), keyEquivalent: "")
+            item.identifier = identifier(kind)
             item.target = self
-            item.representedObject = LinkMenuTarget(link: link, item: kind, page: page, webView: webView)
+            item.representedObject = LinkMenuTarget(link: url, item: kind, page: page, webView: webView)
             if kind == .newPrivateWindow {
                 // Safari's place for it: New Window while ⌥ is down.
                 item.isAlternate = true
