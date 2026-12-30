@@ -61,6 +61,11 @@ public struct ClosedTabStack<Entry> {
     }
 
     public mutating func pop() -> Entry? { entries.popLast() }
+
+    /// Takes out one entry (Search Tabs reopens a chosen closed tab, not only the last).
+    public mutating func remove(at index: Int) -> Entry? {
+        entries.indices.contains(index) ? entries.remove(at: index) : nil
+    }
     public var isEmpty: Bool { entries.isEmpty }
 }
 

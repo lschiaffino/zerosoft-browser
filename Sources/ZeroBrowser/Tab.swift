@@ -591,6 +591,9 @@ final class Tab: NSObject {
         var muted = false
         /// Pinned tabs come back pinned (Reopen Closed Tab, session restore).
         var pinned = false
+        /// Which closed tab Search Tabs reopens, and when it closed (its order there).
+        var id = UUID()
+        var closedAt = Date()
     }
 
     /// Captures this tab for "Reopen Closed Tab" (kept in memory only).

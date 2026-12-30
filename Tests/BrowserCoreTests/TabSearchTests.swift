@@ -1,0 +1,135 @@
+import Foundation
+import Testing
+@testable import BrowserCore
+
+@Suite struct TabSearchTests {
+    typealias I = TabSearch.Item<Int>
+    let now = Date(timeIntervalSince1970: 1_000_000)
+    func item(_ id: Int, _ title: String, _ url: String, ago: Double = 0) -> I {
+        I(id: id, title: title, url: URL(string: url), lastActive: now.addingTimeInterval(-ago))
+    }
+
+    @Test func emptyQueryListsAllByRecency() {
+        let items = [item(1, "A", "https://a.com/", ago: 30), item(2, "B", "https://b.com/", ago: 0), item(3, "C", "https://c.com/", ago: 10)]
+        #expect(TabSearch.rank(items, query: "").map(\.id) == [2, 3, 1])
+        #expect(TabSearch.rank(items, query: "   ").map(\.id) == [2, 3, 1])
+        #expect(TabSearch.rank(items, query: "", limit: 2).map(\.id) == [2, 3])
+    }
+
+    @Test func everyWordMustMatchTitleOrAddress() {
+        let items = [item(1, "Swift Forums", "https://forums.swift.org/t/1"),
+                     item(2, "Weather in Paris", "https://weather.example/paris"),
+                     item(3, "Swift weather app", "https://github.com/x/y")]
+        #expect(Set(TabSearch.rank(items, query: "swift").map(\.id)) == [1, 3])
+        #expect(TabSearch.rank(items, query: "swift weather").map(\.id) == [3])
+        #expect(TabSearch.rank(items, query: "github swift").map(\.id) == [3], "one word in the address, one in the title")
+        #expect(TabSearch.rank(items, query: "nothing").isEmpty)
+    }
+
+    @Test func caseAndAccentsDontMatter() {
+        let items = [item(1, "Café Tortoni — Buenos Aires", "https://cafe.example/"),
+                     item(2, "MÜNCHEN Wetter", "https://wetter.de/")]
+        #expect(TabSearch.rank(items, query: "cafe tortoni").map(\.id) == [1])
+        #expect(TabSearch.rank(items, query: "CAFÉ").map(\.id) == [1])
+        #expect(TabSearch.rank(items, query: "munchen").map(\.id) == [2])
+    }
+
+    @Test func startsBeatWordStartsBeatSubstrings() {
+        let items = [item(1, "Unrelated page","https://x.example/redocs", ago: 0),   // substring in the address only
+                     item(2, "Read the docs", "https://y.example/", ago: 5),          // word start in the title
+                     item(3, "Docs home", "https://z.example/", ago: 9),              // title start
+                     item(4, "Adocsy", "https://w.example/", ago: 1)]                 // substring in the title
+        #expect(TabSearch.rank(items, query: "docs").map(\.id) == [3, 2, 4, 1])
+    }
+
+    @Test func tiesGoToTheMostRecent() {
+        let items = [item(1, "Issue 10", "https://github.com/a", ago: 50), item(2, "Issue 11", "https://github.com/b", ago: 5)]
+        #expect(TabSearch.rank(items, query: "issue").map(\.id) == [2, 1])
+    }
+
+    @Test func addressIsHostAndPathOnly() {
+        #expect(TabSearch.address(URL(string: "https://www.Example.com/Path/x?token=secret#frag")) == "example.com/path/x")
+        #expect(TabSearch.address(URL(string: "https://example.com/")) == "example.com")
+        #expect(TabSearch.address(nil) == "")
+        #expect(TabSearch.address(URL(string: "about:blank")) == "")
+        let items = [item(1, "Login", "https://bank.example/login?session=abc123#q=zzz")]
+        #expect(TabSearch.rank(items, query: "abc123").isEmpty, "the query string is never matched")
+        #expect(TabSearch.rank(items, query: "zzz").isEmpty, "the fragment is never matched")
+        #expect(TabSearch.rank(items, query: "bank login").map(\.id) == [1])
+        #expect(TabSearch.shownHost(URL(string: "https://www.Example.com/a")) == "example.com")
+    }
+
+    @Test func longQueriesAreCapped() {
+        let w = TabSearch.words(String(repeating: "a ", count: 500))
+        #expect(w.count == TabSearch.maxWords)
+        #expect(TabSearch.words(String(repeating: "x", count: 5_000)).first?.count == TabSearch.maxQueryLength)
+    }
+
+    @Test func wordScores() {
+        #expect(TabSearch.wordScore("ab", in: "abc") == 3)
+        #expect(TabSearch.wordScore("bc", in: "a bc") == 2)
+        #expect(TabSearch.wordScore("bc", in: "abc bcd") == 2, "a later word start counts")
+        #expect(TabSearch.wordScore("bc", in: "abc") == 1)
+        #expect(TabSearch.wordScore("zz", in: "abc") == nil)
+        #expect(TabSearch.wordScore("", in: "abc") == nil)
+        #expect(TabSearch.wordScore("aa", in: "aaa") == 3, "overlapping matches don't loop")
+    }
+
+    @Test func scopeKeepsPrivateWindowsApart() {
+        // (id, private)
+        let all = [(1, false), (2, true), (3, false), (4, true)]
+        func scope(_ w: (Int, Bool)) -> [Int] {
+            TabSearch.scope(from: w, isPrivate: { $0.1 }, all: all, same: { $0.0 == $1.0 }).map(\.0)
+        }
+        #expect(scope(all[0]) == [1, 3], "normal windows see every normal window, no private one")
+        #expect(scope(all[2]) == [1, 3])
+        #expect(scope(all[1]) == [2], "a private window sees only itself")
+        #expect(scope(all[3]) == [4])
+        #expect(TabSearch.scope(from: (9, false), isPrivate: { $0.1 }, all: all, same: { $0.0 == $1.0 }).map(\.0) == [9, 1, 3],
+                "a window not yet listed still sees its own tabs")
+    }
+
+    @Test func fastWithManyTabs() {
+        let words = ["github", "docs", "swift", "news", "weather", "mail", "maps", "café", "issue", "pull"]
+        let items = (0..<1_000).map { i in
+            item(i, "\(words[i % 10].capitalized) page \(i) — a fairly long title about \(words[(i / 10) % 10]) and more",
+                 "https://www.\(words[(i / 7) % 10]).example/path/\(i)", ago: Double(i))
+        }
+        let queries = ["g", "gi", "git", "gith", "githu", "github", "github is", "github iss", "cafe", "zzzz"]
+        let start = Date()
+        for q in queries { _ = TabSearch.rank(items, query: q) }
+        let perKeystroke = Date().timeIntervalSince(start) / Double(queries.count) * 1000
+        print("TabSearch: \(String(format: "%.2f", perKeystroke)) ms per keystroke over 1,000 tabs")
+        #expect(perKeystroke < 25,"per keystroke \(perKeystroke) ms")
+    }
+
+    /// A page sets its own path (pushState) and title: huge, non-ASCII ones
+    /// with a match at every other character must not slow a keystroke.
+    @Test func hostilePathsAndTitlesStayFast() {
+        let path = "/" + String(repeating: "жa", count: 50_000)
+        let title = String(repeating: "жa", count: 50_000)
+        #expect(TabSearch.address(URL(string: "https://x.example" + path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)!)).count
+                <= TabSearch.maxAddressLength)
+        let items = (0..<200).map { i in
+            item(i, title, "https://x.example" + path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)!, ago: Double(i))
+        }
+        let start = Date()
+        let found = TabSearch.rank(items, query: "a")
+        let ms = Date().timeIntervalSince(start) * 1000
+        print("TabSearch: \(String(format: "%.2f", ms)) ms for one keystroke over 200 hostile tabs")
+        #expect(found.count == 200, "still found (substring)")
+        #expect(ms < 50, "hostile keystroke \(ms) ms")
+    }
+}
+
+@Suite struct ClosedTabStackRemoveTests {
+    @Test func removesOneEntry() {
+        var s = ClosedTabStack<String>(limit: 5)
+        for x in ["a", "b", "c"] { s.push(x) }
+        #expect(s.remove(at: 1) == "b")
+        #expect(s.entries == ["a", "c"])
+        #expect(s.remove(at: 7) == nil)
+        #expect(s.remove(at: -1) == nil)
+        #expect(s.pop() == "c")
+    }
+}

@@ -12,6 +12,20 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
 - Tab shortcuts like Safari/Chrome: ⌘1–⌘8, ⌘9 (last), ⌃Tab / ⌃⇧Tab,
   ⌘⇧] / ⌘⇧[, ⌘⇧T reopens the last closed tab in place with its history
   (kept in memory only)
+- Search Tabs (⇧⌘A, Window ▸ Search Tabs…), as in Chrome, but across every
+  window: a search field over the page lists your open tabs, most recently
+  used first, then Recently Closed. Type words from a tab's title or
+  address. Case and accents don't matter, every word must match, and the
+  address's query string and #fragment are never matched. ↑/↓ and Return (or a
+  click) switch to the tab and bring its window forward. A closed tab
+  reopens in its place with its history. Escape, a click outside or ⇧⌘A
+  closes the list. A private window lists only its own tabs, and normal
+  windows never list private ones. The search reads what the tab strip
+  shows, so no page runs a script and no sleeping tab wakes (Safari's tab
+  overview search is reported to hang past 50 tabs; ours ranks 1,000 tabs
+  in under 10 ms per keystroke in a debug build, see PERF.md). Titles and
+  addresses are read up to 300 characters, so a page can't slow the list
+  with a huge title or path
 - The standard menu items and keys of Safari: Stop (⌘.), Reload Page From
   Origin (⌥⌘R, skips the cache), Close Window (⇧⌘W), Paste and Match Style
   (⌥⇧⌘V), Hide Others (⌥⌘H), Show All, Enter Full Screen (⌃⌘F or fn-F),
