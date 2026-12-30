@@ -22,6 +22,7 @@ enum AppSettings {
         BrowserSettings.setHistoryDays(History.retentionDays, in: suite)
         BrowserSettings.setPrintBackgrounds(false, in: suite)
         BrowserSettings.setSwitchToNewTabs(false, in: suite)
+        BrowserSettings.setReaderAppearance(.default, in: suite)
     }
 
     static func cleanUpTestSuite() {

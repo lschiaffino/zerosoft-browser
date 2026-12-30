@@ -458,6 +458,8 @@ final class Tab: NSObject {
     var showsStartPage = false
     /// Reader page for this tab while Reader is up (closes on the next commit).
     var readerHTML: String?
+    /// The article behind `readerHTML` (rendered again when the Reader appearance changes).
+    var readerArticle: ReaderArticle?
     /// The page on screen read like an article when it finished loading.
     var readerAvailable = false
     /// Reader's own text size (⌘+ / ⌘− while it is up), kept per tab.

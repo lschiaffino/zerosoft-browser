@@ -352,6 +352,45 @@ public enum ReaderExtractor {
     }
 }
 
+/// How Reader looks (the "Aa" menu): a theme and a font, kept as a
+/// setting for every article, as in Safari. Applied as two attributes on the
+/// reader page's root element; the CSS is ours, with system fonts only.
+public struct ReaderAppearance: Equatable, Sendable {
+    public enum Theme: String, CaseIterable, Sendable {
+        case automatic, light, sepia, dark
+        public var title: String {
+            switch self {
+            case .automatic: return "Automatic"
+            case .light: return "Light"
+            case .sepia: return "Sepia"
+            case .dark: return "Dark"
+            }
+        }
+    }
+
+    public enum Font: String, CaseIterable, Sendable {
+        case serif, sans
+        public var title: String { self == .serif ? "Serif" : "Sans-serif" }
+    }
+
+    public var theme: Theme
+    public var font: Font
+
+    public init(theme: Theme = .automatic, font: Font = .serif) {
+        self.theme = theme
+        self.font = font
+    }
+
+    public static let `default` = ReaderAppearance()
+
+    /// Stored values (`defaults write` may put anything there): unknown ones
+    /// read as the default.
+    public init(theme rawTheme: String?, font rawFont: String?) {
+        self.init(theme: rawTheme.flatMap(Theme.init(rawValue:)) ?? .automatic,
+                  font: rawFont.flatMap(Font.init(rawValue:)) ?? .serif)
+    }
+}
+
 public enum ReaderHTML {
     /// JavaScript is off in the reader view too; this CSP is a second wall:
     /// no scripts, frames, fonts, fetches or forms — images and our style only.
@@ -384,7 +423,7 @@ public enum ReaderHTML {
         }.joined()
     }
 
-    public static func render(_ a: ReaderArticle) -> String {
+    public static func render(_ a: ReaderArticle, appearance: ReaderAppearance = .default) -> String {
         var body = ""
         for item in a.items {
             switch item {
@@ -410,7 +449,7 @@ public enum ReaderHTML {
         let lang = a.lang.map { " lang=\"\(escape($0))\"" } ?? ""
         return """
         <!doctype html>
-        <html\(lang) dir="\(a.rtl ? "rtl" : "auto")"><head><meta charset="utf-8">
+        <html\(lang) dir="\(a.rtl ? "rtl" : "auto")" data-theme="\(appearance.theme.rawValue)" data-font="\(appearance.font.rawValue)"><head><meta charset="utf-8">
         <meta http-equiv="Content-Security-Policy" content="\(csp(httpImages: a.httpImages))">
         <meta name="referrer" content="no-referrer">
         <meta name="color-scheme" content="light dark">
@@ -425,6 +464,9 @@ public enum ReaderHTML {
     static let style = """
     :root { color-scheme: light dark; --bg: #fbfbfa; --fg: #1d1d1f; --muted: #6e6e73; --link: #0a64d6; --rule: rgba(0,0,0,.1); --code: rgba(0,0,0,.05); }
     @media (prefers-color-scheme: dark) { :root { --bg: #1f1f21; --fg: #e6e6e9; --muted: #98989d; --link: #6cb0ff; --rule: rgba(255,255,255,.14); --code: rgba(255,255,255,.07); } }
+    :root[data-theme=light] { color-scheme: light; --bg: #fbfbfa; --fg: #1d1d1f; --muted: #6e6e73; --link: #0a64d6; --rule: rgba(0,0,0,.1); --code: rgba(0,0,0,.05); }
+    :root[data-theme=sepia] { color-scheme: light; --bg: #f6efe1; --fg: #4a3523; --muted: #86705b; --link: #96520f; --rule: rgba(74,53,35,.16); --code: rgba(74,53,35,.07); }
+    :root[data-theme=dark] { color-scheme: dark; --bg: #1f1f21; --fg: #e6e6e9; --muted: #98989d; --link: #6cb0ff; --rule: rgba(255,255,255,.14); --code: rgba(255,255,255,.07); }
     html { background: var(--bg); }
     body { margin: 0; color: var(--fg); font: 20px/1.6 ui-serif, "New York", Georgia, serif; -webkit-font-smoothing: antialiased; overflow-wrap: break-word; }
     article { max-width: 680px; margin: 0 auto; padding: 56px 32px 120px; }
@@ -439,5 +481,6 @@ public enum ReaderHTML {
     blockquote { border-inline-start: 3px solid var(--rule); padding-inline-start: 18px; color: var(--muted); font-style: italic; }
     pre { background: var(--code); padding: 14px 16px; border-radius: 8px; overflow-x: auto; font: 15px/1.5 ui-monospace, Menlo, monospace; }
     figure { text-align: center; } img { max-width: 100%; height: auto; border-radius: 4px; }
+    :root[data-font=sans] body { font-family: -apple-system, system-ui, sans-serif; font-size: 19px; }
     """
 }

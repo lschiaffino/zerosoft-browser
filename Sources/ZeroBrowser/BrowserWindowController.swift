@@ -58,6 +58,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     private var bookmarkPopover: BookmarkPopover?
     /// Reader (⇧⌘R) in the address bar, only on pages that read like an article.
     let readerButton = BrowserWindowController.iconButton("doc.plaintext", "Show Reader (⇧⌘R)")
+    /// "Aa": Reader's theme and font, shown while Reader is up.
+    let readerStyleButton = BrowserWindowController.iconButton("textformat.size", "Reader Appearance")
     /// The window's reader page, made the first time Reader opens (ReaderMode.swift).
     var readerViewStorage: ReaderView?
     /// Test aid (--reader-test): what Reader opened (nil: refused), with its input and time in ms.
@@ -223,6 +225,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         bookmarkButton.isHidden = true
         readerButton.target = self; readerButton.action = #selector(toggleReader(_:))
         readerButton.isHidden = true
+        readerStyleButton.target = self; readerStyleButton.action = #selector(showReaderAppearanceMenu(_:))
+        readerStyleButton.setAccessibilityLabel("Reader Appearance")
+        readerStyleButton.isHidden = true
         bookmarksObserver = NotificationCenter.default.addObserver(forName: BookmarkManager.didChange, object: nil, queue: .main) { [weak self] _ in
             self?.syncBookmarkButton()
             if self?.bookmarksBar.isHidden == false { self?.bookmarksBar.reload() }
@@ -314,7 +319,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         tabRow.spacing = 6
         tabRow.edgeInsets = NSEdgeInsets(top: 0, left: 78, bottom: 0, right: 10)
 
-        let toolbar = NSStackView(views: [backButton, forwardButton, reloadButton, securityButton, addressField, captureButton, audioButton, readerButton, zoomButton, bookmarkButton, popupButton, shieldLabel, downloadsButton, agentButton])
+        let toolbar = NSStackView(views: [backButton, forwardButton, reloadButton, securityButton, addressField, captureButton, audioButton, readerStyleButton, readerButton, zoomButton, bookmarkButton, popupButton, shieldLabel, downloadsButton, agentButton])
         toolbar.orientation = .horizontal
         toolbar.spacing = 8
         toolbar.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)

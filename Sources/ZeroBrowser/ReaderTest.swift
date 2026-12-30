@@ -119,9 +119,46 @@ final class ReaderTest {
                   "the article's link, absolute (\(r["links"] ?? "-"))")
             controller.current?.liveWebView?.evaluateJavaScript("window.mutations") { [self] m, _ in
                 check(m as? Int == mutationsBefore, "reading the page changed nothing in its DOM (\(m ?? "-") mutations, \(mutationsBefore) before)")
-                shot("") { [self] in zoom() }
+                shot("") { [self] in appearance() }
             }
         }
+    }
+
+    /// "Aa": Sepia and Sans-serif apply at once, in place (same scroll,
+    /// no reload), are checked in the menu, and are kept for the next article.
+    private func appearance() {
+        guard let rv = controller.readerViewStorage else { return finish() }
+        check(!controller.readerStyleButton.isHidden, "the Aa button shows while Reader is up")
+        var reloads = 0
+        rv.onLoadForTest = { reloads += 1 }
+        rv.webView.evaluateJavaScript("window.scrollTo(0, 240); window.scrollY") { [self] y0, _ in
+            choose("theme:sepia")
+            choose("font:sans")
+            after(0.6) { [self] in
+                let js = "JSON.stringify({ bg: getComputedStyle(document.documentElement).backgroundColor, font: getComputedStyle(document.body).fontFamily, y: window.scrollY, theme: document.documentElement.dataset.theme })"
+                rv.webView.evaluateJavaScript(js) { [self] v, _ in
+                    let r = (v as? String).flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] } ?? [:]
+                    check(r["bg"] as? String == "rgb(246, 239, 225)", "Sepia colors the page (\(r["bg"] ?? "-"))")
+                    check((r["font"] as? String)?.contains("system-ui") == true, "Sans-serif sets the text font (\(r["font"] ?? "-"))")
+                    check((r["y"] as? NSNumber)?.intValue == (y0 as? NSNumber)?.intValue && reloads == 0,
+                          "in place: no reload, same scroll (\(r["y"] ?? "-") vs \(y0 ?? "-"), \(reloads) reloads)")
+                    let item = NSMenuItem(title: "Sepia", action: #selector(BrowserWindowController.chooseReaderAppearance(_:)), keyEquivalent: "")
+                    item.representedObject = "theme:sepia"
+                    check(controller.validateMenuItem(item) && item.state == .on, "Sepia is checked in the menu")
+                    check(BrowserSettings.readerAppearance(in: AppSettings.defaults) == ReaderAppearance(theme: .sepia, font: .sans), "and kept as the setting")
+                    rv.onLoadForTest = nil
+                    rv.webView.evaluateJavaScript("window.scrollTo(0, 0); 1") { [self] _, _ in
+                        after(0.3) { [self] in shot("-sepia") { [self] in zoom() } }
+                    }
+                }
+            }
+        }
+    }
+
+    private func choose(_ tag: String) {
+        let item = NSMenuItem(title: tag, action: #selector(BrowserWindowController.chooseReaderAppearance(_:)), keyEquivalent: "")
+        item.representedObject = tag
+        controller.chooseReaderAppearance(item)
     }
 
     private func zoom() {
@@ -165,7 +202,10 @@ final class ReaderTest {
                         check(inField, "and the address bar keeps the keyboard")
                         open { [self] a, _ in
                             check(a != nil && readerOnScreen, "and it opens again there")
-                            link()
+                            check(controller.current?.readerHTML?.contains("data-theme=\"sepia\" data-font=\"sans\"") == true,
+                                  "the next article opens in Sepia, Sans-serif")
+                            choose("theme:automatic"); choose("font:serif")
+                            after(0.3) { [self] in link() }
                         }
                     }
                 }
