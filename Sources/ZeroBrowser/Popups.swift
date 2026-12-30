@@ -15,6 +15,17 @@ enum PopupBlocker {
     /// can check the gesture ourselves (then every request reaches us).
     static var letsWebKitAsk: Bool { hasGestureFlag }
 
+    /// The user gesture behind the action (`_WKUserInitiatedAction`): one
+    /// object per real click, shared by everything a page's handlers do
+    /// during it (synthetic clicks included). Nil without a gesture, or if
+    /// a future WebKit drops the SPI (then ⌘-click opens no tabs of its own).
+    static let hasGestureObject = WKNavigationAction.instancesRespond(to: NSSelectorFromString("_userInitiatedAction"))
+
+    static func gesture(_ action: WKNavigationAction) -> AnyObject? {
+        guard hasGestureObject, let g = action.value(forKey: "_userInitiatedAction") else { return nil }
+        return g as AnyObject
+    }
+
     static func isUserInitiated(_ action: WKNavigationAction) -> Bool {
         // Without the flag, WebKit already dropped requests without a gesture.
         guard hasGestureFlag else { return true }
@@ -44,11 +55,31 @@ extension BrowserWindowController {
             && PopupGate.exceptionApplies(site: site, frameHost: fromSubframe ? frameHost : site)
         // A link the user clicked in a pinned tab, re-asked by us as the
         // page's window.open: the gate already let it through (one-shot).
-        let pinnedLink = url != nil && opener.pendingPinnedOpen == url && !fromSubframe
-        opener.pendingPinnedOpen = nil
-        let decision = pinnedLink ? .allow(foreground: true)
-            : opener.popupGate.decide(userInitiated: gesture, siteAllowed: siteAllowed,
-                                      now: ProcessInfo.processInfo.systemUptime, burst: &popupBurst)
+        let pendingIndex = (url == nil || fromSubframe) ? nil : opener.pendingLinkOpens.firstIndex { $0.url == url }
+        let pinnedLink = pendingIndex != nil
+        let pendingForeground = pendingIndex.map { opener.pendingLinkOpens.remove(at: $0).foreground } ?? true
+        // A target=_blank link the user ⌘-clicked or middle-clicked: the
+        // tab they asked for, behind this one unless ⇧ is down. One per
+        // real click (a page's synthetic ⌘-clicks share its gesture).
+        let flags = navigationAction.modifierFlags
+        let clickedIntoTab: Bool? = pinnedLink ? nil : {
+            guard navigationAction.navigationType == .linkActivated, PopupBlocker.hasGestureFlag, gesture,
+                  case .newTab(let fg) = LinkClick.disposition(command: flags.contains(.command), shift: flags.contains(.shift),
+                                                               control: flags.contains(.control), button: navigationAction.buttonNumber),
+                  takeModifierGesture(navigationAction)
+            else { return nil }
+            return fg
+        }()
+        let decision: PopupGate.Decision
+        if pinnedLink {
+            decision = .allow(foreground: pendingForeground)
+        } else if let fg = clickedIntoTab {
+            PopupGate.userOpenedLink(now: ProcessInfo.processInfo.systemUptime, burst: &popupBurst)
+            decision = .allow(foreground: fg)
+        } else {
+            decision = opener.popupGate.decide(userInitiated: gesture, siteAllowed: siteAllowed,
+                                               now: ProcessInfo.processInfo.systemUptime, burst: &popupBurst)
+        }
         guard case .allow(var foreground) = decision else {
             opener.popupGate.recordBlocked(url: url?.absoluteString ?? "", frameHost: frameHost, fromSubframe: fromSubframe)
             if opener === current { syncPopupButton() }
@@ -58,7 +89,12 @@ extension BrowserWindowController {
         // no focus change and no visit credit.
         let trusted = PopupBlocker.hasGestureFlag
         if !trusted { foreground = false }
-        let index = tabs.firstIndex(where: { $0 === opener }).map { $0 + 1 }
+        // Links opened one after another from the same tab line up in click
+        // order after it (Safari, Chrome), not each right next to it.
+        var index = tabs.firstIndex(where: { $0 === opener }).map { $0 + 1 }
+        if let after = index, let last = opener.lastLinkTab, let i = tabs.firstIndex(where: { $0 === last }), i >= after {
+            index = i + 1
+        }
         // Rules still compiling (first second after launch): a plain tab
         // that waits for them, without an opener, rather than an unfiltered page.
         guard ContentBlocker.shared.isReady else {
@@ -73,6 +109,7 @@ extension BrowserWindowController {
             return nil
         }
         let tab = makeTab(selecting: foreground, at: index, popup: configuration)
+        if navigationAction.navigationType == .linkActivated || pinnedLink { opener.lastLinkTab = tab }
         tab.openedByPage = true
         tab.opener = opener
         if opener.isMuted { tab.setMuted(true) } // a page can't escape its mute through a new window

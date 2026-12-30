@@ -69,6 +69,17 @@ public struct PopupGate: Sendable {
         return decision
     }
 
+    /// A link the user ⌘-clicked or middle-clicked into a new tab. One real
+    /// click with a modifier is one tab the user asked for (the app allows
+    /// one per user gesture: a page's synthetic ⌘-clicks inside one real
+    /// click share its gesture and get at most that one), so neither the 1 s click
+    /// budget nor the burst limit stops it: ⌘-clicking ten results in a row
+    /// opens ten tabs, as in Safari. It does use up this click's budget, so
+    /// a pop-up a later handler of the same click asks for is blocked.
+    public static func userOpenedLink(now: TimeInterval, burst: inout PopupBurst) {
+        burst.lastGestureAllowed = now
+    }
+
     public mutating func recordBlocked(url: String, frameHost: String, fromSubframe: Bool) {
         blockedCount += 1
         blocked.append(Blocked(id: nextID, url: String(url.prefix(4096)), frameHost: frameHost.lowercased(), fromSubframe: fromSubframe))
