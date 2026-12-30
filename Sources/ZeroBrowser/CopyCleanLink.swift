@@ -18,7 +18,7 @@ extension BrowserWindowController {
     func pageContextMenu(_ webView: WKWebView, proposedMenu menu: NSMenu, forElement element: AnyObject?,
                          userInfo: AnyObject?, completionHandler: @escaping (NSMenu?) -> Void) {
         let link = Self.linkURL(of: element)
-        addOpenLinkItems(to: menu, link: link, webView: webView)
+        addOpenLinkItems(to: menu, link: link, inMainFrame: Self.isInMainFrame(element), webView: webView)
         Self.addCopyWithoutTracking(to: menu, link: link, target: self)
         contextMenuForTest?(menu)
         completionHandler(menu)
@@ -30,6 +30,16 @@ extension BrowserWindowController {
               let hit = element.value(forKey: "hitTestResult") as? NSObject,
               hit.responds(to: NSSelectorFromString("absoluteLinkURL")) else { return nil }
         return hit.value(forKey: "absoluteLinkURL") as? URL
+    }
+
+    /// Whether the right-click was in the page's main frame
+    /// (`hitTestResult.frameInfo.isMainFrame`). False when WebKit can't say.
+    static func isInMainFrame(_ element: AnyObject?) -> Bool {
+        guard let element = element as? NSObject, element.responds(to: NSSelectorFromString("hitTestResult")),
+              let hit = element.value(forKey: "hitTestResult") as? NSObject,
+              hit.responds(to: NSSelectorFromString("frameInfo")),
+              let frame = hit.value(forKey: "frameInfo") as? WKFrameInfo else { return false }
+        return frame.isMainFrame
     }
 
     /// Inserts the item after Copy Link when `link` has tracking to remove.

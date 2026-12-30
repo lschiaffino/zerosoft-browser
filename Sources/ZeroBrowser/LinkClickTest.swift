@@ -283,6 +283,17 @@ final class LinkClickTest {
         rightClick("ctxjs", in: controller) { [self] menu in
             check(menu != nil, "javascript: link: a menu opened")
             check(item(menu, .newTab) == nil && item(menu, .newWindow) == nil, "javascript: link: none of our open items")
+            after(0.5) { [self] in frameLink() }
+        }
+    }
+
+    // 11. A link inside a cross-site frame: WebKit's menu (the top page must
+    // not ask for the frame's link: its cookies, its pop-up rights).
+    private func frameLink() {
+        rightClick("frame", in: controller) { [self] menu in
+            print("linkclick-test: frame menu: \(menu?.items.map { $0.isSeparatorItem ? "—" : $0.title } ?? [])")
+            check(menu?.items.contains { $0.identifier == BrowserWindowController.copyLinkIdentifier } == true, "frame link: a link menu opened")
+            check(item(menu, .newTab) == nil && item(menu, .newWindow) == nil, "frame link: none of our open items")
             finish()
         }
     }

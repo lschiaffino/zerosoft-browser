@@ -55,7 +55,9 @@ extension BrowserWindowController {
             && PopupGate.exceptionApplies(site: site, frameHost: fromSubframe ? frameHost : site)
         // A link the user clicked in a pinned tab, re-asked by us as the
         // page's window.open: the gate already let it through (one-shot).
-        let pendingIndex = (url == nil || fromSubframe) ? nil : opener.pendingLinkOpens.firstIndex { $0.url == url }
+        // Ours run with a gesture: a page's own window.open of the same
+        // address from a timer can't take the entry (and keep an opener).
+        let pendingIndex = (url == nil || fromSubframe || !gesture) ? nil : opener.pendingLinkOpens.firstIndex { $0.url == url }
         let pinnedLink = pendingIndex != nil
         let pending = pendingIndex.map { opener.pendingLinkOpens.remove(at: $0) }
         let pendingForeground = pending?.foreground ?? true
@@ -105,11 +107,12 @@ extension BrowserWindowController {
         guard ContentBlocker.shared.isReady else {
             // Web addresses only: data:/javascript: never load as a page from here.
             if let url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
-                let tab = makeTab(selecting: foreground, at: index)
+                let tab = makeTab(selecting: foreground && !toNewWindow, at: index)
                 tab.openedByPage = true
                 tab.openerHost = frameHost
                 if opener.isMuted { tab.setMuted(true) } // a page can't escape its mute through a new window
                 tab.load(url)
+                if toNewWindow { moveToNewWindow(tab) }
             }
             return nil
         }

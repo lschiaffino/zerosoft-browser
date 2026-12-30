@@ -33,9 +33,13 @@ extension BrowserWindowController {
 
     /// Replaces WebKit's item, in place, for web links. Anything else (no
     /// such item in a future WebKit, a javascript: link) stays as it was.
-    func addOpenLinkItems(to menu: NSMenu, link: URL?, webView: WKWebView) {
+    /// Only for a link in the page itself: one inside an embedded frame
+    /// (an ad, a sandbox without allow-popups) keeps WebKit's menu, or the
+    /// top page would be asking for it (its SameSite cookies, its pop-up
+    /// rights), as ⌘-click there loads in the frame.
+    func addOpenLinkItems(to menu: NSMenu, link: URL?, inMainFrame: Bool, webView: WKWebView) {
         let items = LinkMenu.items(link: link, isPrivate: isPrivate)
-        guard let link, !items.isEmpty,
+        guard let link, !items.isEmpty, inMainFrame,
               let i = menu.items.firstIndex(where: { $0.identifier == Self.webKitOpenLinkInNewWindowIdentifier }),
               !menu.items.contains(where: { $0.identifier == Self.openLinkIdentifier(.newTab) }) else { return }
         let page = tabs.first { $0.liveWebView === webView }?.committedURL

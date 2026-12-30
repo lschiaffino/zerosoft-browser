@@ -296,8 +296,9 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   its own store. New Tab and New Window are the page's own link request,
   like ⌘-click, but always without a Referer (the menu can't see a link's
   `rel=noreferrer`); if the page can't open it (a CSP sandbox) you hear a
-  beep instead of nothing. Links that aren't web addresses keep WebKit's
-  menu.
+  beep instead of nothing. Links that aren't web addresses, and links
+  inside an embedded frame (an ad, a sandbox), keep WebKit's menu: the top
+  page never asks for a frame's link with its own cookies.
 - Pop-ups. A page (or an ad frame in it) can open a new tab only from a
   click: `window.open` on load, from a timer or from a script `click()` is
   blocked, and one click opens one popup (a handler calling `window.open`
@@ -557,7 +558,7 @@ python3 -I scripts/serve-test-pages.py Tests/DownloadPages 8766   # in another t
 .build/debug/ZeroBrowser --downloads-dir /tmp/dl --download-test out.png http://127.0.0.1:8766/index.html   # downloads: consent, names, quarantine, hostless frames
 python3 -I scripts/serve-test-pages.py Tests/PopupPages 8771   # in another terminal (127.0.0.1 and ::1, so localhost reaches it too)
 .build/debug/ZeroBrowser --popup-test out.png http://127.0.0.1:8771/index.html   # pop-ups: blocking, one per click, opener, window.close, allow-site, tab bomb
-.build/debug/ZeroBrowser --linkclick-test out.png http://127.0.0.1:8812/index.html   # serve Tests/LinkClickPages: real ⌘-click opens a background tab right after this one (no opener, the page as Referer), a second one 0.4 s later goes after it, ⌘⇧-click switches to it, a target=_blank ⌘-click and a middle click stay behind, a script's synthetic ⌘-click and a plain click load in the tab; a real right-click's menu has New Tab / New Window / ⌥ New Private Window in WebKit's item's place, each opens exactly one tab or window (no opener, no Referer, the private one as typed), a private window's menu has no separate private item and its New Window is another private window, a javascript: link keeps WebKit's menu
+.build/debug/ZeroBrowser --linkclick-test out.png http://127.0.0.1:8812/index.html   # serve Tests/LinkClickPages: real ⌘-click opens a background tab right after this one (no opener, the page as Referer), a second one 0.4 s later goes after it, ⌘⇧-click switches to it, a target=_blank ⌘-click and a middle click stay behind, a script's synthetic ⌘-click and a plain click load in the tab; a real right-click's menu has New Tab / New Window / ⌥ New Private Window in WebKit's item's place, each opens exactly one tab or window (no opener, no Referer, the private one as typed), a private window's menu has no separate private item and its New Window is another private window, a javascript: link and a link in a cross-site frame keep WebKit's menu
 python3 -I scripts/serve-test-pages.py Tests/HangPages 8791   # in another terminal
 .build/debug/ZeroBrowser --hang-test out.png http://127.0.0.1:8791/index.html   # frozen pages: bar, Wait, Stop Page, ⌘R, frozen background tab, alert, shared popup process
 python3 -I scripts/serve-test-pages.py Tests/BookmarkPages 8791   # in another terminal
