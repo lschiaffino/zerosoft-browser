@@ -91,6 +91,36 @@ final class HistoryTest {
         SelfTest.writeWindowPNG(of: controller, to: output) { [weak self] error in
             guard let self else { return }
             self.check(error == nil, "screenshot \(self.output.lastPathComponent)")
+            self.international()
+        }
+    }
+
+    /// International names read as written in the list and complete as
+    /// typed; a lookalike stays xn-- and never completes "app".
+    private func international() {
+        let mgr = HistoryManager.shared
+        mgr.recordVisit(URL(string: "https://www.xn--mnchen-3ya.de/stadt"), title: "Stadtportal", typed: true)
+        mgr.recordVisit(URL(string: "https://xn--pple-43d.com/login"), title: "Sign in", typed: true)
+        editor?.doCommand(by: #selector(NSResponder.moveUp(_:)))
+        field.stringValue = ""
+        controller.window?.makeFirstResponder(field)
+        type("münch")
+        check(field.stringValue == "münchen.de", "münch → münchen.de (got \(field.stringValue))")
+        let details = controller.suggestions.rows.compactMap { if case .page(let e) = $0 { return e.display } else { return nil } }
+        check(details.first == "münchen.de/stadt", "the list shows münchen.de/stadt (got \(details.first ?? "nothing"))")
+        field.stringValue = ""
+        type("app")
+        check(field.stringValue == "app", "app doesn't complete to the lookalike (got \(field.stringValue))")
+        field.stringValue = ""
+        type("xn--pp")
+        let spoof = controller.suggestions.rows.compactMap { if case .page(let e) = $0 { return e.display } else { return nil } }
+        check(spoof.first == "xn--pple-43d.com/login", "the lookalike is listed as xn-- (got \(spoof.first ?? "nothing"))")
+        field.stringValue = ""
+        type("münch")
+        let shot = URL(fileURLWithPath: output.deletingPathExtension().path + "-idn.png")
+        SelfTest.writeWindowPNG(of: controller, to: shot) { [weak self] error in
+            guard let self else { return }
+            self.check(error == nil, "screenshot \(shot.lastPathComponent)")
             self.pickExample()
         }
     }

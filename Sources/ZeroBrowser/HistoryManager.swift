@@ -357,7 +357,7 @@ final class HistoryMenu: NSObject, NSMenuDelegate {
             let item = NSMenuItem(title: String(title.prefix(60)), action: #selector(openEntry(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = e.url
-            item.toolTip = e.url
+            item.toolTip = URL(string: e.url).map(HostDisplay.displayString) ?? e.url
             item.image = NSImage(systemSymbolName: "clock", accessibilityDescription: nil)
             menu.addItem(item)
         }

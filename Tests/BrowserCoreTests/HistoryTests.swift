@@ -87,6 +87,56 @@ import Testing
         #expect(h.inlineCompletion(for: "hub", now: now) == nil)           // only prefixes
     }
 
+    @Test func internationalNamesReadAsWrittenLookalikesStayPunycode() {
+        var h = History()
+        h.record(u("https://www.xn--mnchen-3ya.de/stadt?q=1"), title: "Stadt", typed: true, at: now)
+        h.record(u("https://xn--espaa-rta.es/"), title: nil, typed: false, at: now)
+        h.record(u("https://xn--pple-43d.com/login"), title: "Sign in", typed: true, at: now) // Cyrillic а
+        #expect(h.entries["https://www.xn--mnchen-3ya.de/stadt?q=1"]?.display == "münchen.de/stadt?q=1")
+        #expect(h.entries["https://xn--espaa-rta.es/"]?.display == "españa.es")
+        #expect(h.entries["https://xn--pple-43d.com/login"]?.display == "xn--pple-43d.com/login")
+        // Typing the name as written finds it and completes it.
+        #expect(h.suggestions(for: "münchen", now: now).first?.url == "https://www.xn--mnchen-3ya.de/stadt?q=1")
+        #expect(h.suggestions(for: "españa", now: now).count == 1)
+        #expect(h.inlineCompletion(for: "münch", now: now) == "en.de")
+        #expect(h.inlineCompletion(for: "xn--mnch", now: now) == "en-3ya.de")
+        // The lookalike never shows or completes as "apple".
+        #expect(h.suggestions(for: "apple", now: now).isEmpty)
+        #expect(h.inlineCompletion(for: "app", now: now) == nil)
+        #expect(h.inlineCompletion(for: "xn--pp", now: now) == "le-43d.com")
+        // Bookmarks use the same form for their fallback title and matching.
+        #expect(History.displayForm("https://xn--mnchen-3ya.de/") == "münchen.de")
+        #expect(Bookmarks.siteLabel("https://www.xn--mnchen-3ya.de:8080/a") == "münchen.de:8080")
+        #expect(Bookmarks.siteLabel("https://xn--pple-43d.com/") == "xn--pple-43d.com")
+        // A pasted xn-- address or a decomposed (NFD) name still finds it.
+        #expect(h.suggestions(for: "xn--mnchen", now: now).count == 1)
+        #expect(h.suggestions(for: "https://xn--mnchen-3ya.de/stadt", now: now).count == 1)
+        #expect(h.suggestions(for: "mu\u{308}nchen", now: now).count == 1)
+    }
+
+    @Test func shownNamesOpenTheSameSite() {
+        // Cold review: IDNA maps ſ to s, so "ſicher.de" typed back would open
+        // sicher.de, another site. Shown only if it reaches the same host.
+        let longS = "xn--" + Punycode.encodeLabel("ſicher")!.dropFirst(4) + ".de"
+        #expect(HostDisplay.displayHost(longS) == longS)
+        for host in ["xn--strae-oqa.de", "xn--mnchen-3ya.de", "xn--espaa-rta.es", "xn--e1afmkfd.xn--p1ai",
+                     "xn--wgv71a119e.jp", longS] {
+            let shown = HostDisplay.displayHost(host)
+            // (The address bar opens typed text as URL(string: "https://" + text).)
+            #expect(URL(string: "https://\(shown)/")?.host?.lowercased() == host, "\(shown) opens \(host)")
+        }
+    }
+
+    @Test func completionNeverStartsInsideACharacter() {
+        var h = History()
+        let host = Punycode.encodeLabel("हिंदी")! + "." + Punycode.encodeLabel("भारत")!
+        h.record(u("https://\(host)/"), title: nil, typed: true, at: now)
+        if HostDisplay.displayHost(host) != host {
+            #expect(h.inlineCompletion(for: "ह", now: now) == nil) // the rest would start with the vowel sign ि
+            #expect(h.inlineCompletion(for: "हिंदी", now: now) == ".भारत")
+        }
+    }
+
     @Test func completionNeedsATypedHostAndCantBeWonByVolume() {
         var h = History()
         // A page looping through 2,000 URLs on a lookalike host, never typed.

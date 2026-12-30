@@ -108,8 +108,11 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   back/forward history is not written to disk.
   Settings ▸ General turns it off and deletes the file (and any set-aside copy).
 - International domain names read as written (`españa.es`, `münchen.de`,
-  `пример.рф`, `日本語.jp`) in the address bar, tab tooltips, sheets and Site
-  Info, unless they could pass for another site. In that case the `xn--`
+  `пример.рф`, `日本語.jp`) in the address bar, tab tooltips, sheets, Site
+  Info, history suggestions (typing `münch` completes `münchen.de`; a pasted
+  `xn--` address still finds it), the History menu and bookmarks, unless they
+  could pass for another site, or would open another site when typed back
+  (`straße`, `ſ`: IDNA maps them to other letters). In that case the `xn--`
   form stays as the warning. That covers Latin mixed with Cyrillic or Greek
   (`аpple.com`), all-Cyrillic lookalikes outside Cyrillic TLDs (`аррӏе.com`),
   invisible or modifier characters, stacked marks, CJK characters or foreign

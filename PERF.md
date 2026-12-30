@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-30 | International names in history, suggestions and bookmarks (one Punycode decode and one URL parse per entry with an `xn--` host, at load and record; nothing per keystroke). 10k-entry history: 12.8 ms per keystroke run alone (13.7 earlier in the session, full suite); 10k bookmarks 6.3 ms. Against #68: −0.3 / +0.7 MB, startup −6 ms, first load −93 ms (spread), so flat | 79.5 | 203.1 | n/a | 265 (5-tab runs: 266) | 700 |
 | 2026-12-30 | Lookalike bar pushes the page down (one constraint swap while the bar shows; nothing otherwise). Against #67 in the same session: +0.2 / +0.6 MB, startup +5 ms, first load +36 ms (run-to-run spread), so flat | 79.8 | 202.4 | n/a | 271 (5-tab runs: 265) | 793 |
 | 2026-12-30 | Lookalike-site bar (one host check against ~75 sites per main-frame commit and tab switch; nothing at launch). Against #66: +0.1 / +0.4 MB, startup −16 ms with 1 tab (5-tab runs 270), first load −44 ms (run-to-run spread), so flat | 79.6 | 201.8 | n/a | 266 (5-tab runs: 270) | 757 |
 | 2026-12-29 | Blocker compile watchdog (one timer at launch, a set lookup per list answer). Against #65 in the same session: +0.1 / −0.6 MB, startup +18 ms with 1 tab (one slow run of 330; 5-tab runs flat at 264), first load +39 ms (run-to-run spread) | 79.5 | 201.4 | n/a | 282 (5-tab runs: 264) | 801 |
