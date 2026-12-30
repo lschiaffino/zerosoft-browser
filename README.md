@@ -115,6 +115,15 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   invisible or modifier characters, stacked marks, CJK characters or foreign
   digits that look like Latin letters next to Latin, and any name that folds
   to a well-known site (`googlé`, `mercadolíbre`).
+- Lookalike sites get a bar over the page: "This site's name looks like
+  paypal.com", with Go to paypal.com and Ignore (for this window, kept in
+  memory only). It covers Unicode lookalikes (`аpple.com`), ASCII ones
+  (`paypa1.com`, `rnicrosoft.com`, `secure-paypa1.com`), the real address
+  buried in a longer one (`paypal.com.account-check.xyz`), free hosting
+  (`paypa1.github.io`) and blob: copies of such a page. It all runs on the
+  device; no list is looked up online. Real sites in any country
+  (`google.com.sa`) and proxies that spell the real site
+  (`www-reddit-com.translate.goog`) stay quiet.
 - User names in addresses (`https://paypal.com@evil.com/` opens evil.com):
   the address bar, tab tooltips and sheets never show the `user:password@`
   part, and before such a page opens (typed, link, a page's script) a native
@@ -510,6 +519,7 @@ python3 -I scripts/serve-test-pages.py Tests/FormPages 8803   # in another termi
 .build/debug/ZeroBrowser --form-test out.png http://127.0.0.1:8803/index.html   # sending a form again: ⌘R/Back ask (Return/Escape cancel), Send Again sends once, a page can't re-send or loop the question, navigating, crashing, switching or closing the tab takes it away
 python3 -I scripts/serve-test-pages.py Tests/UserInfoPages 8809   # in another terminal (::1 too)
 .build/debug/ZeroBrowser --userinfo-test out.png http://127.0.0.1:8809/index.html   # addresses with a user name before the host (paypal.com@evil.com): a link and a page's script ask first with a sheet naming the real site, Return/Escape go back, a page can't re-ask a declined site, a typed one asks, Continue loads it, the bar and tab tooltip never show the user name or password, same-user-info relative links and plain addresses don't ask, a page's POST to one is refused without asking, Continue on a page's navigation loads it; international names: `xn--mnchen-3ya.de` reads as münchen.de in the bar and tab tooltip, a Cyrillic-a apple.com stays `xn--pple-43d.com` (simulated responses, no network)
+.build/debug/ZeroBrowser --lookalike-test out.png   # no server, simulated pages: the lookalike bar on аpple.com, paypa1.com and paypal.com.account-check.xyz (and its blob: copy), Go to, Ignore, tab switches
 .build/debug/ZeroBrowser --watchdog-test out.png http://127.0.0.1:8807/index.html   # same server as --blocking-test: EasyList's compile hangs (test only), the watchdog (20 s here, 45 s in the app) lets the waiting typed page load with the starter list and EasyPrivacy (still blocking), and the shield and a new start page name the lists that are off until the next launch
 python3 -I scripts/serve-test-pages.py Tests/AudioPages 8805   # in another terminal (::1 too: the cross-site step uses localhost)
 .build/debug/ZeroBrowser --blocking-test out.png http://127.0.0.1:8807/index.html   # serve Tests/BlockingPages (localhost must reach it): a test rule blocks localhost's tracker.js and the bundled EasyPrivacy and EasyList (compiled, over 40k rules each) block the page's own /adobe-analytics.js and /jquery.popunder.js (and let them run with blocking off); Site Info counts the blocked script, image and frame load; Turn Off reloads and lets the page and its frames load it; another site, and the excepted site embedded in it, stay blocked; back and a new tab stay unblocked; a private window starts blocked and its exception stays there; Turn On blocks again; View ▸ Reload Without Blocking unblocks this page once (greyed out while unblocked) and ⌘R blocks again; EasyList's element hiding leaves the page's `.ad--300x250` box on 127.0.0.1 (EasyList's own exception for local addresses), hides it on `[::1]`, and Turn Off there shows it; a script and an image at `user:pw@` addresses are blocked (and load with Turn Off), except on a page opened at a `user:pw@` address; first, with the fresh store, the start page shows while the rules compile, a link clicked on a start page waits for them and the newest one loads blocked once they are in
