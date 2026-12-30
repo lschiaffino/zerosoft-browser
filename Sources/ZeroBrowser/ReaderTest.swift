@@ -381,7 +381,7 @@ final class ReaderTest {
                             after(2.5) { [self] in
                                 check(controller.crashPanel.superview != nil, "a second crash shows the crash panel")
                                 check(!readerOnScreen && tab.readerHTML == nil, "and Reader isn't over it")
-                                shot("-crash") { [self] in finish() }
+                                shot("-crash") { [self] in longPage() }
                             }
                         }
                     }
@@ -393,7 +393,42 @@ final class ReaderTest {
 
     // MARK: Helpers
 
+    /// A page longer than Reader reads: Reader opens with its start and says,
+    /// in our words at the end, that it may not show everything.
+    private func longPage() {
+        let url = page.deletingLastPathComponent().appendingPathComponent("long.html")
+        waitLoad { [self] in
+            waitAvailable(tries: 40) { [self] in
+            open { [self] a, _ in
+                check(a?.truncated == true, "a page past Reader's limit opens marked as cut short")
+                guard let rv = controller.readerViewStorage else { check(false, "reader view"); return finish() }
+                waitReaderLoad { [self] in
+                    let js = "JSON.stringify({ note: document.querySelector('p.truncated')?.textContent || '', last: [...document.querySelectorAll('p')].slice(-1)[0]?.className || '', first: document.body.innerText.includes('float gauge') })"
+                    rv.webView.evaluateJavaScript(js) { [self] v, _ in
+                        let r = (v as? String).flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] } ?? [:]
+                        check((r["note"] as? String)?.contains("may not show all of this page") == true && r["last"] as? String == "truncated",
+                              "the article ends with a note that it may not show all of the page (\(r))")
+                        check(r["first"] as? Bool == true, "the start of the article is there")
+                        rv.webView.evaluateJavaScript("window.scrollTo(0, document.body.scrollHeight); 1") { [self] _, _ in
+                            after(0.3) { [self] in shot("-long") { [self] in finish() } }
+                        }
+                    }
+                }
+            }
+            }
+        }
+        controller.addTab(url: url)
+    }
+
+    /// Reader's probe on a big page can take a moment after the load.
+    private func waitAvailable(tries: Int, _ then: @escaping () -> Void) {
+        if controller.current?.readerAvailable == true { return then() }
+        guard tries > 0 else { check(false, "the long page offers Reader"); return finish() }
+        after(0.25) { [weak self] in self?.waitAvailable(tries: tries - 1, then) }
+    }
+
     /// Types `q` in the find bar (no debounce) and waits for its result.
+
     private func search(_ q: String, _ then: @escaping (FindSession) -> Void) {
         controller.findBar.field.stringValue = q
         once(then)

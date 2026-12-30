@@ -523,3 +523,50 @@ struct ReaderAppearanceTests {
         #expect(ReaderAppearance.Font.allCases.map(\.title) == ["Serif", "Sans-serif"])
     }
 }
+
+@Suite("Reader on a cut-short page")
+struct ReaderTruncatedTests {
+    @Test func aCutShortPageSaysSoAtTheEnd() throws {
+        var input = standardPage().input()
+        input.truncated = true
+        let a = try #require(ReaderExtractor.article(from: input))
+        #expect(a.truncated)
+        let html = ReaderHTML.render(a)
+        let note = try #require(html.range(of: "<p class=\"truncated\" role=\"note\" lang=\"en\" dir=\"ltr\">Reader may not show all of this page."))
+        // After every item of the article, right before it ends.
+        #expect(html[note.upperBound...].contains("</p>\n</article>"))
+        #expect(!html[note.upperBound...].contains("<p>"))
+    }
+
+    /// The standard page: blocks 3–12 are the article (11 is its share bar), 13 the sidebar, 14 a comment.
+    private func cut(at stop: Int?, comments: Int = 0) throws -> Bool {
+        var b = standardPage()
+        let section = b.nodes.firstIndex { $0.c == "comments" }!
+        for i in 0..<comments { b.p("Comment \(i): I always thought the sun did most of the work, honestly, who knew.", in: section) }
+        var input = b.input()
+        input.truncated = true
+        input.stop = stop
+        return try #require(ReaderExtractor.article(from: input)).truncated
+    }
+
+    @Test func onlyTextLostInTheArticleCounts() throws {
+        #expect(try cut(at: 8), "lost in the middle of the article")
+        #expect(try cut(at: 13), "lost right after its last paragraph: it may have gone on")
+        #expect(try cut(at: nil), "no stop point: the flag stands")
+        #expect(try !cut(at: 35, comments: 20), "lost only in the comments, 20 blocks past the article")
+        #expect(try !cut(at: 2), "a deep widget skipped in the nav, before the article")
+        #expect(try cut(at: 9_999), "a stop past the end is the end")
+    }
+
+    @Test func aWholePageHasNoNote() throws {
+        let a = try #require(ReaderExtractor.article(from: standardPage().input()))
+        #expect(!a.truncated)
+        #expect(!ReaderHTML.render(a).contains("class=\"truncated\""))
+    }
+
+    @Test func decodesTheFlag() throws {
+        let json = #"{"url":"https://a.example/","title":"T","nodes":[],"blocks":[],"hiddenTextDropped":0,"truncated":true}"#
+        let input = try JSONDecoder().decode(ReaderInput.self, from: Data(json.utf8))
+        #expect(input.truncated)
+    }
+}
