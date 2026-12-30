@@ -122,6 +122,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// and gets the copied link on its own pasteboard (not the user's).
     var contextMenuForTest: ((NSMenu) -> Void)?
     var copyPasteboardForTest: NSPasteboard?
+    /// The user gesture the last ⌘-click / middle click into a tab used (one tab per real click).
+    weak var lastModifierGesture: AnyObject?
     /// Over the current tab when its page crashed and wasn't reloaded.
     let crashPanel = CrashPanel()
     /// Over the top of the current tab while its page isn't responding.
@@ -579,6 +581,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         // So does "send this form again?": answered "don't send" if its tab
         // goes to the background (Send Again would re-post a hidden page).
         if let shown = current, shown !== tab { dismissResubmitQuestion(for: shown) }
+        // Switching away ends a run of link tabs: the next starts right after its opener.
+        if let shown = current, shown !== tab { shown.lastLinkTab = nil }
         siteInfoPopover?.close()
         suggestions.close()
         if isFindOpen, current !== tab { current?.findCall("return zsFind.stop();") { _ in } }
@@ -1286,13 +1290,64 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
               let url = action.request.url,
               case .allow = tab.popupGate.decide(userInitiated: true, siteAllowed: false,
                                                  now: ProcessInfo.processInfo.systemUptime, burst: &popupBurst) else { return false }
-        tab.pendingPinnedOpen = url
-        webView.callAsyncJavaScript("window.open(u, '_blank', 'noopener')", arguments: ["u": url.absoluteString],
+        reaskAsNewTab(url, foreground: true, noReferrer: action.request.value(forHTTPHeaderField: "Referer") == nil, in: tab, webView: webView)
+        return true
+    }
+
+    /// ⌘-click (⌘⇧ to switch to it) or a middle click on a link that would
+    /// load in this tab: it opens in a new tab instead, re-asked the same way
+    /// as a pinned tab's link (the page's own noopener window.open, so the
+    /// request is the link's: Referer and SameSite cookies as for the click,
+    /// never a fresh browser load). Only the user's own click, from the
+    /// page itself, GET, web addresses; never a server redirect.
+    /// `target=_blank` links come through createWebViewWith instead.
+    private func opensClickedLinkInNewTab(_ action: WKNavigationAction, in tab: Tab, webView: WKWebView) -> Bool {
+        guard action.navigationType == .linkActivated else { return false }
+        let flags = action.modifierFlags
+        guard case .newTab(let foreground) = LinkClick.disposition(command: flags.contains(.command), shift: flags.contains(.shift),
+                                                                  control: flags.contains(.control), button: action.buttonNumber),
+              WKNavigationAction.instancesRespond(to: NSSelectorFromString("_isRedirect")) else { return false }
+        let userClick = PopupBlocker.hasGestureFlag && PopupBlocker.isUserInitiated(action)
+        // KVC: WebKit can hand us a nil sourceFrame despite the non-optional type.
+        let source = action.value(forKey: "sourceFrame") as? WKFrameInfo
+        let isRedirect = (action.value(forKey: "_isRedirect") as? Bool) ?? true
+        guard LinkClick.canOpenInNewTab(userClick: userClick, method: action.request.httpMethod,
+                                        fromMainFrame: source?.isMainFrame == true, isRedirect: isRedirect,
+                                        target: action.request.url),
+              // <a download>: stays a download (the check below).
+              !action.shouldPerformDownload,
+              let url = action.request.url,
+              takeModifierGesture(action) else { return false }
+        PopupGate.userOpenedLink(now: ProcessInfo.processInfo.systemUptime, burst: &popupBurst)
+        // rel=noreferrer, a referrer policy: the request has no Referer, nor will the tab's.
+        reaskAsNewTab(url, foreground: foreground, noReferrer: action.request.value(forHTTPHeaderField: "Referer") == nil,
+                      in: tab, webView: webView)
+        return true
+    }
+
+    /// One tab per real click: true the first time this user gesture asks
+    /// for a modifier-click tab. A page's script dispatching ⌘-clicks from
+    /// inside one real click shares that click's gesture, so it gets at
+    /// most that one; each real ⌘-click is a new gesture.
+    func takeModifierGesture(_ action: WKNavigationAction) -> Bool {
+        guard let g = PopupBlocker.gesture(action), g !== lastModifierGesture else { return false }
+        lastModifierGesture = g
+        return true
+    }
+
+    /// The page's `window.open(url, '_blank', 'noopener')`, run in our
+    /// isolated world; createWebViewWith recognizes it by `pendingLinkOpens`.
+    private func reaskAsNewTab(_ url: URL, foreground: Bool, noReferrer: Bool, in tab: Tab, webView: WKWebView) {
+        tab.pendingLinkOpens.append((url, foreground))
+        if tab.pendingLinkOpens.count > 8 { tab.pendingLinkOpens.removeFirst() }
+        webView.callAsyncJavaScript("window.open(u, '_blank', f)",
+                                    arguments: ["u": url.absoluteString, "f": noReferrer ? "noopener,noreferrer" : "noopener"],
                                     in: nil, in: Tab.agentWorld) { [weak tab] _ in
             // Not used (the page's CSP sandbox, say): nothing may inherit it.
-            DispatchQueue.main.async { if tab?.pendingPinnedOpen == url { tab?.pendingPinnedOpen = nil } }
+            DispatchQueue.main.async {
+                if let tab, let i = tab.pendingLinkOpens.firstIndex(where: { $0.url == url }) { tab.pendingLinkOpens.remove(at: i) }
+            }
         }
-        return true
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
@@ -1300,9 +1355,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         if navigationAction.targetFrame?.isMainFrame == true,
            let tab = tabs.first(where: { $0.liveWebView === webView }) {
             tab.mainFrameDecisions += 1
+            // ⌘-click or middle click: a new tab, as in Safari and Chrome.
             // A pinned tab stays on its site: a link the user clicks to
             // another site opens in a new tab instead (Safari's rule).
-            if opensPinnedLinkElsewhere(navigationAction, in: tab, webView: webView) {
+            if opensClickedLinkInNewTab(navigationAction, in: tab, webView: webView)
+                || opensPinnedLinkElsewhere(navigationAction, in: tab, webView: webView) {
                 decisionHandler(.cancel)
                 return
             }

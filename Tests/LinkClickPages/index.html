@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Link clicks</title>
+<style>body{font:15px -apple-system,sans-serif;margin:40px;color:#222;background:#fff}
+@media (prefers-color-scheme: dark){body{color:#eee;background:#1e1e1e}a{color:#6cf}}
+p{margin:14px 0}</style>
+<h1>⌘-click and middle click</h1>
+<p><a id=a1 href="/page.html?n=1">Result one (⌘-click: background tab)</a></p>
+<p><a id=a2 href="/page.html?n=2">Result two (⌘-click: the next tab, after one)</a></p>
+<p><a id=a3 href="/page.html?n=3">Result three (⌘⇧-click: a tab you switch to)</a></p>
+<p><a id=blank target=_blank href="/page.html?n=4">target=_blank (⌘-click: background tab)</a></p>
+<p><a id=mid href="/page.html?n=5">Result five (middle click: background tab)</a></p>
+<p><a id=fake href="/page.html?n=6">A page script's ⌘-click (no new tab)</a></p>
+<p><a id=noref rel=noreferrer href="/page.html?n=8">rel=noreferrer (⌘-click: no Referer)</a></p>
+<p><button id=bomb>A real click whose handler fires 5 synthetic ⌘-clicks on target=_blank links (at most 1 tab)</button></p>
+<p><button id=bomb2>The same on same-tab links (at most 1 tab)</button></p>
+<p style="display:none"><a class=b target=_blank href="/page.html?n=b1">b</a><a class=b target=_blank href="/page.html?n=b2">b</a><a class=b target=_blank href="/page.html?n=b3">b</a><a class=b target=_blank href="/page.html?n=b4">b</a><a class=b target=_blank href="/page.html?n=b5">b</a>
+<a class=c href="/page.html?n=c1">c</a><a class=c href="/page.html?n=c2">c</a><a class=c href="/page.html?n=c3">c</a><a class=c href="/page.html?n=c4">c</a><a class=c href="/page.html?n=c5">c</a></p>
+<p><a id=plain href="/page.html?n=7">A plain click (this tab)</a></p>
+<script>
+function fire(sel) { for (const a of document.querySelectorAll(sel)) a.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, metaKey: true})); }
+document.getElementById('bomb').onclick = () => fire('a.b');
+document.getElementById('bomb2').onclick = () => fire('a.c');
+</script>

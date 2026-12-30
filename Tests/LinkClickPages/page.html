@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Page</title>
+<style>body{font:15px -apple-system,sans-serif;margin:40px;color:#222;background:#fff}
+@media (prefers-color-scheme: dark){body{color:#eee;background:#1e1e1e}}</style>
+<h1 id=h>Page</h1>
+<p>Opened from: <code id=opener></code>, referrer: <code id=ref></code></p>
+<script>
+document.getElementById('h').textContent = 'Page ' + location.search;
+document.title = 'Page ' + location.search.replace('?', '');
+document.getElementById('opener').textContent = window.opener ? 'a page (opener set)' : 'no opener';
+document.getElementById('ref').textContent = document.referrer || '(none)';
+</script>

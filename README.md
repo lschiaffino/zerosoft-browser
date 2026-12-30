@@ -276,6 +276,16 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   other tabs share that process (a popup and its opener), the bar says how
   many will stop too. ⌘R on a frozen page stops it and loads it again in a
   new process; in plain WebKit that reload never finishes.
+- ⌘-click or middle-click a link to open it in a new tab behind this one,
+  ⌘⇧-click to open it and switch to it, as in Safari and Chrome. Several
+  in a row line up after this tab in click order, and the pop-up limits
+  don't cut a quick run of ⌘-clicks short. One real click opens at most
+  one such tab: a page's script firing ⌘-clicks, even from inside your
+  click, gets no more. The new tab gets the link's own request (its
+  Referer, or none for `rel=noreferrer`, and its SameSite cookies, no
+  opener), never a fresh browser load. Only the page's own links, with
+  GET; `<a download>` still downloads; a link inside an embedded frame
+  loads as usual.
 - Pop-ups. A page (or an ad frame in it) can open a new tab only from a
   click: `window.open` on load, from a timer or from a script `click()` is
   blocked, and one click opens one popup (a handler calling `window.open`
@@ -535,6 +545,7 @@ python3 -I scripts/serve-test-pages.py Tests/DownloadPages 8766   # in another t
 .build/debug/ZeroBrowser --downloads-dir /tmp/dl --download-test out.png http://127.0.0.1:8766/index.html   # downloads: consent, names, quarantine, hostless frames
 python3 -I scripts/serve-test-pages.py Tests/PopupPages 8771   # in another terminal (127.0.0.1 and ::1, so localhost reaches it too)
 .build/debug/ZeroBrowser --popup-test out.png http://127.0.0.1:8771/index.html   # pop-ups: blocking, one per click, opener, window.close, allow-site, tab bomb
+.build/debug/ZeroBrowser --linkclick-test out.png http://127.0.0.1:8812/index.html   # serve Tests/LinkClickPages: real ⌘-click opens a background tab right after this one (no opener, the page as Referer), a second one 0.4 s later goes after it, ⌘⇧-click switches to it, a target=_blank ⌘-click and a middle click stay behind, a script's synthetic ⌘-click and a plain click load in the tab
 python3 -I scripts/serve-test-pages.py Tests/HangPages 8791   # in another terminal
 .build/debug/ZeroBrowser --hang-test out.png http://127.0.0.1:8791/index.html   # frozen pages: bar, Wait, Stop Page, ⌘R, frozen background tab, alert, shared popup process
 python3 -I scripts/serve-test-pages.py Tests/BookmarkPages 8791   # in another terminal

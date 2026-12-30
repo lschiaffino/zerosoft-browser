@@ -202,7 +202,12 @@ final class Tab: NSObject {
     var isPinned = false
     /// A clicked link this pinned tab is opening in a new tab: the pop-up
     /// gate already allowed it. Used up by the next new-window request.
-    var pendingPinnedOpen: URL?
+    /// Links we re-asked as this page's own noopener window.open (pinned
+    /// tab, ⌘-click), oldest first; createWebViewWith takes the matching one.
+    /// `foreground`: select the new tab (⌘-click: no; ⌘⇧-click, pinned: yes).
+    var pendingLinkOpens: [(url: URL, foreground: Bool)] = []
+    /// The last tab this one opened from a link: the next goes after it.
+    weak var lastLinkTab: Tab?
 
     // Kept while suspended.
     private var savedState: Any?
