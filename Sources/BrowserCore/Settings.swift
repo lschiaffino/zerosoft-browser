@@ -25,6 +25,23 @@ public enum BrowserSettings {
         d.set(on, forKey: printBackgroundsKey)
     }
 
+    // MARK: Switch to new tabs right away
+
+    /// Settings ▸ General ▸ Advanced ▸ "Switch to new tabs right away": a
+    /// link you ⌘-click or middle-click, and Open Link / Open Image in New
+    /// Tab from a context menu, open in front instead of behind. Off unless
+    /// the user turned it on, as in Safari ("When a new tab or window
+    /// opens, make it active") and Firefox (`browser.tabs.loadInBackground`).
+    public static let switchToNewTabsKey = "switchToNewTabs"
+
+    public static func switchToNewTabs(in d: UserDefaults) -> Bool {
+        d.object(forKey: switchToNewTabsKey) as? Bool ?? false
+    }
+
+    public static func setSwitchToNewTabs(_ on: Bool, in d: UserDefaults) {
+        d.set(on, forKey: switchToNewTabsKey)
+    }
+
     // MARK: Remove history items after…
 
     /// The choices offered, in days. The longest is history's own cap

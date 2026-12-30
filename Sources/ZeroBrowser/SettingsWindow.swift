@@ -21,6 +21,7 @@ enum AppSettings {
         BrowserSettings.setSleepMinutes(BrowserSettings.defaultSleepMinutes, in: suite)
         BrowserSettings.setHistoryDays(History.retentionDays, in: suite)
         BrowserSettings.setPrintBackgrounds(false, in: suite)
+        BrowserSettings.setSwitchToNewTabs(false, in: suite)
     }
 
     static func cleanUpTestSuite() {
@@ -168,6 +169,7 @@ final class GeneralSettingsPane: NSViewController {
     private(set) var restore: NSButton!
     private(set) var bookmarksBar: NSButton!
     private(set) var printBackgrounds: NSButton!
+    private(set) var switchToNewTabs: NSButton!
     private(set) var advancedToggle: NSButton!
     private(set) var advanced: NSView!
     private(set) var sleep: NSPopUpButton!
@@ -176,6 +178,7 @@ final class GeneralSettingsPane: NSViewController {
         restore = SettingsLayout.checkbox("Reopen windows and tabs from last time", id: "restoreSession", target: self, action: #selector(toggleRestore(_:)))
         bookmarksBar = SettingsLayout.checkbox("Show bookmarks bar", id: "showBookmarksBar", target: self, action: #selector(toggleBar(_:)))
         printBackgrounds = SettingsLayout.checkbox("Print backgrounds", id: "printBackgrounds", target: self, action: #selector(togglePrintBackgrounds(_:)))
+        switchToNewTabs = SettingsLayout.checkbox("Switch to new tabs right away", id: "switchToNewTabs", target: self, action: #selector(toggleSwitchToNewTabs(_:)))
         sleep = NSPopUpButton(frame: .zero, pullsDown: false)
         sleep.identifier = NSUserInterfaceItemIdentifier("tabSleep")
         sleep.target = self
@@ -187,6 +190,7 @@ final class GeneralSettingsPane: NSViewController {
             ("Printing:", SettingsLayout.stack(printBackgrounds, note: "Includes the page's background colors and images when you print or export as PDF. Off saves ink.")),
         ])
         advanced = SettingsLayout.grid([
+            ("New tabs:", SettingsLayout.stack(switchToNewTabs, note: "For links you ⌘-click or middle-click, and Open in New Tab from a link's or image's menu. Hold ⇧ as you click to get the other way.")),
             ("Tab sleep:", SettingsLayout.stack(sleep, note: "When a background tab sleeps, it frees its memory and reloads when you go back to it. When the Mac runs low on memory, tabs sleep sooner.")),
         ])
         advanced.isHidden = true
@@ -210,6 +214,7 @@ final class GeneralSettingsPane: NSViewController {
         restore.state = SessionManager.userWantsRestore ? .on : .off
         bookmarksBar.state = BookmarksBarSetting.isShown ? .on : .off
         printBackgrounds.state = BrowserSettings.printBackgrounds(in: AppSettings.defaults) ? .on : .off
+        switchToNewTabs.state = BrowserSettings.switchToNewTabs(in: AppSettings.defaults) ? .on : .off
         let current = BrowserSettings.sleepMinutes(in: AppSettings.defaults)
         sleep.removeAllItems()
         for m in BrowserSettings.sleepMenu(current: current) {
@@ -229,6 +234,11 @@ final class GeneralSettingsPane: NSViewController {
     /// Read when Print… or Export as PDF… starts (never while a sheet is up).
     @objc func togglePrintBackgrounds(_ sender: NSButton) {
         BrowserSettings.setPrintBackgrounds(sender.state == .on, in: AppSettings.defaults)
+    }
+
+    /// Read at each click or menu choice: applies to the next new tab.
+    @objc func toggleSwitchToNewTabs(_ sender: NSButton) {
+        BrowserSettings.setSwitchToNewTabs(sender.state == .on, in: AppSettings.defaults)
     }
 
     @objc private func barChanged() { bookmarksBar?.state = BookmarksBarSetting.isShown ? .on : .off }

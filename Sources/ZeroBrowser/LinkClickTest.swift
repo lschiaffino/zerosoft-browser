@@ -430,7 +430,37 @@ final class LinkClickTest {
                 click("altbomb", flags: [])
                 waitFor({ [self] in controller.current?.committedURL?.query == "n=16" ? controller.current : nil }) { [self] t in
                     check(t != nil, "an altKey click from inside a plain click: loads in the tab, no download")
-                    finish()
+                    openIndex { [self] in switchToNewTabs() }
+                }
+            }
+        }
+    }
+
+    // 14. Settings ▸ "Switch to new tabs right away" on: ⌘-click and the
+    // menu's New Tab open in front, ⌘⇧-click behind (Safari's swap).
+    private func switchToNewTabs() {
+        BrowserSettings.setSwitchToNewTabs(true, in: AppSettings.defaults)
+        guard let home = controller.current else { check(false, "switch on: a tab"); return finish() }
+        click("sw1", flags: .command)
+        waitFor({ [self] in tab(30) }) { [self] t in
+            check(t != nil && controller.current === t, "switch on: ⌘-click opens the tab in front")
+            controller.select(home)
+            after(0.5) { [self] in
+                click("sw2", flags: [.command, .shift])
+                waitFor({ [self] in tab(31) }) { [self] t2 in
+                    check(t2 != nil && controller.current === home, "switch on: ⌘⇧-click opens it behind")
+                    rightClick("swm", in: controller) { [self] menu in
+                        guard let i = item(menu, .newTab) else { check(false, "switch on: menu New Tab is there"); return finish() }
+                        menu?.performActionForItem(at: i)
+                        waitFor({ [self] in tab(32) }) { [self] t3 in
+                            check(t3 != nil && controller.current === t3, "switch on: menu New Tab opens in front")
+                            SelfTest.writeWindowPNG(of: controller, to: shot("switch")) { [self] _ in
+                                print("linkclick-test: wrote \(shot("switch").path)")
+                                BrowserSettings.setSwitchToNewTabs(false, in: AppSettings.defaults)
+                                finish()
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -20,6 +20,20 @@ import Testing
         #expect(d(button: 2) == .asUsual)
     }
 
+    @Test func switchToNewTabsSwapsShift() {
+        func d(cmd: Bool = false, shift: Bool = false, ctrl: Bool = false, button: Int = 0) -> LinkClick.Disposition {
+            LinkClick.disposition(command: cmd, shift: shift, control: ctrl, button: button, switchToNewTabs: true)
+        }
+        #expect(d(cmd: true) == .newTab(foreground: true))
+        #expect(d(cmd: true, shift: true) == .newTab(foreground: false))
+        #expect(d(button: 4) == .newTab(foreground: true))
+        #expect(d(shift: true, button: 4) == .newTab(foreground: false))
+        // It never turns a plain or ⌃ click into a new tab.
+        #expect(d() == .asUsual)
+        #expect(d(shift: true) == .asUsual)
+        #expect(d(cmd: true, ctrl: true) == .asUsual)
+    }
+
     @Test func optionClickDownloads() {
         #expect(LinkClick.downloads(command: false, shift: false, control: false, option: true, button: 0))
         #expect(LinkClick.downloads(command: false, shift: false, control: false, option: true, button: 1))

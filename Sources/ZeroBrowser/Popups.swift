@@ -72,7 +72,8 @@ extension BrowserWindowController {
         let clickedIntoTab: Bool? = pinnedLink ? nil : {
             guard navigationAction.navigationType == .linkActivated, PopupBlocker.hasGestureFlag, gesture,
                   case .newTab(let fg) = LinkClick.disposition(command: flags.contains(.command), shift: flags.contains(.shift),
-                                                               control: flags.contains(.control), button: navigationAction.buttonNumber),
+                                                               control: flags.contains(.control), button: navigationAction.buttonNumber,
+                                                               switchToNewTabs: Self.switchesToNewTabs),
                   takeModifierGesture(navigationAction)
             else { return nil }
             return fg

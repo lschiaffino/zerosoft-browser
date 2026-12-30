@@ -114,3 +114,16 @@ private func withSuite(_ body: (UserDefaults) -> Void) {
         #expect(BrowserSettings.historyDaysTitle(3) == "After 3 days")
     }
 }
+
+@Suite struct SwitchToNewTabsSettingTests {
+    @Test func offUnlessTurnedOn() {
+        let name = "switch-to-new-tabs-\(UUID().uuidString)"
+        let d = UserDefaults(suiteName: name)!
+        defer { d.removePersistentDomain(forName: name) }
+        #expect(!BrowserSettings.switchToNewTabs(in: d))
+        BrowserSettings.setSwitchToNewTabs(true, in: d)
+        #expect(BrowserSettings.switchToNewTabs(in: d))
+        BrowserSettings.setSwitchToNewTabs(false, in: d)
+        #expect(!BrowserSettings.switchToNewTabs(in: d))
+    }
+}
