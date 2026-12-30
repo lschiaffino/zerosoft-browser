@@ -80,7 +80,10 @@
 
   // One block from `list` (child nodes of `owner`): its visible text in runs
   // (a run per link), then the images inside it.
-  const emit = (owner, list, kind) => {
+  // `cell`: a whole <td>/<th> (no block inside). Sent even with no text, so
+  // the values after it stay under their headers, with its colspan. A cell
+  // hidden on the page never gets here (its row comes up short instead).
+  const emit = (owner, list, kind, cell) => {
     const pre = kind === 'pre';
     const runs = [], imgs = [];
     const push = (t, h) => {
@@ -127,12 +130,24 @@
       }
     };
     for (const c of list) { if (full()) break; visit(c); }
-    if (runs.some((r) => r.t.trim())) blocks.push({ k: kind, n: idOf(owner), r: runs });
+    const hasText = runs.some((r) => r.t.trim());
+    if (hasText || (cell && !full())) {
+      const b = { k: kind, n: idOf(owner), r: hasText ? runs : [] };
+      // Every block of a cell carries its spans, also a cell split around a
+      // block child. rowspan="0" (to the end of the group) is sent too.
+      if (owner.tagName === 'TD' || owner.tagName === 'TH') {
+        const s = owner.colSpan, rs = owner.rowSpan;
+        if (s !== 1) b.s = Math.min(s, 1000);
+        if (rs !== 1) b.rs = Math.min(rs, 1000);
+      }
+      blocks.push(b);
+    }
     for (const i of imgs) { if (full()) break; image(i); }
   };
 
   const walk = (e, depth) => {
-    if (full()) return;
+    // Out of room: Reader says it shows only the start.
+    if (full()) { truncated = true; return; }
     if (depth > MAX_DEPTH) { truncated = true; return; }
     const tag = e.tagName;
     if (SKIP.has(tag)) return;
@@ -141,7 +156,7 @@
     if (tag === 'BR' || tag === 'HR') return;
     if (tag === 'PRE') { emit(e, e.childNodes, 'pre'); return; }
     const kids = Array.from(e.childNodes);
-    if (!kids.some((c) => c.nodeType === 1 && BLOCKISH.has(c.tagName))) { emit(e, kids, kindOf(tag)); return; }
+    if (!kids.some((c) => c.nodeType === 1 && BLOCKISH.has(c.tagName))) { emit(e, kids, kindOf(tag), tag === 'TD' || tag === 'TH'); return; }
     // Mixed content: inline runs between block children are blocks of their own.
     let pending = [];
     const flush = () => { if (pending.length) emit(e, pending, kindOf(tag)); pending = []; };

@@ -39,8 +39,12 @@ public struct ReaderInput: Decodable, Equatable {
         public var alt: String?
         public var w: Double?
         public var h: Double?
-        public init(k: String, n: Int, r: [Run]? = nil, src: String? = nil, alt: String? = nil, w: Double? = nil, h: Double? = nil) {
-            self.k = k; self.n = n; self.r = r; self.src = src; self.alt = alt; self.w = w; self.h = h
+        /// A table cell's colspan and rowspan, when more than 1.
+        public var s: Double?
+        public var rs: Double?
+        public init(k: String, n: Int, r: [Run]? = nil, src: String? = nil, alt: String? = nil, w: Double? = nil, h: Double? = nil,
+                    s: Double? = nil, rs: Double? = nil) {
+            self.k = k; self.n = n; self.r = r; self.src = src; self.alt = alt; self.w = w; self.h = h; self.s = s; self.rs = rs
         }
     }
     public var url: String
@@ -80,12 +84,19 @@ public struct ReaderArticle: Equatable {
     public struct TableRow: Equatable {
         public var cells: [[Run]]
         public var header: Bool
-        public init(_ cells: [[Run]], header: Bool = false) { self.cells = cells; self.header = header }
+        /// Each cell's colspan (1 for most).
+        public var spans: [Int]
+        public init(_ cells: [[Run]], header: Bool = false, spans: [Int]? = nil) {
+            self.cells = cells; self.header = header; self.spans = spans ?? cells.map { _ in 1 }
+        }
+        /// Columns the row covers.
+        public var width: Int { spans.reduce(0, +) }
     }
     /// A table is kept as a table only when it reads like data (otherwise
     /// its cells are paragraphs, as before): at least 2 rows and 2 columns,
-    /// every row as wide as the others (an empty, hidden or spanned cell
-    /// would put values under the wrong header), short cells, not mostly
+    /// every row as wide as the others, counting colspans (a hidden cell
+    /// would put values under the wrong header; an empty visible cell is
+    /// sent, so it doesn't), no rowspan, some text, short cells, not mostly
     /// links, and not huge.
     public static let tableMaxRows = 500
     public static let tableMaxColumns = 30
@@ -270,6 +281,7 @@ public enum ReaderExtractor {
             var rows: [ReaderArticle.TableRow] = []
             var rowNode: Int?
             var j = start, chars = 0, cells = 0, linked = 0.0, longest = 0, cellChars = 0
+            var spanned = false, rowSpans = false
             while j < kept.count, kept[j].0.k == "td", tableOf(kept[j].2) == tb {
                 let (cb, ct, _) = kept[j]
                 let tr = nodes[cb.n].p
@@ -281,17 +293,29 @@ public enum ReaderExtractor {
                     cellChars += ct.count
                 } else {
                     rows[r].cells.append(runs(cb))
+                    // A colspan from the page: a whole number from 2 to the column limit, else not a data table.
+                    var span = 1
+                    if let s = cb.s {
+                        if s >= 2, s <= Double(ReaderArticle.tableMaxColumns), s == s.rounded() { span = Int(s) } else { spanned = true }
+                    }
+                    if let rs = cb.rs, rs != 1 { rowSpans = true }
+                    rows[r].spans.append(span)
                     cells += 1; cellChars = ct.count
                 }
-                if nodes[cb.n].t != "th" { rows[r].header = false }
+                // An empty corner cell (often a <td>) doesn't make the first row a body
+                // row. Further down, a label with blank values is still a body row.
+                if nodes[cb.n].t != "th", !(ct.isEmpty && r == 0) { rows[r].header = false }
                 longest = max(longest, cellChars)
                 chars += ct.count; linked += linkShare(cb, ct) * Double(ct.count)
                 j += 1
             }
-            let columns = rows.map(\.cells.count).max() ?? 0
-            guard rows.count >= 2, rows.count <= ReaderArticle.tableMaxRows, columns >= 2, columns <= ReaderArticle.tableMaxColumns,
-                  rows.allSatisfy({ $0.cells.count == columns }), longest <= ReaderArticle.tableMaxCell,
-                  chars / max(cells, 1) <= ReaderArticle.tableMaxAverageCell, chars == 0 || linked / Double(chars) <= 0.5 else { return (j, nil) }
+            let columns = rows.map(\.width).max() ?? 0
+            guard !spanned, !rowSpans, chars > 0,
+                  rows.count >= 2, rows.count <= ReaderArticle.tableMaxRows, columns >= 2, columns <= ReaderArticle.tableMaxColumns,
+                  rows.allSatisfy({ $0.width == columns }), longest <= ReaderArticle.tableMaxCell,
+                  chars / max(cells, 1) <= ReaderArticle.tableMaxAverageCell, linked / Double(chars) <= 0.5 else { return (j, nil) }
+            // A row of empty cells only is no header.
+            for k in rows.indices where rows[k].cells.allSatisfy(\.isEmpty) { rows[k].header = false }
             let words = rows.flatMap(\.cells).map { Self.words(in: $0.map(\.text).joined()) }.reduce(0, +)
             return (j, (.table(rows), words))
         }
@@ -513,7 +537,11 @@ public enum ReaderHTML {
                 body += "<div class=\"table\"><table>"
                 for row in rows {
                     let tag = row.header ? "th" : "td"
-                    body += "<tr>" + row.cells.map { "<\(tag)>\(inline($0))</\(tag)>" }.joined() + "</tr>"
+                    body += "<tr>" + zip(row.cells, row.spans).map { cell, span in
+                        // A number we checked, never page text.
+                        let colspan = span > 1 ? " colspan=\"\(span)\"" : ""
+                        return "<\(tag)\(colspan)>\(inline(cell))</\(tag)>"
+                    }.joined() + "</tr>"
                 }
                 body += "</table></div>\n"
             }

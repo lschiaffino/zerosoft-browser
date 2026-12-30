@@ -300,7 +300,7 @@ struct ReaderTableTests {
     }
 
     @Test func raggedTablesStayParagraphs() throws {
-        // An empty middle cell emits nothing: "7 m" would sit under the wrong header.
+        // A middle cell hidden on the page emits nothing: "7 m" would sit under the wrong header.
         let a = try #require(ReaderExtractor.article(from: page([["Bay of Fundy", "16 m", "4 m"], ["Brest", "7 m"]], header: ["Place", "Spring", "Neap"])))
         #expect(tables(a).isEmpty)
         #expect(ReaderHTML.render(a).contains("<p>7 m</p>"), "no text lost")
@@ -344,6 +344,133 @@ struct ReaderTableTests {
         let a = try #require(ReaderExtractor.article(from: b.input()))
         let t = try #require(tables(a).first)
         #expect(t.map(\.header) == [true, false, false])
+    }
+
+    /// A table from rows of (tag, text, colspan, rowspan) cells; "" is an empty cell as reader.js sends it.
+    private func spanned(_ rows: [[(String, String, Double?, Double?)]]) -> ReaderInput {
+        var b = standardPage()
+        let article = b.nodes.firstIndex { $0.t == "article" }!
+        let table = b.node("table", in: article)
+        for r in rows {
+            let tr = b.node("tr", in: table)
+            for (tag, text, s, rs) in r {
+                let td = b.node(tag, in: tr)
+                b.blocks.append(.init(k: "td", n: td, r: text.isEmpty ? [] : [.init(text)], s: s, rs: rs))
+            }
+        }
+        b.p("After the table, the article goes on about tides for a while longer, as articles do.", in: article)
+        return b.input()
+    }
+    private func texts(_ t: [ReaderArticle.TableRow]) -> [[String]] { t.map { $0.cells.map { $0.map(\.text).joined() } } }
+
+    @Test func emptyCellsKeepTheTable() throws {
+        // An empty corner above the row labels, and a blank value.
+        let a = try #require(ReaderExtractor.article(from: spanned([
+            [("td", "", nil, nil), ("th", "Spring", nil, nil), ("th", "Neap", nil, nil)],
+            [("th", "Bay of Fundy", nil, nil), ("td", "16 m", nil, nil), ("td", "", nil, nil)],
+            [("th", "Brest", nil, nil), ("td", "7 m", nil, nil), ("td", "3 m", nil, nil)],
+        ])))
+        let t = try #require(tables(a).first)
+        #expect(texts(t) == [["", "Spring", "Neap"], ["Bay of Fundy", "16 m", ""], ["Brest", "7 m", "3 m"]])
+        #expect(t.map(\.header) == [true, false, false], "an empty corner <td> keeps the header row")
+        let html = ReaderHTML.render(a)
+        #expect(html.contains("<tr><th></th><th>Spring</th><th>Neap</th></tr><tr><td>Bay of Fundy</td><td>16 m</td><td></td></tr>"))
+    }
+
+    @Test func colspanCountsAsColumns() throws {
+        let a = try #require(ReaderExtractor.article(from: spanned([
+            [("th", "Place", nil, nil), ("th", "Range", 2, nil)],
+            [("td", "Bay of Fundy", nil, nil), ("td", "16 m", nil, nil), ("td", "4 m", nil, nil)],
+            [("td", "Brest", nil, nil), ("td", "7 m", nil, nil), ("td", "3 m", nil, nil)],
+        ])))
+        let t = try #require(tables(a).first)
+        #expect(t[0].spans == [1, 2] && t[1].spans == [1, 1, 1])
+        #expect(ReaderHTML.render(a).contains("<tr><th>Place</th><th colspan=\"2\">Range</th></tr>"))
+        // Spans that don't add up: paragraphs, no text lost.
+        let off = try #require(ReaderExtractor.article(from: spanned([
+            [("th", "Place", nil, nil), ("th", "Range", 3, nil)],
+            [("td", "Bay of Fundy", nil, nil), ("td", "16 m", nil, nil), ("td", "4 m", nil, nil)],
+            [("td", "Brest", nil, nil), ("td", "7 m", nil, nil), ("td", "3 m", nil, nil)],
+        ])))
+        #expect(tables(off).isEmpty)
+        #expect(ReaderHTML.render(off).contains("<p>16 m</p>"))
+    }
+
+    @Test func oddSpansFromThePageAreNotTables() throws {
+        for s in [1.5, 31, 1000, -2, 0] as [Double] {
+            let a = try #require(ReaderExtractor.article(from: spanned([
+                [("th", "Place", nil, nil), ("th", "Range", s, nil)],
+                [("td", "Bay of Fundy", nil, nil), ("td", "16 m", nil, nil)],
+                [("td", "Brest", nil, nil), ("td", "7 m", nil, nil)],
+            ])))
+            #expect(tables(a).isEmpty, "colspan \(s)")
+            #expect(!ReaderHTML.render(a).contains("colspan"))
+        }
+    }
+
+    @Test func rowspanStaysParagraphs() throws {
+        let a = try #require(ReaderExtractor.article(from: spanned([
+            [("th", "Place", nil, nil), ("th", "Range", nil, nil)],
+            [("td", "Bay of Fundy", nil, 2), ("td", "16 m", nil, nil)],
+            [("td", "4 m", nil, nil), ("td", "Brest", nil, nil)],
+        ])))
+        #expect(tables(a).isEmpty)
+    }
+
+    @Test func rowspanZeroStaysParagraphs() throws {
+        // rowspan="0" spans to the end of the group: reader.js sends it, and it isn't a grid.
+        let a = try #require(ReaderExtractor.article(from: spanned([
+            [("th", "A", nil, nil), ("th", "B", nil, nil)],
+            [("td", "x", nil, 0), ("td", "y", nil, nil)],
+            [("td", "p", nil, nil), ("td", "q", nil, nil)],
+        ])))
+        #expect(tables(a).isEmpty)
+    }
+
+    @Test func aLabelWithBlankValuesIsABodyRow() throws {
+        let a = try #require(ReaderExtractor.article(from: spanned([
+            [("th", "Place", nil, nil), ("th", "Spring", nil, nil), ("th", "Neap", nil, nil)],
+            [("th", "Brest", nil, nil), ("td", "", nil, nil), ("td", "", nil, nil)],
+            [("th", "Fundy", nil, nil), ("td", "16 m", nil, nil), ("td", "4 m", nil, nil)],
+        ])))
+        let t = try #require(tables(a).first)
+        #expect(t.map(\.header) == [true, false, false])
+    }
+
+    @Test func aSplitCellKeepsItsSpan() throws {
+        // <td colspan=2>Bay of Fundy<hr>tidal</td>: two blocks of one cell, both with its span.
+        var b = standardPage()
+        let article = b.nodes.firstIndex { $0.t == "article" }!
+        let table = b.node("table", in: article)
+        let head = b.node("tr", in: table)
+        for h in ["Place", "Spring", "Neap"] { b.block("td", in: head, [.init(h)], tag: "th") }
+        let r1 = b.node("tr", in: table)
+        let td = b.node("td", in: r1)
+        b.blocks.append(.init(k: "td", n: td, r: [.init("Bay of Fundy")], s: 2))
+        b.blocks.append(.init(k: "td", n: td, r: [.init("tidal")], s: 2))
+        b.block("td", in: r1, [.init("16 m")], tag: "td")
+        let r2 = b.node("tr", in: table)
+        for c in ["Brest", "7 m", "3 m"] { b.block("td", in: r2, [.init(c)], tag: "td") }
+        b.p("After the table, the article goes on about tides for a while longer, as articles do.", in: article)
+        let a = try #require(ReaderExtractor.article(from: b.input()))
+        let t = try #require(tables(a).first)
+        #expect(t[1].spans == [2, 1], "the span counts once for the cell")
+        #expect(texts(t)[1] == ["Bay of Fundy tidal", "16 m"])
+    }
+
+    @Test func anEmptyGridIsNoTable() throws {
+        let a = try #require(ReaderExtractor.article(from: spanned([
+            [("td", "", nil, nil), ("td", "", nil, nil)],
+            [("td", "", nil, nil), ("td", "", nil, nil)],
+        ])))
+        #expect(tables(a).isEmpty)
+        #expect(!ReaderHTML.render(a).contains("<p></p>"), "empty cells make no empty paragraphs")
+    }
+
+    @Test func decodesSpans() throws {
+        let json = #"{"k":"td","n":3,"r":[],"s":2,"rs":3}"#
+        let b = try JSONDecoder().decode(ReaderInput.Block.self, from: Data(json.utf8))
+        #expect(b.s == 2 && b.rs == 3 && b.r?.isEmpty == true)
     }
 
     @Test func hugeTablesAreNotTables() throws {

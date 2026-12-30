@@ -557,8 +557,10 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   its title, the site's address, the byline as the page shows it, reading
   time, headings, quotes, code, images and captions; nav, sidebars,
   comments, share and cookie bars stay out. A data table stays a table
-  (header row, escaped cells); a layout table, a one-column or one-row
-  table, a grid of links or a huge table stays paragraphs. Unlike
+  (header row, escaped cells, empty cells and colspan kept). A layout
+  table, a one-column or one-row table, a grid of links, a huge table, a
+  rowspan, or a row short of a cell hidden on the page stays paragraphs,
+  so a value never lands under the wrong header. Unlike
   Readability-based readers (Firefox's, Safari's), text a human can't see
   on the page (hidden, transparent, tiny, same color as the background,
   off-screen, clipped or covered, and images shown tiny, off-screen or
