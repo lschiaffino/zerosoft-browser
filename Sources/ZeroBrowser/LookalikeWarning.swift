@@ -94,8 +94,12 @@ extension BrowserWindowController {
     func syncLookalikeBar() {
         let wasShown = lookalikeBar.superview != nil
         let oldHost = lookalikeBar.host
-        lookalikeBar.removeFromSuperview()
-        guard let tab = current, tab.crashNotice == nil, tab.liveWebView != nil, unresponsiveBar.superview == nil,
+        lookalikeBar.removeFromSuperview() // (drops the page's pin to its bottom)
+        // Back at the top; only while that web view is still in the window
+        // (activating a constraint to a removed view throws).
+        if let c = webTopConstraint, (c.firstItem as? NSView)?.superview === webContainer { c.isActive = true }
+        guard let tab = current, tab.crashNotice == nil, let wv = tab.liveWebView, wv.superview === webContainer,
+              unresponsiveBar.superview == nil,
               let url = tab.committedURL, case let host = SiteSecurity.displayHost(for: url),
               !ignoredLookalikes.contains(host),
               // blob: pages count as the site that made them.
@@ -112,6 +116,12 @@ extension BrowserWindowController {
             lookalikeBar.leadingAnchor.constraint(equalTo: webContainer.leadingAnchor),
             lookalikeBar.trailingAnchor.constraint(equalTo: webContainer.trailingAnchor),
         ])
+        // The page starts under the bar, as with Chrome's infobars: nothing
+        // of it (a header, a Sign in button) is hidden or unclickable.
+        if let top = webTopConstraint, top.firstItem === wv {
+            top.isActive = false
+            wv.topAnchor.constraint(equalTo: lookalikeBar.bottomAnchor).isActive = true
+        }
         if !wasShown || oldHost != host {
             NSAccessibility.post(element: lookalikeBar, notification: .announcementRequested,
                                  userInfo: [.announcement: lookalikeBar.titleLabel.stringValue,
