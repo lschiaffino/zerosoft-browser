@@ -92,6 +92,17 @@ struct ReaderTests {
         #expect(html.contains("<p class=\"site\">news.example</p>"))
     }
 
+    @Test func readerFollowsTheDocumentNotTheFragment() {
+        let a = URL(string: "https://news.example/tides?id=1")!
+        #expect(ReaderExtractor.stillShows(opened: a, now: URL(string: "https://news.example/tides?id=1#part2")))
+        #expect(!ReaderExtractor.stillShows(opened: a, now: URL(string: "https://news.example/tides?id=2")))
+        #expect(!ReaderExtractor.stillShows(opened: a, now: URL(string: "https://news.example/waves")))
+        #expect(!ReaderExtractor.stillShows(opened: a, now: nil))
+        #expect(!ReaderExtractor.stillShows(opened: nil, now: nil))
+        // A clean-up replaceState (tracking parameters out, a title slug in) is another address.
+        #expect(!ReaderExtractor.stillShows(opened: URL(string: "https://news.example/a/123?utm_source=x"), now: URL(string: "https://news.example/a/123")))
+    }
+
     @Test func shortOrEmptyPagesAreNotArticles() {
         var b = PageBuilder()
         let main = b.node("main", in: 0)

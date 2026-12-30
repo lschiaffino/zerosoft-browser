@@ -422,6 +422,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     private func wire(_ tab: Tab) {
         tab.onChange = { [weak self, weak tab] in
             guard let self, let tab else { return }
+            self.readerAddressChanged(tab)
             self.renderTabs()
             if tab === self.current { self.syncChrome() }
             // Titles usually arrive after the commit that recorded the visit.
