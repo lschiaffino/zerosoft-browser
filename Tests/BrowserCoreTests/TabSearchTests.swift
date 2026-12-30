@@ -169,3 +169,29 @@ import Testing
         #expect(s.pop() == "c")
     }
 }
+
+@Suite struct TabSearchReselectTests {
+    // A header, three tabs, a header, one closed tab.
+    let rows: [String?] = [nil, "a", "b", "c", nil, "x"]
+
+    @Test func keepsTheSameItem() {
+        #expect(TabSearch.reselect(previous: "c", at: 3, in: rows) == 3)
+        // Moved up (a row above it went away).
+        #expect(TabSearch.reselect(previous: "c", at: 3, in: [nil, "a", "c", nil, "x"]) == 2)
+    }
+
+    @Test func goneItemGivesItsPlaceToTheNextRow() {
+        // "b" closed: "c" took row 2.
+        #expect(TabSearch.reselect(previous: "b", at: 2, in: [nil, "a", "c", nil, "b2"]) == 2)
+        // The last open tab closed: the next pickable row is past the header.
+        #expect(TabSearch.reselect(previous: "c", at: 3, in: [nil, "a", "b", nil, "c2", "x"]) == 4)
+        // Nothing after it: the last pickable row.
+        #expect(TabSearch.reselect(previous: "x", at: 5, in: [nil, "a", "b", "c", nil]) == 3)
+    }
+
+    @Test func nothingHighlightedOrPickable() {
+        #expect(TabSearch.reselect(previous: nil as String?, at: -1, in: rows) == nil)
+        #expect(TabSearch.reselect(previous: "a", at: 1, in: [nil]) == nil)
+        #expect(TabSearch.reselect(previous: "a", at: 1, in: [] as [String?]) == nil)
+    }
+}

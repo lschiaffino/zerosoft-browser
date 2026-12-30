@@ -11,11 +11,26 @@ import BrowserCore
 /// A normal window lists every normal window's tabs. A private window lists only its
 /// own, and no window ever lists another's private tabs. The list reads what the
 /// tab strip shows, with no page script run and no sleeping tab woken.
+///
+/// Closing from the list: the highlighted or hovered row shows an X, and ⌘⌫
+/// with the field empty closes the highlighted tab (never the tab in front of
+/// this window: ⌘W does that). The closed tab shows up right away under Recently Closed. The list
+/// stays live while it is up: a listed window's tab closed, opened, retitled or
+/// put to sleep rebuilds the rows, keeping the query and the highlight.
 final class TabSearchOverlay: NSVisualEffectView, NSSearchFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
     enum Row {
         case header(String)
         case open(Tab, BrowserWindowController)
         case closed(Tab.Closed, BrowserWindowController)
+
+        /// Identity across rebuilds (nil for headers).
+        var key: AnyHashable? {
+            switch self {
+            case .header: return nil
+            case .open(let t, _): return AnyHashable(ObjectIdentifier(t))
+            case .closed(let c, _): return AnyHashable(c.id)
+            }
+        }
     }
 
     /// Most open tabs listed (the rest are a word away), and closed ones.
@@ -30,6 +45,11 @@ final class TabSearchOverlay: NSVisualEffectView, NSSearchFieldDelegate, NSTable
     let table = NSTableView()
     private let scroll = NSScrollView()
     private var heightConstraint: NSLayoutConstraint?
+    private var placement: [NSLayoutConstraint] = []
+    /// Test aid: the list's height constraints now active (one while shown).
+    var heightConstraintsForTest: Int {
+        constraints.filter { $0.isActive && $0.firstItem === self && $0.firstAttribute == .height && $0.secondItem == nil }.count
+    }
     private(set) var rows: [Row] = []
     /// Where focus goes back on Escape.
     private weak var previousResponder: NSResponder?
@@ -98,6 +118,39 @@ final class TabSearchOverlay: NSVisualEffectView, NSSearchFieldDelegate, NSTable
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
         ])
+        NotificationCenter.default.addObserver(self, selector: #selector(tabsChanged(_:)), name: .browserTabsChanged, object: nil)
+    }
+
+    deinit { NotificationCenter.default.removeObserver(self) }
+
+    private var refreshQueued = false
+    /// Test aid: rebuilds that followed a tab change.
+    private(set) var refreshesForTest = 0
+
+    /// A window's tabs changed: rebuild once this run loop turn ends, if that
+    /// window is listed (another private window's changes are never looked at).
+    @objc private func tabsChanged(_ n: Notification) {
+        guard isShown, !refreshQueued else { return }
+        guard let w = n.object as? BrowserWindowController, scope.contains(where: { $0 === w }) else { return }
+        refreshQueued = true
+        let generation = refreshGeneration
+        DispatchQueue.main.async { [weak self] in
+            // Already rebuilt since (a close from the list rebuilds at once);
+            // a change after that rebuild queued its own turn.
+            guard let self, self.refreshGeneration == generation else { return }
+            self.refresh()
+        }
+    }
+    private var refreshGeneration = 0
+
+    /// Reads the tabs again and rebuilds the rows, keeping the query and the highlight.
+    func refresh() {
+        refreshGeneration += 1
+        refreshQueued = false
+        guard isShown else { return }
+        refreshesForTest += 1
+        collect()
+        reload(keepingHighlight: true)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -118,13 +171,16 @@ final class TabSearchOverlay: NSVisualEffectView, NSSearchFieldDelegate, NSTable
             heightConstraint = h
             let w = widthAnchor.constraint(equalToConstant: Self.width)
             w.priority = .defaultHigh
-            NSLayoutConstraint.activate([
+            // Our own size constraints outlive removeFromSuperview: dropped in
+            // close(), or a second opening would fight the first one's height.
+            placement = [
                 topAnchor.constraint(equalTo: container.topAnchor, constant: 8),
                 centerXAnchor.constraint(equalTo: container.centerXAnchor),
                 w,
                 widthAnchor.constraint(lessThanOrEqualTo: container.widthAnchor, constant: -24),
                 h,
-            ])
+            ]
+            NSLayoutConstraint.activate(placement)
         }
         field.stringValue = ""
         collect()
@@ -145,6 +201,9 @@ final class TabSearchOverlay: NSVisualEffectView, NSSearchFieldDelegate, NSTable
         mouseMonitor = nil
         let window = self.window
         let back = previousResponder
+        NSLayoutConstraint.deactivate(placement)
+        placement = []
+        heightConstraint = nil
         removeFromSuperview()
         rows = []
         scope = []
@@ -194,9 +253,11 @@ final class TabSearchOverlay: NSVisualEffectView, NSSearchFieldDelegate, NSTable
     }
 
     /// Rebuilds the rows for the text in the field.
-    func reload() {
+    func reload(keepingHighlight: Bool = false) {
         guard let owner else { return }
         buildsForTest += 1
+        let before = table.selectedRow
+        let beforeKey = rows.indices.contains(before) ? rows[before].key : nil
         let query = field.stringValue
         let empty = TabSearch.words(query).isEmpty
         var out: [Row] = []
@@ -222,14 +283,20 @@ final class TabSearchOverlay: NSVisualEffectView, NSSearchFieldDelegate, NSTable
         let firstPickable = rows.indices.filter { isPickable($0) }
         var pick = firstPickable.first
         if empty, case .open(let t, _)? = pick.map({ rows[$0] }), t === owner.current, firstPickable.count > 1 { pick = firstPickable[1] }
-        if let pick { table.selectRowIndexes([pick], byExtendingSelection: false); table.scrollRowToVisible(pick) }
-        else { table.deselectAll(nil) }
+        if keepingHighlight, before >= 0 {
+            pick = TabSearch.reselect(previous: beforeKey, at: before, in: rows.map(\.key))
+        }
+        if let pick {
+            table.selectRowIndexes([pick], byExtendingSelection: false)
+            // A background title change keeps the list where it was scrolled.
+            if !(keepingHighlight && pick == before) { table.scrollRowToVisible(pick) }
+        } else { table.deselectAll(nil) }
         let listHeight = rows.reduce(CGFloat(0)) { $0 + (isHeader($1) ? 26 : Self.rowHeight) }
         heightConstraint?.constant = 10 + 22 + 8 + 1 + min(listHeight, 420) + 4
     }
 
     private func isHeader(_ r: Row) -> Bool { if case .header = r { return true }; return false }
-    private func isPickable(_ i: Int) -> Bool { rows.indices.contains(i) && !isHeader(rows[i]) }
+    func isPickable(_ i: Int) -> Bool { rows.indices.contains(i) && !isHeader(rows[i]) }
 
     /// Test aid: the visible rows as text ("open:Title", "closed:Title", "header:…").
     var rowsForTest: [String] {
@@ -254,8 +321,18 @@ final class TabSearchOverlay: NSVisualEffectView, NSSearchFieldDelegate, NSTable
         table.scrollRowToVisible(i)
     }
 
+    /// The mouse event whose X click closed a tab: the table's own action for
+    /// that same click is dropped (the rows under it have changed by then).
+    private var closeClickTimestamp: TimeInterval?
+
     @objc private func rowClicked() {
         let i = table.clickedRow
+        guard i >= 0 else { return }
+        // A click on a row's X closes the tab; it never switches to or reopens a row too.
+        if let t = closeClickTimestamp, NSApp.currentEvent?.timestamp == t { return }
+        if let e = NSApp.currentEvent, e.window === window,
+           let b = (table.view(atColumn: 0, row: i, makeIfNecessary: false) as? TabSearchCell)?.closeButton, !b.isHidden,
+           b.bounds.contains(b.convert(e.locationInWindow, from: nil)) { return }
         if isPickable(i) { pick(i) }
     }
 
@@ -282,6 +359,57 @@ final class TabSearchOverlay: NSVisualEffectView, NSSearchFieldDelegate, NSTable
         }
     }
 
+    /// The window an open row's tab is in now (Merge All Windows may have moved
+    /// it), of this window's kind; nil if it is closed or closing.
+    private func liveWindow(of tab: Tab) -> BrowserWindowController? {
+        guard let owner, !tab.closing else { return nil }
+        let windows = (NSApp.delegate as? AppDelegate)?.windows ?? [owner]
+        let w = ([owner] + windows).first { w in w.isPrivate == owner.isPrivate && w.tabs.contains { $0 === tab } }
+        if owner.isPrivate, w !== owner { return nil }
+        return w
+    }
+
+    /// Whether row `i` can be closed from the list: an open tab, not the one in
+    /// front of this window (⌘W closes that one, and the list with it).
+    func canClose(_ i: Int) -> Bool {
+        guard rows.indices.contains(i), case .open(let tab, _) = rows[i], let owner else { return false }
+        return !(tab === owner.current) && liveWindow(of: tab) != nil
+    }
+
+    /// Closes row `i`'s tab in its window. It is remembered as ⌘W remembers
+    /// it, so it shows up under Recently Closed in the rebuilt list. The list
+    /// stays up, the query is kept, and the highlight moves to the row now in its
+    /// place. Returns false (and beeps) if that row can't be closed.
+    @discardableResult func closeTab(at i: Int) -> Bool {
+        guard canClose(i), case .open(let tab, _) = rows[i], let w = liveWindow(of: tab) else { NSSound.beep(); return false }
+        table.selectRowIndexes([i], byExtendingSelection: false)
+        w.close(tab)
+        refresh()
+        // Clicking the X must not leave focus anywhere but the field.
+        if let window, window.firstResponder !== field.currentEditor() { window.makeFirstResponder(field) }
+        return true
+    }
+
+    @objc private func closeClicked(_ sender: NSButton) {
+        closeClickTimestamp = NSApp.currentEvent?.timestamp
+        let i = table.row(for: sender)
+        if i >= 0 { closeTab(at: i) }
+    }
+
+    /// Test aid: the X button of row `i`, if it has one.
+    func closeButtonForTest(_ i: Int) -> NSButton? {
+        (table.view(atColumn: 0, row: i, makeIfNecessary: true) as? TabSearchCell)?.closeButton
+    }
+    /// Test aid: whether row `i` shows its X now.
+    func closeShownForTest(_ i: Int) -> Bool {
+        guard let b = closeButtonForTest(i) else { return false }
+        return !b.isHidden
+    }
+    /// Test aid: the hover state of row `i` (as the mouse entering it sets it).
+    func setHoverForTest(_ i: Int, _ on: Bool) {
+        (table.rowView(atRow: i, makeIfNecessary: true) as? TabSearchRowView)?.hovering = on
+    }
+
     /// Another window (or a minimized one) comes to the front for its tab.
     private func bringForward(_ w: BrowserWindowController) {
         guard let window = w.window else { return }
@@ -306,6 +434,12 @@ final class TabSearchOverlay: NSVisualEffectView, NSSearchFieldDelegate, NSTable
             if isPickable(table.selectedRow) { pick(table.selectedRow) } else { NSSound.beep() }
             return true
         case #selector(NSResponder.cancelOperation(_:)): close(restoreFocus: true); return true
+        // ⌘⌫ (Finder's "delete the selected item"): closes the highlighted tab,
+        // once the field is empty. With text in it, it clears the text as usual.
+        case #selector(NSResponder.deleteToBeginningOfLine(_:)):
+            guard field.stringValue.isEmpty, isPickable(table.selectedRow) else { return false }
+            closeTab(at: table.selectedRow)
+            return true
         default: return false
         }
     }
@@ -334,8 +468,10 @@ final class TabSearchOverlay: NSVisualEffectView, NSSearchFieldDelegate, NSTable
             if t.isPinned { detail.append("Pinned") }
             if t.isSuspended { detail.append("Asleep") }
             if t.isMuted { detail.append("Muted") } else if t.audio.isAudible { detail.append("Playing audio") }
-            return Self.twoLine(t.displayTitle, detail.filter { !$0.isEmpty }.joined(separator: " · "),
-                                symbol: t.isPrivate ? "eye.slash" : "macwindow")
+            let cell = Self.twoLine(t.displayTitle, detail.filter { !$0.isEmpty }.joined(separator: " · "),
+                                    symbol: t.isPrivate ? "eye.slash" : "macwindow")
+            if canClose(row) { addClose(to: cell, title: t.displayTitle, tab: t) }
+            return cell
         case .closed(let c, _):
             return Self.twoLine(PageTitle.clean(c.title) ?? c.url?.host ?? "Untitled",
                                 [TabSearch.shownHost(c.url), "Closed"].filter { !$0.isEmpty }.joined(separator: " · "),
@@ -343,7 +479,38 @@ final class TabSearchOverlay: NSVisualEffectView, NSSearchFieldDelegate, NSTable
         }
     }
 
-    private static func twoLine(_ title: String, _ detail: String, symbol: String) -> NSView {
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { TabSearchRowView() }
+
+    /// The X at the row's trailing edge, shown on the highlighted or hovered row
+    /// (TabSearchRowView), plus a VoiceOver "Close Tab" action on the row.
+    private func addClose(to cell: TabSearchCell, title: String, tab: Tab) {
+        let b = NSButton(image: NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: nil) ?? NSImage(),
+                         target: self, action: #selector(closeClicked(_:)))
+        b.isBordered = false
+        b.imageScaling = .scaleProportionallyDown
+        b.contentTintColor = .tertiaryLabelColor
+        b.refusesFirstResponder = true
+        b.toolTip = "Close Tab (⌘⌫)"
+        b.setAccessibilityLabel("Close \(title)")
+        b.isHidden = true
+        b.translatesAutoresizingMaskIntoConstraints = false
+        cell.addSubview(b)
+        cell.closeButton = b
+        NSLayoutConstraint.activate([
+            b.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -12),
+            b.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            b.widthAnchor.constraint(equalToConstant: 16),
+            b.heightAnchor.constraint(equalToConstant: 16),
+        ])
+        cell.trailingLimit?.constant = -36 // the title truncates before the X
+        cell.setAccessibilityCustomActions([NSAccessibilityCustomAction(name: "Close Tab") { [weak self, weak tab] in
+            guard let self, let tab, let i = self.rows.firstIndex(where: { if case .open(let t, _) = $0 { return t === tab }; return false })
+            else { return false }
+            return self.closeTab(at: i)
+        }])
+    }
+
+    private static func twoLine(_ title: String, _ detail: String, symbol: String) -> TabSearchCell {
         let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
         icon.contentTintColor = .secondaryLabelColor
         icon.setContentHuggingPriority(.required, for: .horizontal)
@@ -365,21 +532,58 @@ final class TabSearchOverlay: NSVisualEffectView, NSSearchFieldDelegate, NSTable
         return cell
     }
 
-    private static func cell(_ views: [NSView], inset: CGFloat) -> NSTableCellView {
-        let cell = NSTableCellView()
+    private static func cell(_ views: [NSView], inset: CGFloat) -> TabSearchCell {
+        let cell = TabSearchCell()
         let stack = NSStackView(views: views)
         stack.orientation = .horizontal
         stack.spacing = 8
         stack.alignment = .centerY
         stack.translatesAutoresizingMaskIntoConstraints = false
         cell.addSubview(stack)
+        let trailing = stack.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor, constant: -inset)
+        cell.trailingLimit = trailing
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: inset),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor, constant: -inset),
+            trailing,
             stack.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
         ])
         return cell
     }
+}
+
+/// A Search Tabs row's content, with its X for an open tab that can be closed.
+final class TabSearchCell: NSTableCellView {
+    var closeButton: NSButton?
+    var trailingLimit: NSLayoutConstraint?
+}
+
+/// Shows its cell's X while the row is highlighted or under the mouse, as
+/// Chrome's tab search does, so the other rows stay uncluttered.
+final class TabSearchRowView: NSTableRowView {
+    var hovering = false { didSet { sync() } }
+    override var isSelected: Bool { didSet { sync() } }
+    private var area: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let area { removeTrackingArea(area) }
+        let a = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+        addTrackingArea(a)
+        area = a
+    }
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+    override func didAddSubview(_ subview: NSView) { super.didAddSubview(subview); sync() }
+
+    private func sync() {
+        for case let cell as TabSearchCell in subviews { cell.closeButton?.isHidden = !(hovering || isSelected) }
+    }
+}
+
+extension Notification.Name {
+    /// A window's tab strip was redrawn: a tab opened, closed, moved, slept or
+    /// changed title. The object is the BrowserWindowController.
+    static let browserTabsChanged = Notification.Name("ZeroBrowserTabsChanged")
 }
 
 extension BrowserWindowController {

@@ -460,7 +460,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func show(_ wc: BrowserWindowController) {
         // Closed windows are released, with their in-memory closed-tab history.
-        wc.onClose = { [weak self] closed in self?.windows.removeAll { $0 === closed } }
+        wc.onClose = { [weak self] closed in
+            self?.windows.removeAll { $0 === closed }
+            // Search Tabs listing it drops it (and its closed tabs) now that it's gone.
+            NotificationCenter.default.post(name: .browserTabsChanged, object: closed)
+        }
         windows.append(wc)
         wc.showWindow(nil)
     }
