@@ -419,7 +419,8 @@ extension BrowserWindowController {
         guard !ContentBlocker.shared.allLists.isEmpty, Self.canTurnOffBlocking,
               BlockingExceptions.site(tab.committedURL) != nil else { return nil }
         return SiteInfo.Blocking(blocked: tab.blockedOnPage, off: tab.blockingOff,
-                                 siteOff: exceptions.blocking.isOff(forPage: tab.committedURL), isPrivate: tab.isPrivate)
+                                 siteOff: exceptions.blocking.isOff(forPage: tab.committedURL), isPrivate: tab.isPrivate,
+                                 stripped: tab.strippedOnPage)
     }
 
     /// Turns blocking off or back on for the site of the tab's page (this

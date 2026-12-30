@@ -85,6 +85,9 @@ extension BrowserWindowController {
         }
         // A link the user clicked counts as a visit; a script's window.open doesn't.
         tab.nextNavigationCountable = pinnedLink || (trusted && gesture && navigationAction.navigationType == .linkActivated)
+        // WebKit doesn't flag the new tab's own first load as clicked: link
+        // tracking protection asks this instead (LinkTrackingNav).
+        tab.openedByClick = pinnedLink || (trusted && gesture)
         // Downloads the new tab starts are asked about for its opener.
         tab.openerHost = frameHost
         return tab.liveWebView

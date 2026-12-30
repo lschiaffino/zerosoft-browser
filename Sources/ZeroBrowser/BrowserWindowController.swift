@@ -1160,6 +1160,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         // WebKit holds the load while a dialog waits for its answer.
         tab.flushSuppressedDialogs()
         tab.dialogThrottle.reset()
+        // ?fbclid=, ?gclid=, …: the browser asks for the clean address itself.
+        var url = url
+        if let cleaned = LinkTracking.clean(url), !exceptions.blocking.isOff(forPage: url) {
+            if tab.approvedUserInfoURL == url { tab.approvedUserInfoURL = cleaned.url }
+            url = cleaned.url
+            tab.pendingStripped = cleaned
+        }
         let navigation = tab.webView.load(URLRequest(url: url))
         tab.typedLoad = typed ? navigation : nil
         // The user took this tab over: the page that opened it may no
@@ -1288,6 +1295,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         if navigationAction.targetFrame?.isMainFrame == true,
            let tab = tabs.first(where: { $0.liveWebView === webView }) {
+            tab.mainFrameDecisions += 1
             // A pinned tab stays on its site: a link the user clicks to
             // another site opens in a new tab instead (Safari's rule).
             if opensPinnedLinkElsewhere(navigationAction, in: tab, webView: webView) {
@@ -1349,8 +1357,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             // #fragment that never starts a load, so nothing later inherits it.
             let typedRequest = tab.typedAwaitingPolicy && tab.typedLoad != nil && source == nil
             if typedRequest { tab.typedAwaitingPolicy = false }
+            // A link's clean re-issue counts as the link would have.
+            let reissued = tab.pendingStrippedCountable && tab.pendingStripped?.url == request.url
+            if reissued { tab.pendingStrippedCountable = false }
             let countable = userStarted.contains(navigationAction.navigationType) || typedRequest
-                || tab.nextNavigationCountable
+                || tab.nextNavigationCountable || reissued
             tab.nextNavigationCountable = false
             tab.navigationInitiator = (source == nil || source!.isMainFrame) ? nil : source!.securityOrigin.host
             // <a download>: becomes a download (consent + quarantine); the
@@ -1374,6 +1385,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                     // Retry over https before anything is sent in the clear.
                     tab.httpsAttempts[host] = request
                     tab.nextNavigationCountable = countable
+                    var secure = secure
+                    // ?fbclid=, ?gclid=, …: out in the same step (LinkTrackingNav).
+                    if let cleaned = LinkTracking.clean(secure), !exceptions.blocking.isOff(forPage: secure) {
+                        secure = cleaned.url
+                        tab.pendingStripped = cleaned
+                    } else if let stripped = tab.pendingStripped, stripped.url == url {
+                        // Cleaned by open() as http: Site Info follows it to https.
+                        tab.pendingStripped = LinkTracking.Cleaned(url: secure, removed: stripped.removed)
+                    }
                     var secureRequest = request
                     secureRequest.url = secure
                     // Passed the user-name check above: its https twin doesn't ask again.
@@ -1393,9 +1413,21 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                     return
                 }
             }
-            tab.lastNavigationWasPost = request.httpMethod?.uppercased() == "POST"
-            tab.pendingVisit = (countable, tab.lastNavigationWasPost)
-            if request.url?.scheme?.lowercased() != "about" { tab.showsStartPage = false }
+            // ?fbclid=, ?gclid=, …: the same page without them (LinkTrackingNav).
+            let allowAsUsual = { [weak tab] in
+                if let tab {
+                    tab.lastNavigationWasPost = request.httpMethod?.uppercased() == "POST"
+                    tab.pendingVisit = (countable, tab.lastNavigationWasPost)
+                    if request.url?.scheme?.lowercased() != "about" { tab.showsStartPage = false }
+                }
+                decisionHandler(.allow)
+            }
+            if cleanTrackingIfNeeded(navigationAction, in: tab, webView: webView, source: source, countable: countable,
+                                     allowAsUsual: allowAsUsual, decisionHandler: decisionHandler) {
+                return
+            }
+            allowAsUsual()
+            return
         } else if navigationAction.shouldPerformDownload {
             // From an iframe: consent is asked for the iframe's own origin
             // (an ad frame can't ride on the page's permission).

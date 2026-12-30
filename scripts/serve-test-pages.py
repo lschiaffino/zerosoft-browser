@@ -12,6 +12,9 @@ with 304, so the next suite on that port got the wrong index.html or
 other.html. Only 127.0.0.1 and ::1 are bound, never the network
 (http.server's `--bind ::` listens on every interface). A POST to any path
 answers with a page counting the POSTs that reached that path.
+`/redirect?to=/path` answers 302 to that path on this server (nothing
+else); `/seen` lists every GET path with its query that reached the server
+since the last `/seen?clear` (--linktracking-test: what left the browser).
 """
 import errno
 import functools
@@ -20,9 +23,11 @@ import http.server
 import socket
 import sys
 import threading
+import urllib.parse
 
 POSTS = {}
 POSTS_LOCK = threading.Lock()
+SEEN = []
 
 
 class NoStoreHandler(http.server.SimpleHTTPRequestHandler):
@@ -43,6 +48,38 @@ class NoStoreHandler(http.server.SimpleHTTPRequestHandler):
         for h in ("If-Modified-Since", "If-None-Match"):
             del self.headers[h]
         return super().send_head()
+
+    def do_GET(self):
+        path, _, query = self.path.partition("?")
+        if path == "/seen":
+            with POSTS_LOCK:
+                if query == "clear":
+                    SEEN.clear()
+                body = "\n".join(SEEN).encode()
+            return self._text(body)
+        with POSTS_LOCK:
+            SEEN.append(self.path)
+        if path == "/redirect":
+            to = urllib.parse.parse_qs(query).get("to", [""])[0]
+            # Only a path on this server: never an open redirect.
+            parts = urllib.parse.urlsplit(to)
+            if (not to.startswith("/") or to.startswith("//") or parts.scheme or parts.netloc
+                    or any(c <= " " or c == "\\" or c == "\x7f" for c in to)):
+                self.send_error(400)
+                return
+            self.send_response(302)
+            self.send_header("Location", to)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        return super().do_GET()
+
+    def _text(self, body):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def do_POST(self):
         # A form result page that says how many POSTs reached this path, so

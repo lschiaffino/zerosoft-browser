@@ -325,6 +325,9 @@ final class Tab: NSObject {
         reloadOnSelect = false
         popupGate.pageChanged()
         blockedOnPage = 0
+        strippedOnPage = pendingStripped.flatMap { $0.url == committedURL ? $0.removed : nil } ?? []
+        openedByClick = false
+        pendingStripped = nil
         userResend = nil
         pageGeneration += 1
         // The new page's process answers (it may be a new process, from which
@@ -429,6 +432,19 @@ final class Tab: NSObject {
     /// this tab to be selected (`typed` keeps a typed load's standing), and
     /// the per-site limit on asking (a page can't loop the sheet).
     var approvedUserInfoURL: URL?
+    /// Link tracking protection: the clean address being loaded instead, and
+    /// what was taken out of it (shown in Site Info once that page commits).
+    var pendingStripped: LinkTracking.Cleaned?
+    /// The clean load counts for history as the one it replaced would have
+    /// (taken by the decision for exactly `pendingStripped`'s address).
+    var pendingStrippedCountable = false
+    var strippingLoopGuard = LinkTracking.LoopGuard()
+    /// A page opened this tab from the user's click; true until its first page commits.
+    var openedByClick = false
+    /// Main-frame policy decisions so far: a re-issue waiting for the page's
+    /// answer is dropped when a newer navigation came meanwhile.
+    var mainFrameDecisions = 0
+    private(set) var strippedOnPage: [String] = []
     var pendingUserInfoPrompt: (url: URL, typed: Bool)?
     var userInfoPromptGate = HTTPPromptGate()
 

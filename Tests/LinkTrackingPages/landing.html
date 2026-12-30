@@ -1,0 +1,8 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Landing</title>
+<style>body{font:15px -apple-system,sans-serif;margin:40px;color:#222;background:#fff}
+@media (prefers-color-scheme: dark){body{color:#eee;background:#1e1e1e}}</style>
+<h1>Landing page</h1>
+<p>The page sees: <code id=search></code><code id=hash></code></p>
+<script>document.getElementById('search').textContent = location.search || '(no query)'; document.getElementById('hash').textContent = location.hash;</script>
