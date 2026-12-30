@@ -432,17 +432,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             }
         }
         tab.onFindRects = { [weak self, weak tab] current, others, viewportWidth, generation in
-            // Reports from an older search (a page back from the back/forward
-            // cache, a superseded query) are dropped.
-            guard let self, let tab, tab === self.current, self.isFindOpen, generation == self.findGeneration,
-                  let wv = tab.liveWebView else { return }
-            let size = wv.bounds.size
-            func view(_ r: [FindGeometry.Rect]) -> [NSRect] {
-                FindGeometry.toView(r, viewportWidth: viewportWidth, viewWidth: size.width, viewHeight: size.height)
-                    .map { NSRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height) }
-            }
-            self.findOverlay.current = view(current)
-            self.findOverlay.others = view(others)
+            // The page under Reader isn't searched (an old answer from it is dropped).
+            guard let self, let tab, tab === self.current, !self.findsInReader, let wv = tab.liveWebView else { return }
+            self.showFindRects(current, others, viewportWidth: viewportWidth, generation: generation, in: wv)
         }
     }
 
@@ -594,7 +586,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         if let shown = current, shown !== tab { shown.lastLinkTab = nil }
         siteInfoPopover?.close()
         suggestions.close()
-        if isFindOpen, current !== tab { current?.findCall("return zsFind.stop();") { _ in } }
+        if isFindOpen, current !== tab { findCall("return zsFind.stop();") }
         current?.liveWebView?.removeFromSuperview()
         current?.markActive()
         let switched = current !== tab
@@ -1009,7 +1001,64 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     // MARK: Find in page
 
-    private func placeFindOverlay(above wv: WKWebView) {
+    /// Find searches the Reader article while Reader is over the current
+    /// tab's page, and the page otherwise.
+    var findsInReader: Bool {
+        FindTarget.of(readerOpen: current?.readerHTML != nil, readerOnScreen: readerViewStorage?.superview != nil) == .reader
+    }
+
+    /// Runs `call` in the find world of what find searches now.
+    func findCall(_ call: String, _ args: [String: Any] = [:], completion: @escaping (Any?) -> Void = { _ in }) {
+        if findsInReader, let rv = readerViewStorage { rv.findCall(call, args, completion: completion) }
+        else if let tab = current { tab.findCall(call, args, completion: completion) }
+        else { completion(nil) }
+    }
+
+    /// Highlights reported by find.js in `view` (the page or the Reader
+    /// article). Reports from an older search (a page back from the
+    /// back/forward cache, a superseded query) are dropped.
+    func showFindRects(_ current: [FindGeometry.Rect], _ others: [FindGeometry.Rect], viewportWidth: Double,
+                       generation: Int, in view: NSView) {
+        guard isFindOpen, generation == findGeneration else { return }
+        let size = view.bounds.size
+        func map(_ r: [FindGeometry.Rect]) -> [NSRect] {
+            FindGeometry.toView(r, viewportWidth: viewportWidth, viewWidth: size.width, viewHeight: size.height)
+                .map { NSRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height) }
+        }
+        findOverlay.current = map(current)
+        findOverlay.others = map(others)
+    }
+
+    /// Reader went up or down over the current page: the highlights go over
+    /// the Reader view, and an open find bar searches the new target again
+    /// (count only, no scroll), after stopping the old one.
+    func findTargetMayHaveChanged(wasReader: Bool) {
+        let reader = findsInReader
+        if reader, let rv = readerViewStorage { placeFindOverlay(above: rv) }
+        findBar.field.placeholderString = reader ? "Find in Reader" : "Find on Page"
+        guard isFindOpen, reader != wasReader else { return }
+        if wasReader { readerViewStorage?.findCall("return zsFind.stop();") { _ in } }
+        else { current?.findCall("return zsFind.stop();") { _ in } }
+        findOverlay.current = []; findOverlay.others = []
+        // A page still loading (a commit closed Reader) is searched by its didFinish.
+        if !reader, current?.liveWebView?.isLoading == true {
+            findGeneration += 1
+            find.clear(); findBar.show(find)
+            return
+        }
+        runFind(findBar.field.stringValue, reveal: false)
+    }
+
+    /// Whether the search that waits for the Reader article scrolls to its first match.
+    private var readerFindReveal = false
+
+    /// The Reader article finished loading (or failed to): search it if find is open.
+    func readerFindLoaded() {
+        guard isFindOpen, findsInReader else { return }
+        runFind(findBar.field.stringValue, reveal: readerFindReveal)
+    }
+
+    func placeFindOverlay(above wv: NSView) {
         findOverlay.current = []; findOverlay.others = []
         findOverlay.translatesAutoresizingMaskIntoConstraints = false
         webContainer.addSubview(findOverlay, positioned: .above, relativeTo: wv)
@@ -1023,8 +1072,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     /// ⌘F: opens the find bar (or focuses it) with its text selected.
     @objc func showFind(_ sender: Any?) {
-        // Find searches the page: Reader steps aside for it.
-        if let tab = current { closeReader(in: tab) }
+        // With Reader up, find searches the article (findsInReader).
         if !isFindOpen {
             findBar.isHidden = false
             findBarHeight?.constant = 34
@@ -1068,9 +1116,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         // A search is still running: its result will show the first match;
         // stepping through the old count would flicker and be lost.
         if findInFlight { return }
-        guard let tab = current, let i = find.step(forward: forward) else { NSSound.beep(); return }
+        guard current != nil, let i = find.step(forward: forward) else { NSSound.beep(); return }
         findBar.show(find)
-        tab.findCall("return zsFind.show(i);", ["i": i]) { _ in }
+        findCall("return zsFind.show(i);", ["i": i])
     }
 
     /// Searches the current page for `text` in the isolated find world.
@@ -1084,20 +1132,28 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             find.clear()
             findBar.show(find)
             findOverlay.current = []; findOverlay.others = []
-            current?.findCall("return zsFind.stop();") { _ in }
+            findCall("return zsFind.stop();")
             return
         }
         inFlightGeneration = generation
-        tab.findCall("return zsFind.search(q, g);", ["q": q, "g": generation]) { [weak self, weak tab] value in
+        // The Reader article is still loading: its load searches again. The
+        // count shown until then isn't the old target's.
+        if findsInReader, readerViewStorage?.isWaitingForLoad == true {
+            readerFindReveal = reveal
+            find.clear(); findBar.show(find)
+            return
+        }
+        let inReader = findsInReader
+        findCall("return zsFind.search(q, g);", ["q": q, "g": generation]) { [weak self, weak tab] value in
             guard let self, generation == self.findGeneration else { return }
             self.inFlightGeneration = nil
-            guard let tab, tab === self.current, self.isFindOpen else { return }
+            guard let tab, tab === self.current, self.isFindOpen, self.findsInReader == inReader else { return }
             let result = value as? [String: Any]
             let count = (result?["count"] as? NSNumber)?.intValue ?? 0
             let capped = (result?["capped"] as? NSNumber)?.boolValue ?? false
             self.find.setResults(query: q, count: count, capped: capped)
             self.findBar.show(self.find)
-            tab.findCall(reveal ? "return zsFind.show(0);" : "zsFind.report(); return true;") { _ in }
+            self.findCall(reveal ? "return zsFind.show(0);" : "zsFind.report(); return true;")
             self.onFindResult?(self.find)
         }
     }
@@ -1111,14 +1167,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         guard isFindOpen else { return }
         findDebounce?.cancel(); findDebounce = nil
         findGeneration += 1
-        current?.findCall("return zsFind.stop();") { _ in }
+        findCall("return zsFind.stop();")
         findOverlay.current = []; findOverlay.others = []
         let hadFocus = window?.firstResponder === findBar.field.currentEditor()
         findBar.isHidden = true
         findBarHeight?.constant = 0
         find.clear()
         findBar.show(find)
-        if hadFocus || window?.firstResponder == nil { window?.makeFirstResponder(current?.liveWebView) }
+        if hadFocus || window?.firstResponder == nil {
+            window?.makeFirstResponder(findsInReader ? readerViewStorage?.webView : current?.liveWebView)
+        }
     }
 
     // MARK: NSTextFieldDelegate
