@@ -20,7 +20,23 @@ public enum LinkClick {
         return .newTab(foreground: shift)
     }
 
-    /// Whether a clicked link may be re-asked as a new tab: the user's own
+    /// ⌥-click (and nothing else held) with the left button: download the
+    /// linked file instead of opening it, as in Safari and Chrome on the Mac.
+    public static func downloads(command: Bool, shift: Bool, control: Bool, option: Bool, button: Int) -> Bool {
+        option && !command && !shift && !control && (button == 0 || button == 1)
+    }
+
+    /// Whether `url` is on the origin (`WKSecurityOrigin`: port 0 = the
+    /// scheme's default) of the page that has the link.
+    public static func sameOrigin(scheme: String, host: String, port: Int, _ url: URL) -> Bool {
+        func defaultPort(_ s: String) -> Int { s == "https" ? 443 : s == "http" ? 80 : -1 }
+        let s = scheme.lowercased(), us = url.scheme?.lowercased() ?? ""
+        guard !host.isEmpty, s == us, defaultPort(s) > 0 else { return false }
+        return host.lowercased() == url.host?.lowercased() && (port != 0 ? port : defaultPort(s)) == (url.port ?? defaultPort(us))
+    }
+
+    /// Whether a clicked link may be re-asked as a new tab (or, ⌥-clicked,
+    /// become a download): the user's own
     /// click (not a page script's synthetic one) on a web address, from the
     /// page's main frame, with GET. A server redirect stays where it is.
     public static func canOpenInNewTab(userClick: Bool, method: String?, fromMainFrame: Bool,

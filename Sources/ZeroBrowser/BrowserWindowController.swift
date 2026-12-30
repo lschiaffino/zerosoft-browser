@@ -1325,6 +1325,45 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         return true
     }
 
+    /// ⌥-click on a link: the linked file downloads (the `<a download>`
+    /// path: the site's download consent, quarantine), the page stays, as
+    /// in Safari. The same clicks as ⌘-click: the user's own, from the page
+    /// itself, GET, web addresses, not a redirect; one per real click, so a
+    /// page's synthetic ⌥-clicks inside it get no more downloads.
+    /// ⌥ must really be down: a page's `altKey` click from inside a plain
+    /// click (it carries that click's gesture) can't pick a file to save.
+    /// Returns what to download: the link, or the link without click IDs
+    /// (LinkTracking) when it's on the page's own origin; a cross-site link
+    /// with click IDs loads as usual instead (where they are taken out),
+    /// as a fetch by the browser would have more cookies than the click.
+    func optionClickDownload(_ action: WKNavigationAction) -> URL? {
+        guard action.navigationType == .linkActivated, Self.heldModifiers().contains(.option) else { return nil }
+        let flags = action.modifierFlags
+        guard LinkClick.downloads(command: flags.contains(.command), shift: flags.contains(.shift), control: flags.contains(.control),
+                                  option: flags.contains(.option), button: action.buttonNumber),
+              WKNavigationAction.instancesRespond(to: NSSelectorFromString("_isRedirect")),
+              let url = action.request.url else { return nil }
+        let userClick = PopupBlocker.hasGestureFlag && PopupBlocker.isUserInitiated(action)
+        let source = action.value(forKey: "sourceFrame") as? WKFrameInfo
+        let isRedirect = (action.value(forKey: "_isRedirect") as? Bool) ?? true
+        guard LinkClick.canOpenInNewTab(userClick: userClick, method: action.request.httpMethod,
+                                        fromMainFrame: source?.isMainFrame == true, isRedirect: isRedirect, target: url)
+        else { return nil }
+        var target = url
+        if let cleaned = LinkTracking.clean(url), !exceptions.blocking.isOff(forPage: url) {
+            guard let origin = source?.securityOrigin, Self.sameOrigin(origin, url) else { return nil }
+            target = cleaned.url
+        }
+        return takeModifierGesture(action) ? target : nil
+    }
+
+    /// The modifier keys held right now (a seam for --linkclick-test).
+    static var heldModifiers: () -> NSEvent.ModifierFlags = { NSEvent.modifierFlags }
+
+    static func sameOrigin(_ origin: WKSecurityOrigin, _ url: URL) -> Bool {
+        LinkClick.sameOrigin(scheme: origin.protocol, host: origin.host, port: origin.port, url)
+    }
+
     /// One tab per real click: true the first time this user gesture asks
     /// for a modifier-click tab. A page's script dispatching ⌘-clicks from
     /// inside one real click shares that click's gesture, so it gets at
@@ -1434,9 +1473,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             // <a download>: becomes a download (consent + quarantine); the
             // page stays. Checked before the https retry, which would
             // otherwise turn it into a page load. An http link is fetched
-            // over https (DownloadManager refuses plain http).
+            // over https (DownloadManager refuses plain http). ⌥-click: the same.
             if navigationAction.shouldPerformDownload {
                 startLinkDownload(navigationAction, in: webView, decisionHandler: decisionHandler)
+                return
+            }
+            if let file = optionClickDownload(navigationAction) {
+                startLinkDownload(navigationAction, url: file, in: webView, decisionHandler: decisionHandler)
                 return
             }
             if let url = request.url, let host = url.host?.lowercased() {
@@ -1513,12 +1556,20 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     /// `<a download>` from any frame. An http link is fetched over https
     /// (DownloadManager refuses plain http); otherwise WebKit downloads it.
-    func startLinkDownload(_ navigationAction: WKNavigationAction, in webView: WKWebView,
+    /// `url`: what to fetch instead of the link as written (an ⌥-click's
+    /// link without its click IDs).
+    func startLinkDownload(_ navigationAction: WKNavigationAction, url override: URL? = nil, in webView: WKWebView,
                            decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        let request = navigationAction.request
-        guard let url = request.url, case .upgrade(let secure) = exceptions.https.decide(url, upgrading: []) else {
-            decisionHandler(.download)
-            return
+        var request = navigationAction.request
+        let changed = override != nil && override != request.url
+        if let override { request.url = override }
+        guard let url = request.url else { decisionHandler(.cancel); return }
+        let secure: URL
+        switch exceptions.https.decide(url, upgrading: []) {
+        case .upgrade(let s): secure = s
+        default:
+            guard changed else { decisionHandler(.download); return }
+            secure = url
         }
         decisionHandler(.cancel)
         let site = downloadSite(navigationAction, in: webView)
