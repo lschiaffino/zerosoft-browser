@@ -15,9 +15,13 @@ public enum LinkClick {
     /// left button as 0 or 1, the right as 2 and the middle as 4.
     public static let middleButton = 4
 
-    public static func disposition(command: Bool, shift: Bool, control: Bool, button: Int) -> Disposition {
+    /// `switchToNewTabs` is Settings ▸ General ▸ Advanced ▸ "Switch to new
+    /// tabs right away": the new tab comes to the front, and ⇧ keeps it
+    /// behind instead (Safari's "make it active" and its ⇧ swap).
+    public static func disposition(command: Bool, shift: Bool, control: Bool, button: Int,
+                                   switchToNewTabs: Bool = false) -> Disposition {
         guard !control, command || button == middleButton else { return .asUsual }
-        return .newTab(foreground: shift)
+        return .newTab(foreground: shift != switchToNewTabs)
     }
 
     /// ⌥-click (and nothing else held) with the left button: download the

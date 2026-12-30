@@ -1305,7 +1305,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         guard action.navigationType == .linkActivated else { return false }
         let flags = action.modifierFlags
         guard case .newTab(let foreground) = LinkClick.disposition(command: flags.contains(.command), shift: flags.contains(.shift),
-                                                                  control: flags.contains(.control), button: action.buttonNumber),
+                                                                  control: flags.contains(.control), button: action.buttonNumber,
+                                                                  switchToNewTabs: Self.switchesToNewTabs),
               WKNavigationAction.instancesRespond(to: NSSelectorFromString("_isRedirect")) else { return false }
         let userClick = PopupBlocker.hasGestureFlag && PopupBlocker.isUserInitiated(action)
         // KVC: WebKit can hand us a nil sourceFrame despite the non-optional type.
@@ -1373,6 +1374,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         lastModifierGesture = g
         return true
     }
+
+    /// Settings ▸ "Switch to new tabs right away", read at each click.
+    static var switchesToNewTabs: Bool { BrowserSettings.switchToNewTabs(in: AppSettings.defaults) }
 
     /// The page's `window.open(url, '_blank', 'noopener')`, run in our
     /// isolated world; createWebViewWith recognizes it by `pendingLinkOpens`.

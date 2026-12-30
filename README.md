@@ -277,7 +277,10 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   many will stop too. ⌘R on a frozen page stops it and loads it again in a
   new process; in plain WebKit that reload never finishes.
 - ⌘-click or middle-click a link to open it in a new tab behind this one,
-  ⌘⇧-click to open it and switch to it, as in Safari and Chrome. Several
+  ⌘⇧-click to open it and switch to it, as in Safari and Chrome. Settings ▸
+  General ▸ Advanced ▸ "Switch to new tabs right away" (off by default, as
+  Safari's "make it active") brings them to the front instead, with ⌘⇧ for
+  behind; it also covers Open Link / Open Image in New Tab. Several
   in a row line up after this tab in click order, and the pop-up limits
   don't cut a quick run of ⌘-clicks short. One real click opens at most
   one such tab: a page's script firing ⌘-clicks, even from inside your
@@ -575,7 +578,7 @@ python3 -I scripts/serve-test-pages.py Tests/DownloadPages 8766   # in another t
 .build/debug/ZeroBrowser --downloads-dir /tmp/dl --download-test out.png http://127.0.0.1:8766/index.html   # downloads: consent, names, quarantine, hostless frames
 python3 -I scripts/serve-test-pages.py Tests/PopupPages 8771   # in another terminal (127.0.0.1 and ::1, so localhost reaches it too)
 .build/debug/ZeroBrowser --popup-test out.png http://127.0.0.1:8771/index.html   # pop-ups: blocking, one per click, opener, window.close, allow-site, tab bomb
-.build/debug/ZeroBrowser --linkclick-test out.png http://127.0.0.1:8812/index.html   # serve Tests/LinkClickPages: real ⌘-click opens a background tab right after this one (no opener, the page as Referer), a second one 0.4 s later goes after it, ⌘⇧-click switches to it, a target=_blank ⌘-click and a middle click stay behind, a script's synthetic ⌘-click and a plain click load in the tab; a real right-click's menu has New Tab / New Window / ⌥ New Private Window in WebKit's item's place, each opens exactly one tab or window (no opener, no Referer, the private one as typed), a private window's menu has no separate private item and its New Window is another private window, a javascript: link and a link in a cross-site frame keep WebKit's menu; a real ⌥-click asks the site's download consent (answered Don't Allow), the page stays and fbclid never reaches the server; a script's altKey click and one from inside a plain click load in the tab
+.build/debug/ZeroBrowser --linkclick-test out.png http://127.0.0.1:8812/index.html   # serve Tests/LinkClickPages: real ⌘-click opens a background tab right after this one (no opener, the page as Referer), a second one 0.4 s later goes after it, ⌘⇧-click switches to it, a target=_blank ⌘-click and a middle click stay behind, a script's synthetic ⌘-click and a plain click load in the tab; a real right-click's menu has New Tab / New Window / ⌥ New Private Window in WebKit's item's place, each opens exactly one tab or window (no opener, no Referer, the private one as typed), a private window's menu has no separate private item and its New Window is another private window, a javascript: link and a link in a cross-site frame keep WebKit's menu; a real ⌥-click asks the site's download consent (answered Don't Allow), the page stays and fbclid never reaches the server; a script's altKey click and one from inside a plain click load in the tab; an image's menu has Open Image in New Tab / New Window in WebKit's item's place (a data: image and a frame's image keep WebKit's); with Switch to new tabs on, ⌘-click and menu New Tab open in front and ⌘⇧-click behind
 python3 -I scripts/serve-test-pages.py Tests/HangPages 8791   # in another terminal
 .build/debug/ZeroBrowser --hang-test out.png http://127.0.0.1:8791/index.html   # frozen pages: bar, Wait, Stop Page, ⌘R, frozen background tab, alert, shared popup process
 python3 -I scripts/serve-test-pages.py Tests/BookmarkPages 8791   # in another terminal

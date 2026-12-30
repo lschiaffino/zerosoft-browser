@@ -124,6 +124,11 @@ final class SettingsTest {
         check(BrowserSettings.printBackgrounds(in: d), "ticking Print backgrounds is saved")
         g.printBackgrounds.performClick(nil)
         check(!BrowserSettings.printBackgrounds(in: d), "unticking it is saved")
+        check(g.switchToNewTabs.state == .off, "Switch to new tabs starts off, as in Safari")
+        g.switchToNewTabs.performClick(nil)
+        check(BrowserSettings.switchToNewTabs(in: d) && BrowserWindowController.switchesToNewTabs, "ticking Switch to new tabs is saved and read by the windows")
+        g.switchToNewTabs.performClick(nil)
+        check(!BrowserSettings.switchToNewTabs(in: d), "unticking it is saved")
         after(0.4) { [self] in
             shoot("-general") { [self] in
                 g.restore.performClick(nil)

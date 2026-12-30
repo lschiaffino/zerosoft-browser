@@ -25,6 +25,7 @@ p{margin:14px 0}</style>
 <iframe id=frameimg src="http://localhost:8812/frame-img.html" style="width:170px;height:52px;border:1px solid #888;vertical-align:middle"></iframe></p>
 <p><a id=alt href="/page.html?n=14&amp;fbclid=ALT">⌥-click: download the linked file (without its click ID)</a> · <a id=altfake href="/page.html?n=15">a script's ⌥-click (loads here)</a>
 <button id=altbomb>A plain click whose handler fires an altKey click (loads here)</button><a id=alt2 style="display:none" href="/page.html?n=16">x</a></p>
+<p>Switch to new tabs right away (setting on): <a id=sw1 href="/page.html?n=30">⌘-click: in front</a> · <a id=sw2 href="/page.html?n=31">⌘⇧-click: behind</a> · <a id=swm href="/page.html?n=32">menu New Tab: in front</a></p>
 <p><a id=plain href="/page.html?n=7">A plain click (this tab)</a></p>
 <script>
 function fire(sel) { for (const a of document.querySelectorAll(sel)) a.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, metaKey: true})); }

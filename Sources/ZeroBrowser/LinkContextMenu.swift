@@ -105,7 +105,9 @@ extension BrowserWindowController {
             guard let webView = target.webView, let tab = tabs.first(where: { $0.liveWebView === webView }),
                   tab.committedURL == target.page else { NSSound.beep(); return }
             PopupGate.userOpenedLink(now: ProcessInfo.processInfo.systemUptime, burst: &popupBurst)
-            reaskAsNewTab(target.link, foreground: false, noReferrer: true, newWindow: target.item == .newWindow,
+            // New Tab: behind, unless the user switches to new tabs (Settings).
+            let foreground = target.item == .newTab && Self.switchesToNewTabs
+            reaskAsNewTab(target.link, foreground: foreground, noReferrer: true, newWindow: target.item == .newWindow,
                           in: tab, webView: webView) { NSSound.beep() }
         }
     }
