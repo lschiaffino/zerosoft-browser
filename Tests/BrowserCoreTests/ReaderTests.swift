@@ -239,6 +239,73 @@ struct ReaderTests {
     }
 }
 
+@Suite("Reader tables")
+struct ReaderTableTests {
+    /// The standard article with a table after its first paragraphs.
+    private func page(_ rows: [[String]], header: [String]? = nil, link: Bool = false) -> ReaderInput {
+        var b = standardPage()
+        let article = b.nodes.firstIndex { $0.t == "article" }!
+        let table = b.node("table", in: article)
+        if let header {
+            let thead = b.node("thead", in: table), tr = b.node("tr", in: thead)
+            for h in header { b.block("td", in: tr, [.init(h)], tag: "th") }
+        }
+        let tbody = b.node("tbody", in: table)
+        for r in rows {
+            let tr = b.node("tr", in: tbody)
+            for c in r { b.block("td", in: tr, [link ? .init(c, h: "https://news.example/" + c) : .init(c)], tag: "td") }
+        }
+        // A paragraph after it, so the article still reads as one.
+        b.p("After the table, the article goes on about tides for a while longer, as articles do.", in: article)
+        return b.input()
+    }
+
+    private func tables(_ a: ReaderArticle) -> [[ReaderArticle.TableRow]] {
+        a.items.compactMap { if case .table(let rows) = $0 { return rows } else { return nil } }
+    }
+
+    @Test func aDataTableStaysATable() throws {
+        let a = try #require(ReaderExtractor.article(from: page([["Bay of Fundy", "16 m"], ["Brest", "7 m"]], header: ["Place", "Range"])))
+        let t = try #require(tables(a).first)
+        #expect(t.count == 3)
+        #expect(t[0].header && !t[1].header)
+        #expect(t.map { $0.cells.map { $0.map(\.text).joined() } } == [["Place", "Range"], ["Bay of Fundy", "16 m"], ["Brest", "7 m"]])
+        let html = ReaderHTML.render(a)
+        #expect(html.contains("<table><tr><th>Place</th><th>Range</th></tr><tr><td>Bay of Fundy</td><td>16 m</td></tr>"))
+        #expect(!html.contains("<p>Bay of Fundy</p>"))
+    }
+
+    @Test func cellsAreEscaped() throws {
+        let a = try #require(ReaderExtractor.article(from: page([["<script>x</script>", "a & b"], ["\"q\"", "ok"]])))
+        let html = ReaderHTML.render(a)
+        #expect(html.contains("<td>&lt;script&gt;x&lt;/script&gt;</td><td>a &amp; b</td>"))
+        #expect(html.contains("<td>&quot;q&quot;</td>"))
+    }
+
+    @Test func layoutOrOddTablesStayParagraphs() throws {
+        // One column: a list in disguise.
+        let one = try #require(ReaderExtractor.article(from: page([["Bay of Fundy"], ["Brest"]])))
+        #expect(tables(one).isEmpty)
+        // One row.
+        let row = try #require(ReaderExtractor.article(from: page([["Bay of Fundy", "16 m"]])))
+        #expect(tables(row).isEmpty)
+        // Long cells: a layout table holding the text.
+        let long = String(repeating: "The moon pulls on the oceans and the water bulges. ", count: 6)
+        let layout = try #require(ReaderExtractor.article(from: page([[long, long], [long, long]])))
+        #expect(tables(layout).isEmpty)
+        #expect(ReaderHTML.render(layout).contains("<p>The moon pulls on the oceans and the water bulges."))
+        // All links: a navigation grid.
+        let nav = try #require(ReaderExtractor.article(from: page([["Home", "World"], ["Science", "Sport"]], link: true)))
+        #expect(tables(nav).isEmpty)
+    }
+
+    @Test func hugeTablesAreNotTables() throws {
+        let rows = (0..<(ReaderArticle.tableMaxRows + 1)).map { ["r\($0)", "v"] }
+        let a = try #require(ReaderExtractor.article(from: page(rows)))
+        #expect(tables(a).isEmpty)
+    }
+}
+
 @Suite("Reader appearance")
 struct ReaderAppearanceTests {
     @Test func theRootCarriesThemeAndFont() throws {

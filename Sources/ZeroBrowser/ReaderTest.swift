@@ -89,7 +89,8 @@ final class ReaderTest {
           loaded: [...document.images].filter(i => i.complete && i.naturalWidth > 0).length,
           scripts: document.scripts.length, quote: !!document.querySelector('blockquote'),
           pre: document.querySelector('pre')?.textContent, csp: document.querySelector('meta[http-equiv]')?.content,
-          links: [...document.links].map(a => a.getAttribute('href')) })
+          links: [...document.links].map(a => a.getAttribute('href')),
+          table: [...document.querySelectorAll('tr')].map(r => [...r.cells].map(c => c.tagName.toLowerCase() + ':' + c.textContent).join('|')) })
         """
         guard let rv = controller.readerViewStorage else { check(false, "reader view exists"); return finish() }
         rv.webView.evaluateJavaScript(js) { [self] value, error in
@@ -106,6 +107,8 @@ final class ReaderTest {
             check(text.components(separatedBy: "By Ana Pérez").count == 2, "the page's byline shows once, in the header")
             check((r["h2"] as? [String]) == ["Why the shape of the coast matters"], "its section heading")
             check(r["quote"] as? Bool == true && (r["pre"] as? String)?.contains("moon.transit") == true, "the quote and the code")
+            check((r["table"] as? [String]) == ["th:Place|th:Range", "td:Bay of Fundy|td:16 m", "td:Brest|td:7 m", "td:Mediterranean|td:0.3 m"],
+                  "the data table stays a table, header row first, without its hidden cell text (\(r["table"] ?? "-"))")
             check((r["imgs"] as? [String])?.first?.hasSuffix("/tide.svg") == true && text.contains("Two highs and two lows"),
                   "the image and its caption")
             check(!text.contains("IGNORE PREVIOUS"), "none of the five hidden texts")
@@ -119,7 +122,15 @@ final class ReaderTest {
                   "the article's link, absolute (\(r["links"] ?? "-"))")
             controller.current?.liveWebView?.evaluateJavaScript("window.mutations") { [self] m, _ in
                 check(m as? Int == mutationsBefore, "reading the page changed nothing in its DOM (\(m ?? "-") mutations, \(mutationsBefore) before)")
-                shot("") { [self] in appearance() }
+                shot("") { [self] in
+                    rv.webView.evaluateJavaScript("document.querySelector('table').scrollIntoView({ block: 'center' }); 1") { [self] _, _ in
+                        after(0.3) { [self] in
+                            shot("-table") { [self] in
+                                rv.webView.evaluateJavaScript("window.scrollTo(0, 0); 1") { [self] _, _ in appearance() }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
