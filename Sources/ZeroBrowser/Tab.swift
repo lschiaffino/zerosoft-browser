@@ -462,6 +462,8 @@ final class Tab: NSObject {
     var readerAvailable = false
     /// Reader's own text size (⌘+ / ⌘− while it is up), kept per tab.
     var readerZoom: CGFloat = 1
+    /// The address Reader was opened on (its #fragment may change, not the rest).
+    var readerURL: URL?
     /// Main-frame commits so far: a Reader answer for an older document is dropped.
     var readerCommits = 0
     /// Bumped by every load the tab starts and every navigation decision held

@@ -326,6 +326,14 @@ public enum ReaderExtractor {
         s.split(whereSeparator: { $0.isWhitespace }).count
     }
 
+    /// Reader opened on `opened` still describes the page at `now`: the same
+    /// address but for the #fragment (an in-page jump). A site's own
+    /// history.pushState to another path or query is another article.
+    public static func stillShows(opened: URL?, now: URL?) -> Bool {
+        guard let opened, let now else { return false }
+        return sameDocument(opened, now)
+    }
+
     static func sameDocument(_ a: URL, _ b: URL) -> Bool {
         var x = URLComponents(url: a, resolvingAgainstBaseURL: false), y = URLComponents(url: b, resolvingAgainstBaseURL: false)
         x?.fragment = nil; y?.fragment = nil

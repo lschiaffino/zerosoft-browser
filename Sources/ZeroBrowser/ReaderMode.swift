@@ -163,12 +163,18 @@ extension BrowserWindowController {
             case .failure(let error):
                 if self.readerOpenedForTest != nil { print("reader: script failed: \(error)") }
             }
-            guard let input, let article = ReaderExtractor.article(from: input) else {
+            // The text was read at input.url (location.href): a single-page app
+            // that already pushed its next address but not its next article
+            // doesn't get the old article under the new address.
+            guard let input, let readAt = URL(string: input.url),
+                  ReaderExtractor.stillShows(opened: readAt, now: tab.liveWebView?.url),
+                  let article = ReaderExtractor.article(from: input) else {
                 NSSound.beep()
                 self.readerOpenedForTest?(nil, input.map { ($0, ms) })
                 return
             }
             tab.readerHTML = ReaderHTML.render(article)
+            tab.readerURL = readAt
             self.readerOpenedForTest?(article, (input, ms))
             if tab === self.current {
                 self.syncReader()
@@ -180,9 +186,13 @@ extension BrowserWindowController {
     func closeReader(in tab: Tab) {
         guard tab.readerHTML != nil else { return }
         tab.readerHTML = nil
+        tab.readerURL = nil
         guard tab === current else { return }
+        // Focus goes back to the page only from Reader (not from the address bar
+        // the user is typing in when a page's own address change closes it).
+        let hadFocus = readerViewStorage.map { window?.firstResponder === $0.webView } ?? false
         syncReader()
-        if let wv = tab.liveWebView { window?.makeFirstResponder(wv) }
+        if hadFocus, let wv = tab.liveWebView { window?.makeFirstResponder(wv) }
     }
 
     /// Puts the reader over the current tab's page, or takes it away.
@@ -234,6 +244,14 @@ extension BrowserWindowController {
         tab.readerAvailable = false
         if tab.readerHTML != nil { closeReader(in: tab) }
         if tab === current { syncReaderButton() }
+    }
+
+    /// The tab's address changed: a site's own pushState to another article
+    /// closes Reader (an in-page #fragment jump doesn't).
+    func readerAddressChanged(_ tab: Tab) {
+        guard tab.readerHTML != nil, let wv = tab.liveWebView, !wv.isLoading,
+              !ReaderExtractor.stillShows(opened: tab.readerURL, now: wv.url) else { return }
+        closeReader(in: tab)
     }
 
     /// ⌘+ / ⌘− / ⌘0 while Reader is up: its text size, not the site's zoom.

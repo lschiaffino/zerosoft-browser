@@ -37,7 +37,7 @@ final class ReaderTest {
     }
 
     func run() {
-        after(90) { [weak self] in print("reader-test: FAIL timed out"); self?.failures += 1; self?.finish() }
+        after(150) { [weak self] in print("reader-test: FAIL timed out"); self?.failures += 1; self?.finish() }
         waitReady { [self] in
             waitLoad { [self] in article() }
             controller.open(page, typed: true)
@@ -142,7 +142,32 @@ final class ReaderTest {
             controller.select(first)
             after(0.3) { [self] in
                 check(readerOnScreen, "switching back shows it again")
-                link()
+                sameDocument()
+            }
+        }
+    }
+
+    /// The site moves within its page: a #fragment keeps Reader, a
+    /// pushState to another address (a single-page app's next article) closes it.
+    private func sameDocument() {
+        guard let wv = controller.current?.liveWebView else { return finish() }
+        wv.evaluateJavaScript("location.hash = 'part2'; 1") { [self] _, _ in
+            after(0.5) { [self] in
+                check(readerOnScreen, "an in-page #fragment jump keeps Reader")
+                // The user is typing in the address bar when the page moves itself.
+                controller.window?.makeFirstResponder(controller.addressFieldForTest)
+                wv.evaluateJavaScript("history.pushState({}, '', 'index.html?part=2'); 1") { [self] _, _ in
+                    after(0.5) { [self] in
+                        check(!readerOnScreen && controller.current?.readerHTML == nil, "a pushState to another address closes it")
+                        let fr = controller.window?.firstResponder
+                        let inField = (fr as? NSText).map { $0.delegate === controller.addressFieldForTest } ?? (fr === controller.addressFieldForTest)
+                        check(inField, "and the address bar keeps the keyboard")
+                        open { [self] a, _ in
+                            check(a != nil && readerOnScreen, "and it opens again there")
+                            link()
+                        }
+                    }
+                }
             }
         }
     }
