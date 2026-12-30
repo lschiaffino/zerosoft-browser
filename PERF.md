@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-30 | Lookalike-site bar (one host check against ~75 sites per main-frame commit and tab switch; nothing at launch). Against #66: +0.1 / +0.4 MB, startup −16 ms with 1 tab (5-tab runs 270), first load −44 ms (run-to-run spread), so flat | 79.6 | 201.8 | n/a | 266 (5-tab runs: 270) | 757 |
 | 2026-12-29 | Blocker compile watchdog (one timer at launch, a set lookup per list answer). Against #65 in the same session: +0.1 / −0.6 MB, startup +18 ms with 1 tab (one slow run of 330; 5-tab runs flat at 264), first load +39 ms (run-to-run spread) | 79.5 | 201.4 | n/a | 282 (5-tab runs: 264) | 801 |
 | 2026-12-29 | International domain names in Unicode when safe (Punycode decode and label checks run only for hosts with an `xn--` label, on each address-bar and tab-strip update; nothing on the load path). Against #64: +0.4 / 0.0 MB, startup +3 ms, first load +20 ms (run-to-run spread) | 79.4 | 202.0 | n/a | 264 (5-tab runs: 268) | 762 |
 | 2026-12-29 | `user@` addresses: shown without user info, a sheet asks before one opens (one URLComponents parse per main-frame decision and per address-bar update, only when the URL has user info; nothing else on the load path) | 79.0 | 202.0 | n/a | 261 (5-tab runs: 263) | 742 |

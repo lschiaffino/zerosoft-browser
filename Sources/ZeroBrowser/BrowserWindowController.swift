@@ -122,6 +122,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     let crashPanel = CrashPanel()
     /// Over the top of the current tab while its page isn't responding.
     let unresponsiveBar = UnresponsiveBar()
+    /// Over the top of the current tab when its site's name imitates a
+    /// well-known one ("Did you mean paypal.com?").
+    let lookalikeBar = LookalikeBar()
+    /// Lookalike hosts the user chose to ignore in this window (memory only).
+    var ignoredLookalikes: Set<String> = []
+    /// Test aid (--lookalike-test): "Go to …" reports its address here
+    /// instead of loading the real site.
+    var openRealSiteForTest: ((URL) -> Void)?
 
     /// `restoring`: a window from the saved session; its tabs come back asleep
     /// and only the selected one loads.

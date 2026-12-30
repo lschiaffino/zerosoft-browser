@@ -100,6 +100,9 @@ extension BrowserWindowController {
     /// Shows the bar for the current tab if its page is hung (and the user
     /// isn't waiting), over the web view and its find highlights.
     func syncUnresponsiveBar() {
+        // Same moments (tab switch, commit, crash, stop): the lookalike
+        // warning follows, and gives way while this bar is up.
+        defer { syncLookalikeBar() }
         let wasShown = unresponsiveBar.superview != nil
         unresponsiveBar.removeFromSuperview()
         let now = Self.uptime
