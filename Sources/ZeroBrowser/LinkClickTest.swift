@@ -294,11 +294,97 @@ final class LinkClickTest {
             print("linkclick-test: frame menu: \(menu?.items.map { $0.isSeparatorItem ? "—" : $0.title } ?? [])")
             check(menu?.items.contains { $0.identifier == BrowserWindowController.copyLinkIdentifier } == true, "frame link: a link menu opened")
             check(item(menu, .newTab) == nil && item(menu, .newWindow) == nil, "frame link: none of our open items")
+            after(0.5) { [self] in imageNewTab() }
+        }
+    }
+
+    // 12. An image's menu: WebKit's "Open Image in New Window" becomes Open
+    // Image in New Tab and New Window, in its place; a data: image and an
+    // image inside a cross-site frame keep WebKit's menu.
+    private func imageItem(_ menu: NSMenu?, _ kind: LinkMenu.Item) -> Int? {
+        menu?.items.firstIndex { $0.identifier == BrowserWindowController.openImageIdentifier(kind) }
+    }
+    private func hasWebKitImageItem(_ menu: NSMenu?) -> Bool {
+        menu?.items.contains { $0.identifier == BrowserWindowController.webKitOpenImageInNewWindowIdentifier } == true
+    }
+
+    private func imageInfo(_ tab: Tab?, then: @escaping (String, String) -> Void) {
+        guard let wv = tab?.liveWebView else { return then("?", "?") }
+        wv.evaluateJavaScript("[String(window.opener), document.referrer, document.contentType]") { v, _ in
+            let a = v as? [String] ?? []
+            print("linkclick-test: image page: \(a)")
+            then(a.first ?? "?", a.count > 1 ? a[1] : "?")
+        }
+    }
+
+    private func imageNewTab() {
+        let before = controller.tabs.count
+        rightClick("img", in: controller) { [self] menu in
+            print("linkclick-test: image menu: \(menu?.items.map { $0.isSeparatorItem ? "—" : "\($0.title) [\($0.identifier?.rawValue ?? "")]" } ?? [])")
+            guard let menu, let t = imageItem(menu, .newTab) else { check(false, "image: Open Image in New Tab is there"); return finish() }
+            check(imageItem(menu, .newWindow) == t + 1, "image: New Tab, then New Window")
+            check(menu.items[t].title == "Open Image in New Tab" && menu.items[t + 1].title == "Open Image in New Window",
+                  "image: titles as in Safari")
+            check(!hasWebKitImageItem(menu), "image: WebKit's own New Window item is gone")
+            check(imageItem(menu, .newPrivateWindow) == nil && item(menu, .newTab) == nil, "image: no private item, no link items")
+            let shown = controller.current
+            // Click order, as for links: after the tab the menu's New Tab opened before (n=9).
+            let previous = shown?.lastLinkTab ?? shown
+            menu.performActionForItem(at: t)
+            waitFor({ [self] in tab(20) }) { [self] nt in
+                check(nt != nil && controller.tabs.count == before + 1, "image New Tab: one new tab")
+                check(nt?.committedURL?.path == "/pic.svg", "image New Tab: shows the image: \(nt?.committedURL?.absoluteString ?? "nil")")
+                check(controller.current === shown && shown != nil, "image New Tab: opens behind this tab")
+                check(position(nt) == position(previous).map { $0 + 1 },
+                      "image New Tab: after this tab's last link tab, in click order (\(position(nt) ?? -1) vs \(position(previous) ?? -1))")
+                imageInfo(nt) { [self] opener, ref in
+                    check(opener == "null", "image New Tab: no opener: \(opener)")
+                    check(ref == "", "image New Tab: no Referer: \(ref)")
+                    SelfTest.writeWindowPNG(of: controller, to: shot("image-tab")) { [self] _ in
+                        print("linkclick-test: wrote \(shot("image-tab").path)")
+                        imageNewWindow()
+                    }
+                }
+            }
+        }
+    }
+
+    private func imageNewWindow() {
+        let before = controller.tabs.count
+        rightClick("imgw", in: controller) { [self] menu in
+            guard let i = imageItem(menu, .newWindow) else { check(false, "image New Window: the item is there"); return finish() }
+            menu?.performActionForItem(at: i)
+            waitWindow({ $0.current?.committedURL?.query == "n=21" }) { [self] w in
+                check(w != nil && w?.isPrivate == false && w?.tabs.count == 1, "image New Window: a normal window with just the image")
+                check(controller.tabs.count == before, "image New Window: no tab left behind here")
+                imageInfo(w?.current) { [self] opener, ref in
+                    check(opener == "null" && ref == "", "image New Window: no opener, no Referer (\(opener), \(ref))")
+                    w?.window?.close()
+                    after(0.5) { [self] in dataImage() }
+                }
+            }
+        }
+    }
+
+    private func dataImage() {
+        rightClick("imgdata", in: controller) { [self] menu in
+            print("linkclick-test: data image menu: \(menu?.items.map { $0.isSeparatorItem ? "—" : $0.title } ?? [])")
+            check(menu != nil && imageItem(menu, .newTab) == nil && imageItem(menu, .newWindow) == nil,
+                  "data: image: none of our open items")
+            after(0.5) { [self] in frameImage() }
+        }
+    }
+
+    private func frameImage() {
+        rightClick("frameimg", in: controller) { [self] menu in
+            print("linkclick-test: frame image menu: \(menu?.items.map { $0.isSeparatorItem ? "—" : $0.title } ?? [])")
+            check(hasWebKitImageItem(menu), "frame image: WebKit's image menu opened")
+            check(imageItem(menu, .newTab) == nil && imageItem(menu, .newWindow) == nil, "frame image: none of our open items")
             optionClick()
         }
     }
 
-    // 12. ⌥-click: the linked file downloads (the site's consent is asked
+    // 13. ⌥-click: the linked file downloads (the site's consent is asked
     // first; answered Don't Allow here, so nothing is written), the page
     // stays. A script's ⌥-click: the page's own navigation.
     private func optionClick() {

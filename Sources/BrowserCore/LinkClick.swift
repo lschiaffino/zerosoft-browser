@@ -73,3 +73,24 @@ public enum LinkMenu {
         }
     }
 }
+
+/// An image's context menu: Open Image in New Tab and New Window, as in
+/// Safari, in place of WebKit's lone "Open Image in New Window" (which goes
+/// through the pop-up path). Only for web images: a data: or blob: image
+/// would open a blank tab (Firefox's bug), so it keeps WebKit's menu.
+/// No private-window item: Safari has none for images either.
+public enum ImageMenu {
+    public static func items(image: URL?) -> [LinkMenu.Item] {
+        guard let scheme = image?.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              image?.host?.isEmpty == false else { return [] }
+        return [.newTab, .newWindow]
+    }
+
+    public static func title(_ item: LinkMenu.Item) -> String {
+        switch item {
+        case .newTab: "Open Image in New Tab"
+        case .newWindow: "Open Image in New Window"
+        case .newPrivateWindow: "Open Image in New Private Window"
+        }
+    }
+}

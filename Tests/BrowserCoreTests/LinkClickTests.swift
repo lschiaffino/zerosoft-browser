@@ -88,3 +88,24 @@ import Testing
         #expect(LinkMenu.title(.newPrivateWindow) == "Open Link in New Private Window")
     }
 }
+
+@Suite struct ImageMenuTests {
+    @Test func webImagesGetNewTabAndNewWindow() {
+        #expect(ImageMenu.items(image: URL(string: "https://img.example/a.png?w=2")) == [.newTab, .newWindow])
+        #expect(ImageMenu.items(image: URL(string: "HTTP://img.example/a.jpg")) == [.newTab, .newWindow])
+    }
+
+    @Test func otherImagesKeepWebKitsMenu() {
+        // data: and blob: would open a blank tab; the rest aren't web pages.
+        for s in ["data:image/png;base64,iVBORw0KGgo=", "blob:https://a.example/1", "file:///tmp/a.png",
+                  "about:blank", "javascript:alert(1)", "http:///nohost"] {
+            #expect(ImageMenu.items(image: URL(string: s)).isEmpty, "\(s)")
+        }
+        #expect(ImageMenu.items(image: nil).isEmpty)
+    }
+
+    @Test func titlesAsInSafari() {
+        #expect(ImageMenu.title(.newTab) == "Open Image in New Tab")
+        #expect(ImageMenu.title(.newWindow) == "Open Image in New Window")
+    }
+}
