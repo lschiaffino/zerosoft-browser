@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-30 | Link context menu: New Tab / New Window / ⌥ New Private Window (work only when a link's menu opens or an item is chosen; nothing on the load path). Against #72: −0.2 / −0.2 MB, startup +2 ms, first load +9 ms: flat | 79.6 | 202.3 | n/a | 266 (5-tab runs: 272) | 754 |
 | 2026-12-30 | ⌘-click / middle click into a new tab (one modifier check per clicked link's decision; nothing else on the load path). Against #71: −0.4 / −7.5 MB, startup −3 ms, first load −35 ms; against #70: +0.2 / −0.1 MB, so #71's 5-tab 210 MB was the machine's spread | 79.8 | 202.5 | n/a | 264 (5-tab runs: 265) | 745 |
 | 2026-12-30 | Copy Link Without Tracking (one hit-test read and one query scan per right-click on a page; on the load path only a parent-domain lookup for `si` sites, when a query is cleaned). Against #70: +0.6 / +7.4 MB (5-tab runs 202.2, 210.0, 213.0: the spread of a busy machine; nothing per tab changed), startup +5 ms, first load +83 ms (first run cold: 1,544), so flat | 80.2 | 210.0 | n/a | 267 (5-tab runs: 280) | 780 |
 | 2026-12-30 | Link tracking protection (one scan of the address's query per main-frame decision; a 1 s-capped isolated-world check only when a page's link carries a click ID). Against #69: +0.1 / −0.5 MB, startup −3 ms, first load −3 ms, so flat | 79.6 | 202.6 | n/a | 262 (5-tab runs: 276) | 697 |

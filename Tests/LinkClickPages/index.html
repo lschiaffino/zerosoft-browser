@@ -16,6 +16,10 @@ p{margin:14px 0}</style>
 <p><button id=bomb2>The same on same-tab links (at most 1 tab)</button></p>
 <p style="display:none"><a class=b target=_blank href="/page.html?n=b1">b</a><a class=b target=_blank href="/page.html?n=b2">b</a><a class=b target=_blank href="/page.html?n=b3">b</a><a class=b target=_blank href="/page.html?n=b4">b</a><a class=b target=_blank href="/page.html?n=b5">b</a>
 <a class=c href="/page.html?n=c1">c</a><a class=c href="/page.html?n=c2">c</a><a class=c href="/page.html?n=c3">c</a><a class=c href="/page.html?n=c4">c</a><a class=c href="/page.html?n=c5">c</a></p>
+<p><a id=ctx rel=noreferrer href="/page.html?n=9">Right-click: Open Link in New Tab (rel=noreferrer)</a> ·
+<a id=ctxw href="/page.html?n=10">New Window</a> · <a id=ctxp href="/page.html?n=11&amp;fbclid=CTX">New Private Window (⌥)</a> ·
+<a id=ctxjs href="javascript:void 0">a javascript: link (WebKit's menu)</a></p>
+<p><iframe id=frame src="http://localhost:8812/frame.html" style="width:520px;height:44px;border:1px solid #888"></iframe></p>
 <p><a id=plain href="/page.html?n=7">A plain click (this tab)</a></p>
 <script>
 function fire(sel) { for (const a of document.querySelectorAll(sel)) a.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, metaKey: true})); }

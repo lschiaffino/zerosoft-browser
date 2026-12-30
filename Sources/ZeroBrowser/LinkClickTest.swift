@@ -32,7 +32,7 @@ final class LinkClickTest {
 
     func run() {
         setvbuf(stdout, nil, _IOLBF, 0)
-        after(90) { [weak self] in print("linkclick-test: FAIL timed out"); self?.failures += 1; self?.finish() }
+        after(150) { [weak self] in print("linkclick-test: FAIL timed out"); self?.failures += 1; self?.finish() }
         waitReady { [self] in
             openIndex { [self] in commandClick() }
         }
@@ -148,7 +148,184 @@ final class LinkClickTest {
             click("plain", flags: [])
             waitFor({ [self] in controller.current?.committedURL?.query == "n=7" ? controller.current : nil }) { [self] t in
                 check(t != nil && controller.tabs.count == before, "plain click: loads in this tab")
-                finish()
+                menuNewTab()
+            }
+        }
+    }
+
+    // 8. The link's context menu, from a real right-click: WebKit's lone
+    // "Open Link in New Window" becomes New Tab, New Window and (⌥) New
+    // Private Window, in its place.
+    private var app: AppDelegate? { NSApp.delegate as? AppDelegate }
+    private func item(_ menu: NSMenu?, _ kind: LinkMenu.Item) -> Int? {
+        menu?.items.firstIndex { $0.identifier == BrowserWindowController.openLinkIdentifier(kind) }
+    }
+
+    private func menuNewTab() {
+        openIndex { [self] in
+            let before = controller.tabs.count
+            rightClick("ctx", in: controller) { [self] menu in
+                print("linkclick-test: menu: \(menu?.items.map { $0.isSeparatorItem ? "—" : $0.title } ?? [])")
+                guard let menu, let t = item(menu, .newTab) else { check(false, "menu: Open Link in New Tab is there"); return finish() }
+                check(item(menu, .newWindow) == t + 1 && item(menu, .newPrivateWindow) == t + 2, "menu: New Tab, New Window, New Private Window in a row")
+                check(menu.items[t].title == "Open Link in New Tab" && menu.items[t + 1].title == "Open Link in New Window",
+                      "menu: titles as in Safari")
+                check(menu.items[t + 2].isAlternate && menu.items[t + 2].keyEquivalentModifierMask == .option,
+                      "menu: New Private Window is New Window's ⌥ alternate")
+                check(!menu.items.contains { $0.identifier == BrowserWindowController.webKitOpenLinkInNewWindowIdentifier },
+                      "menu: WebKit's own New Window item is gone")
+                // Safari's order: WebKit's Open Link (this tab), then ours where its New Window was.
+                check(t == 0 || (t == 1 && menu.items[0].title == "Open Link"), "menu: right after Open Link, where WebKit's was (at \(t))")
+                let shown = controller.current
+                menu.performActionForItem(at: t)
+                waitFor({ [self] in tab(9) }) { [self] nt in
+                    check(nt != nil && controller.tabs.count == before + 1, "New Tab: one new tab")
+                    check(controller.current === shown && shown != nil,
+                          "New Tab: opens behind this tab (front: \(controller.current?.committedURL?.absoluteString ?? "nil"))")
+                    check(position(nt) == position(shown).map { $0 + 1 },
+                          "New Tab: right after this tab (\(position(nt) ?? -1) vs \(position(shown) ?? -1))")
+                    pageInfo(nt) { [self] opener, ref in
+                        check(opener == "no opener", "New Tab: no opener: \(opener)")
+                        check(ref == "", "New Tab: no Referer (the menu can't see rel=noreferrer): \(ref)")
+                        SelfTest.writeWindowPNG(of: controller, to: shot("menu-tab")) { [self] _ in
+                            print("linkclick-test: wrote \(shot("menu-tab").path)")
+                            menuNewWindow()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func shot(_ name: String) -> URL {
+        URL(fileURLWithPath: output.deletingPathExtension().path + "-\(name).png")
+    }
+
+    private func otherWindow(_ probe: @escaping (BrowserWindowController) -> Bool) -> BrowserWindowController? {
+        app?.windows.first { $0 !== controller && probe($0) }
+    }
+
+    private func waitWindow(_ probe: @escaping (BrowserWindowController) -> Bool, tries: Int = 60,
+                            then: @escaping (BrowserWindowController?) -> Void) {
+        if let w = otherWindow(probe), w.current?.liveWebView?.isLoading == false { return after(0.5) { then(w) } }
+        guard tries > 0 else { return then(otherWindow(probe)) }
+        after(0.1) { [self] in waitWindow(probe, tries: tries - 1, then: then) }
+    }
+
+    private func menuNewWindow() {
+        let before = controller.tabs.count
+        rightClick("ctxw", in: controller) { [self] menu in
+            guard let i = item(menu, .newWindow) else { check(false, "New Window: the item is there"); return finish() }
+            menu?.performActionForItem(at: i)
+            waitWindow({ $0.current?.committedURL?.query == "n=10" }) { [self] w in
+                check(w != nil, "New Window: a new window shows the link")
+                check(w?.isPrivate == false, "New Window: a normal window, like this one")
+                check(w?.tabs.count == 1, "New Window: with just that tab")
+                check(controller.tabs.count == before, "New Window: no tab left behind here")
+                check(!controller.tabs.contains { $0.committedURL?.query == "n=10" }, "New Window: the tab isn't in this window")
+                pageInfo(w?.current) { [self] opener, ref in
+                    check(opener == "no opener" && ref == "", "New Window: no opener, no Referer (\(opener), \(ref))")
+                    w?.window?.close()
+                    after(0.5) { [self] in menuPrivateWindow() }
+                }
+            }
+        }
+    }
+
+    private func menuPrivateWindow() {
+        let before = controller.tabs.count
+        rightClick("ctxp", in: controller) { [self] menu in
+            guard let i = item(menu, .newPrivateWindow) else { check(false, "New Private Window: the item is there"); return finish() }
+            menu?.performActionForItem(at: i)
+            waitWindow({ $0.current?.committedURL?.query?.hasPrefix("n=11") == true }) { [self] w in
+                check(w?.isPrivate == true, "New Private Window: a private window shows the link")
+                check(w?.current?.committedURL?.query == "n=11", "New Private Window: tracking taken out as typed: \(w?.current?.committedURL?.absoluteString ?? "nil")")
+                check(controller.tabs.count == before, "New Private Window: nothing opened here")
+                guard let w else { return finish() }
+                SelfTest.writeWindowPNG(of: w, to: shot("menu-private")) { [self] _ in
+                    print("linkclick-test: wrote \(shot("menu-private").path)")
+                    privateMenu(w)
+                }
+            }
+        }
+    }
+
+    // 9. In a private window: New Tab and New Window only (a new window is
+    // private anyway), and New Window opens another private window.
+    private func privateMenu(_ w: BrowserWindowController) {
+        var done = false
+        w.onFinishLoad = { [self, weak w] tab in
+            guard !done, tab.committedURL?.path == "/index.html", let w else { return }
+            done = true
+            w.onFinishLoad = nil
+            after(0.5) { [self] in
+                rightClick("ctxw", in: w) { [self] menu in
+                    check(item(menu, .newTab) != nil && item(menu, .newWindow) != nil, "private window: New Tab and New Window")
+                    check(item(menu, .newPrivateWindow) == nil, "private window: no separate private item")
+                    let windows = app?.windows.count ?? 0
+                    if let i = item(menu, .newWindow) { menu?.performActionForItem(at: i) }
+                    waitWindow({ $0 !== w && $0.current?.committedURL?.query == "n=10" }) { [self] w2 in
+                        check(w2?.isPrivate == true, "private window: New Window is another private window")
+                        check(w2.map { $0.dataStore !== w.dataStore } == true, "private window: with its own store")
+                        check(app?.windows.count == windows + 1, "private window: one window more")
+                        w2?.window?.close()
+                        w.window?.close()
+                        after(0.5) { [self] in javascriptLink() }
+                    }
+                }
+            }
+        }
+        w.open(URL(string: origin + "/index.html")!, typed: true)
+    }
+
+    // 10. A javascript: link: WebKit's menu as it was, none of ours.
+    private func javascriptLink() {
+        rightClick("ctxjs", in: controller) { [self] menu in
+            check(menu != nil, "javascript: link: a menu opened")
+            check(item(menu, .newTab) == nil && item(menu, .newWindow) == nil, "javascript: link: none of our open items")
+            after(0.5) { [self] in frameLink() }
+        }
+    }
+
+    // 11. A link inside a cross-site frame: WebKit's menu (the top page must
+    // not ask for the frame's link: its cookies, its pop-up rights).
+    private func frameLink() {
+        rightClick("frame", in: controller) { [self] menu in
+            print("linkclick-test: frame menu: \(menu?.items.map { $0.isSeparatorItem ? "—" : $0.title } ?? [])")
+            check(menu?.items.contains { $0.identifier == BrowserWindowController.copyLinkIdentifier } == true, "frame link: a link menu opened")
+            check(item(menu, .newTab) == nil && item(menu, .newWindow) == nil, "frame link: none of our open items")
+            finish()
+        }
+    }
+
+    /// A real right-click on the element; the menu WebKit built (ours
+    /// added) is handed over, then closed.
+    private func rightClick(_ id: String, in wc: BrowserWindowController, then: @escaping (NSMenu?) -> Void) {
+        guard let wv = wc.current?.liveWebView, let window = wc.window else { return then(nil) }
+        var done = false
+        wc.contextMenuForTest = { [weak self] menu in
+            guard !done else { return }
+            done = true
+            var ticks = 0
+            let t = Timer(timeInterval: 0.2, repeats: true) { timer in
+                menu.cancelTracking()
+                ticks += 1
+                if ticks >= 5 { timer.invalidate() }
+            }
+            RunLoop.main.add(t, forMode: .eventTracking)
+            RunLoop.main.add(t, forMode: .default)
+            self?.after(1.5) { wc.contextMenuForTest = nil; then(menu) }
+        }
+        after(5) { if !done { done = true; wc.contextMenuForTest = nil; then(nil) } }
+        wv.evaluateJavaScript("(()=>{const e=document.getElementById('\(id)');e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return [r.x+Math.min(20,r.width/2),r.y+r.height/2]})()") { v, _ in
+            guard let xy = v as? [Double], xy.count == 2 else { print("linkclick-test: no element \(id)"); return }
+            let loc = wv.convert(NSPoint(x: xy[0], y: wv.isFlipped ? xy[1] : wv.bounds.height - xy[1]), to: nil)
+            for type in [NSEvent.EventType.rightMouseDown, .rightMouseUp] {
+                if let e = NSEvent.mouseEvent(with: type, location: loc, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                                              pressure: type == .rightMouseDown ? 1 : 0) {
+                    if type == .rightMouseDown { wv.rightMouseDown(with: e) } else { wv.rightMouseUp(with: e) }
+                }
             }
         }
     }

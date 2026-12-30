@@ -200,12 +200,12 @@ final class Tab: NSObject {
     /// Other Tabs and Close Tabs to the Right, saved in the session. Set
     /// through `BrowserWindowController.setPinned`, which moves the tab.
     var isPinned = false
-    /// A clicked link this pinned tab is opening in a new tab: the pop-up
-    /// gate already allowed it. Used up by the next new-window request.
     /// Links we re-asked as this page's own noopener window.open (pinned
-    /// tab, ⌘-click), oldest first; createWebViewWith takes the matching one.
+    /// tab, ⌘-click, the link menu), oldest first; the pop-up gate already
+    /// allowed them, and createWebViewWith takes the matching one.
     /// `foreground`: select the new tab (⌘-click: no; ⌘⇧-click, pinned: yes).
-    var pendingLinkOpens: [(url: URL, foreground: Bool)] = []
+    /// `newWindow`: the tab then moves to a new window (Open Link in New Window).
+    var pendingLinkOpens: [(url: URL, foreground: Bool, newWindow: Bool)] = []
     /// The last tab this one opened from a link: the next goes after it.
     weak var lastLinkTab: Tab?
 

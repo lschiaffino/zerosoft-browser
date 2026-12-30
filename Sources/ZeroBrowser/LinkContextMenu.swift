@@ -1,0 +1,94 @@
+import AppKit
+import BrowserCore
+import WebKit
+
+/// Open Link in New Tab / New Window (and, with ⌥ in a normal window, New
+/// Private Window) in a link's context menu, in place of WebKit's lone
+/// "Open Link in New Window", which went through the pop-up path and
+/// never opened a window of ours.
+extension BrowserWindowController {
+    static let webKitOpenLinkInNewWindowIdentifier = NSUserInterfaceItemIdentifier("WKMenuItemIdentifierOpenLinkInNewWindow")
+    static func openLinkIdentifier(_ item: LinkMenu.Item) -> NSUserInterfaceItemIdentifier {
+        switch item {
+        case .newTab: NSUserInterfaceItemIdentifier("zsOpenLinkInNewTab")
+        case .newWindow: NSUserInterfaceItemIdentifier("zsOpenLinkInNewWindow")
+        case .newPrivateWindow: NSUserInterfaceItemIdentifier("zsOpenLinkInNewPrivateWindow")
+        }
+    }
+
+    /// What a menu item opens, and from where: the page that showed the menu.
+    final class LinkMenuTarget: NSObject {
+        let link: URL
+        let item: LinkMenu.Item
+        /// The page the menu was opened on; the item does nothing once the tab has left it.
+        let page: URL?
+        weak var webView: WKWebView?
+        init(link: URL, item: LinkMenu.Item, page: URL?, webView: WKWebView) {
+            self.link = link
+            self.item = item
+            self.page = page
+            self.webView = webView
+        }
+    }
+
+    /// Replaces WebKit's item, in place, for web links. Anything else (no
+    /// such item in a future WebKit, a javascript: link) stays as it was.
+    /// Only for a link in the page itself: one inside an embedded frame
+    /// (an ad, a sandbox without allow-popups) keeps WebKit's menu, or the
+    /// top page would be asking for it (its SameSite cookies, its pop-up
+    /// rights), as ⌘-click there loads in the frame.
+    func addOpenLinkItems(to menu: NSMenu, link: URL?, inMainFrame: Bool, webView: WKWebView) {
+        let items = LinkMenu.items(link: link, isPrivate: isPrivate)
+        guard let link, !items.isEmpty, inMainFrame,
+              let i = menu.items.firstIndex(where: { $0.identifier == Self.webKitOpenLinkInNewWindowIdentifier }),
+              !menu.items.contains(where: { $0.identifier == Self.openLinkIdentifier(.newTab) }) else { return }
+        let page = tabs.first { $0.liveWebView === webView }?.committedURL
+        menu.removeItem(at: i)
+        for (n, kind) in items.enumerated() {
+            let item = NSMenuItem(title: LinkMenu.title(kind), action: #selector(openLinkFromMenu(_:)), keyEquivalent: "")
+            item.identifier = Self.openLinkIdentifier(kind)
+            item.target = self
+            item.representedObject = LinkMenuTarget(link: link, item: kind, page: page, webView: webView)
+            if kind == .newPrivateWindow {
+                // Safari's place for it: New Window while ⌥ is down.
+                item.isAlternate = true
+                item.keyEquivalentModifierMask = .option
+            }
+            menu.insertItem(item, at: i + n)
+        }
+    }
+
+    @objc func openLinkFromMenu(_ sender: NSMenuItem) {
+        guard let target = sender.representedObject as? LinkMenuTarget else { return }
+        openLink(target)
+    }
+
+    func openLink(_ target: LinkMenuTarget) {
+        switch target.item {
+        case .newPrivateWindow:
+            openInNewPrivateWindow(target.link)
+        case .newWindow where isPrivate:
+            // Every private window has its own store: a new one, as typed.
+            openInNewPrivateWindow(target.link)
+        case .newTab, .newWindow:
+            // The page's own noopener window.open, as for ⌘-click: the same
+            // request as a click (SameSite cookies), never a fresh browser
+            // load. No Referer: the menu can't see the link's rel=noreferrer.
+            guard let webView = target.webView, let tab = tabs.first(where: { $0.liveWebView === webView }),
+                  tab.committedURL == target.page else { NSSound.beep(); return }
+            PopupGate.userOpenedLink(now: ProcessInfo.processInfo.systemUptime, burst: &popupBurst)
+            reaskAsNewTab(target.link, foreground: false, noReferrer: true, newWindow: target.item == .newWindow,
+                          in: tab, webView: webView) { NSSound.beep() }
+        }
+    }
+
+    /// A new private window loading the link as if typed there (link
+    /// tracking, HTTPS-only and the user@ question all apply); its own
+    /// empty store, so nothing of this page's session goes with it.
+    private func openInNewPrivateWindow(_ url: URL) {
+        guard let app = NSApp.delegate as? AppDelegate else { NSSound.beep(); return }
+        let wc = BrowserWindowController(initialURL: nil, mode: .private)
+        app.show(wc)
+        wc.open(url, typed: true)
+    }
+}
