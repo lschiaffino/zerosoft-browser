@@ -28,6 +28,16 @@ final class LookalikeTest {
     private var bar: LookalikeBar { controller.lookalikeBar }
     private var shown: Bool { bar.superview != nil && !bar.isHidden }
 
+    /// The page's top edge: right under the bar when it's up, else at the
+    /// top of the tab area (nothing of the page hidden under the bar).
+    private func pageTopIsRight() -> Bool {
+        let box = controller.webContainer
+        box.layoutSubtreeIfNeeded()
+        guard let wv = controller.current?.liveWebView else { return false }
+        let target = shown ? bar.frame.minY : box.bounds.maxY
+        return abs(wv.frame.maxY - target) < 0.5 && (!shown || bar.frame.height > 20)
+    }
+
     func run() {
         after(90) { [weak self] in print("lookalike-test: FAIL timed out"); self?.failures += 1; self?.finish() }
         // Blocking rules first: web loads wait for them.
@@ -41,6 +51,7 @@ final class LookalikeTest {
             check(bar.detailLabel.stringValue.contains("You’re on xn--pple-43d.com"), "and the real host, in punycode")
             check(bar.goButton.title == "Go to apple.com" && !bar.goButton.isHidden, "Go to apple.com is offered")
             check(controller.addressBarText == "https://xn--pple-43d.com/login", "the bar keeps the xn-- address")
+            check(pageTopIsRight(), "the page starts under the bar, not behind it")
             shot("-apple") { [self] in paypal() }
         }
     }
@@ -55,6 +66,7 @@ final class LookalikeTest {
             controller.openRealSiteForTest = nil
             bar.ignoreButton.performClick(nil)
             check(!shown, "Ignore hides it")
+            check(pageTopIsRight(), "and the page goes back to the top")
             simulate("https://paypa1.com/account") { [self] in
                 check(!shown, "and it stays hidden on that host's next page")
                 plain()
@@ -92,9 +104,11 @@ final class LookalikeTest {
         controller.newTab(nil)
         after(0.5) { [self] in
             check(!shown, "a new tab doesn't show it")
+            check(pageTopIsRight(), "the new tab's page is at the top")
             controller.select(first)
             after(0.3) { [self] in
                 check(shown, "switching back shows it again")
+                check(pageTopIsRight(), "and its page under the bar again")
                 shot("") { [self] in finish() }
             }
         }

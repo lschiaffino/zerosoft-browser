@@ -127,6 +127,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     let lookalikeBar = LookalikeBar()
     /// Lookalike hosts the user chose to ignore in this window (memory only).
     var ignoredLookalikes: Set<String> = []
+    /// The current web view's top edge at the container's top (inactive
+    /// while the lookalike bar pushes the page down under it).
+    var webTopConstraint: NSLayoutConstraint?
     /// Test aid (--lookalike-test): "Go to …" reports its address here
     /// instead of loading the real site.
     var openRealSiteForTest: ((URL) -> Void)?
@@ -586,8 +589,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         ZoomManager.shared.apply(to: tab) // its site's zoom may have changed meanwhile
         wv.translatesAutoresizingMaskIntoConstraints = false
         webContainer.addSubview(wv)
+        // Swapped for the lookalike bar's bottom while that bar is up.
+        webTopConstraint = wv.topAnchor.constraint(equalTo: webContainer.topAnchor)
         NSLayoutConstraint.activate([
-            wv.topAnchor.constraint(equalTo: webContainer.topAnchor),
+            webTopConstraint!,
             wv.bottomAnchor.constraint(equalTo: webContainer.bottomAnchor),
             wv.leadingAnchor.constraint(equalTo: webContainer.leadingAnchor),
             wv.trailingAnchor.constraint(equalTo: webContainer.trailingAnchor),

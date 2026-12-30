@@ -115,9 +115,9 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   invisible or modifier characters, stacked marks, CJK characters or foreign
   digits that look like Latin letters next to Latin, and any name that folds
   to a well-known site (`googlé`, `mercadolíbre`).
-- Lookalike sites get a bar over the page: "This site's name looks like
-  paypal.com", with Go to paypal.com and Ignore (for this window, kept in
-  memory only). It covers Unicode lookalikes (`аpple.com`), ASCII ones
+- Lookalike sites get a bar above the page (the page starts below it, so
+  nothing of it is hidden): "This site's name looks like paypal.com", with
+  Go to paypal.com and Ignore (for this window, kept in memory only). It covers Unicode lookalikes (`аpple.com`), ASCII ones
   (`paypa1.com`, `rnicrosoft.com`, `secure-paypa1.com`), the real address
   buried in a longer one (`paypal.com.account-check.xyz`), free hosting
   (`paypa1.github.io`) and blob: copies of such a page. It all runs on the
