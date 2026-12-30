@@ -19,6 +19,9 @@
   const KIND = { H1: 'h1', H2: 'h2', H3: 'h3', H4: 'h4', H5: 'h5', H6: 'h6', PRE: 'pre', LI: 'li', DT: 'dt', DD: 'dd',
                  FIGCAPTION: 'cap', TD: 'td', TH: 'td' };
   const kindOf = (tag) => KIND[tag] || 'p';
+  const MAX_URL = 2048;
+  // Slices can split a surrogate pair; a lone half would make the JSON unreadable.
+  const wf = (s) => (typeof s.toWellFormed === 'function' ? s.toWellFormed() : s.replace(/[\uD800-\uDFFF]/g, '\uFFFD'));
 
   const nodes = [], ids = new Map();
   const idOf = (start) => {
@@ -29,9 +32,10 @@
     for (let i = chain.length - 1; i >= 0; i--) {
       const el = chain[i];
       const cls = (typeof el.className === 'string' ? el.className : '') + ' ' + (el.id || '');
-      const n = { p, t: el.tagName.toLowerCase(), c: cls.toLowerCase().trim().slice(0, 160) };
+      const n = { p, t: wf(el.tagName.toLowerCase().slice(0, 40)), c: wf(cls.toLowerCase().trim().slice(0, 160)) };
       const role = el.getAttribute('role');
-      if (role) n.r = role.toLowerCase().slice(0, 40);
+      if (role) n.r = wf(role.toLowerCase().slice(0, 40));
+      chars += 40;
       p = nodes.length;
       nodes.push(n);
       ids.set(el, p);
@@ -42,19 +46,36 @@
   const blocks = [];
   let chars = 0;
   const full = () => exhausted() || blocks.length >= MAX_BLOCKS || chars >= MAX_CHARS;
-  const web = (u) => { try { const x = new URL(u, document.baseURI); return /^https?:$/.test(x.protocol) ? x.href : null; } catch (e) { return null; } };
+  const web = (u) => {
+    try {
+      const x = new URL(u, document.baseURI);
+      return /^https?:$/.test(x.protocol) && x.href.length <= MAX_URL ? wf(x.href) : null;
+    } catch (e) { return null; }
+  };
   const linkOf = (el) => { const a = el && el.closest('a[href]'); return a ? web(a.getAttribute('href')) : null; };
 
+  // An image as big on the page as it is in Reader: its rendered box (not
+  // its file's size), on the page and not clipped away by its ancestors.
   const image = (img) => {
+    if (full()) { truncated = true; return; }
     if (elHidden(img) || opacityOf(img) < 0.1 || cs(img).visibility !== 'visible') return;
+    const r = img.getBoundingClientRect();
+    if (r.right + scrollX < 0 || r.bottom + scrollY < 0) return;
+    let w = r.width, h = r.height;
+    const clip = clipOf(img);
+    if (clip) {
+      w = Math.min(r.right + scrollX, clip.r) - Math.max(r.left + scrollX, clip.l);
+      h = Math.min(r.bottom + scrollY, clip.b) - Math.max(r.top + scrollY, clip.t);
+    }
+    if (w < 100 || h < 60) return;
     let src = img.currentSrc || img.src;
+    // Lazy images show a data: placeholder until scrolled to.
     if (!src || src.startsWith('data:')) src = img.getAttribute('data-src') || img.getAttribute('data-original') || src;
     src = web(src);
     if (!src) return;
-    const r = img.getBoundingClientRect();
-    const w = Math.max(r.width, img.naturalWidth || 0), h = Math.max(r.height, img.naturalHeight || 0);
-    if (r.width < 2 || r.height < 2) return; // not laid out: hidden somewhere
-    blocks.push({ k: 'img', n: idOf(img), src, alt: (img.getAttribute('alt') || '').slice(0, 300), w, h });
+    const alt = wf((img.getAttribute('alt') || '').slice(0, 300));
+    chars += src.length + alt.length;
+    blocks.push({ k: 'img', n: idOf(img), src, alt, w, h });
   };
 
   // One block from `list` (child nodes of `owner`): its visible text in runs
@@ -63,7 +84,9 @@
     const pre = kind === 'pre';
     const runs = [], imgs = [];
     const push = (t, h) => {
-      if (!t) return;
+      if (!t || chars >= MAX_CHARS) return;
+      t = wf(t.slice(0, MAX_CHARS - chars));
+      if (h) chars += h.length;
       const last = runs[runs.length - 1];
       if (last && last.h === h) last.t += t; else runs.push(h ? { t, h } : { t });
       chars += t.length;
@@ -105,7 +128,7 @@
     };
     for (const c of list) { if (full()) break; visit(c); }
     if (runs.some((r) => r.t.trim())) blocks.push({ k: kind, n: idOf(owner), r: runs });
-    for (const i of imgs) image(i);
+    for (const i of imgs) { if (full()) break; image(i); }
   };
 
   const walk = (e, depth) => {
@@ -130,12 +153,12 @@
   };
   if (document.body) walk(document.body, 0);
 
-  const metaOf = (sel) => { const m = document.querySelector(sel); return m ? (m.getAttribute('content') || '').slice(0, 300) : null; };
+  // No <meta> author or site name: the user never saw them on the page, so
+  // they can't speak in Reader's header (the byline comes from the text).
+  const attr = (v, n) => (v ? wf(String(v).slice(0, n)) : null);
   return JSON.stringify({
-    url: location.href, title: document.title,
-    byline: metaOf('meta[name="author"]') || metaOf('meta[property="article:author"]'),
-    site: metaOf('meta[property="og:site_name"]'),
-    lang: document.documentElement.lang || null, dir: document.documentElement.dir || null,
+    url: wf(location.href.slice(0, MAX_URL)), title: wf(document.title.slice(0, 500)),
+    lang: attr(document.documentElement.lang, 40), dir: attr(document.documentElement.dir, 10),
     nodes, blocks, hiddenTextDropped: hidden, truncated
   });
 })();

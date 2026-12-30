@@ -144,15 +144,22 @@ extension BrowserWindowController {
         if tab.readerHTML != nil { closeReader(in: tab); return }
         guard canShowReader(tab), let js = PageScripts.source("reader") else { NSSound.beep(); return }
         let page = tab.committedURL
+        let commits = tab.readerCommits
         let started = ProcessInfo.processInfo.systemUptime
         tab.webView.evaluateJavaScript(js, in: nil, in: Tab.agentWorld) { [weak self, weak tab] result in
-            guard let self, let tab, tab.committedURL == page else { return }
+            // The same page still (a reload commits the same address: the counter tells).
+            guard let self, let tab, tab.committedURL == page, tab.readerCommits == commits,
+                  self.tabs.contains(where: { $0 === tab }) else { return }
             let ms = (ProcessInfo.processInfo.systemUptime - started) * 1000
             var input: ReaderInput?
             switch result {
             case .success(let value):
-                do { input = try JSONDecoder().decode(ReaderInput.self, from: Data((value as? String ?? "").utf8)) }
-                catch { if self.readerOpenedForTest != nil { print("reader: input not read: \(error)") } }
+                let json = value as? String ?? ""
+                // A page that sends more than an article's worth is refused, not decoded on the main thread.
+                if json.utf8.count <= ReaderExtractor.maximumInputBytes {
+                    do { input = try JSONDecoder().decode(ReaderInput.self, from: Data(json.utf8)) }
+                    catch { if self.readerOpenedForTest != nil { print("reader: input not read: \(error)") } }
+                }
             case .failure(let error):
                 if self.readerOpenedForTest != nil { print("reader: script failed: \(error)") }
             }
@@ -182,6 +189,8 @@ extension BrowserWindowController {
     func syncReader() {
         defer { syncReaderButton() }
         readerViewStorage?.removeFromSuperview()
+        // A crashed or stopped page gets its panel, not the old article over it.
+        if let tab = current, tab.crashNotice != nil { tab.readerHTML = nil }
         guard let tab = current, let html = tab.readerHTML, let wv = tab.liveWebView else {
             if let v = readerViewStorage, !tabs.contains(where: { $0.readerHTML != nil }) { v.clear() }
             return
@@ -221,6 +230,7 @@ extension BrowserWindowController {
 
     /// A new page in the tab: Reader closes, the button waits for the next probe.
     func readerPageCommitted(_ tab: Tab) {
+        tab.readerCommits &+= 1
         tab.readerAvailable = false
         if tab.readerHTML != nil { closeReader(in: tab) }
         if tab === current { syncReaderButton() }
@@ -244,13 +254,17 @@ extension BrowserWindowController {
     /// click: a new tab, the same way as ⌘-click on the page.
     func openReaderLink(_ url: URL, modifiers: NSEvent.ModifierFlags, button: Int) {
         guard let tab = current, tab.readerHTML != nil, let wv = tab.liveWebView else { return }
-        if modifiers.contains(.command) || button == 4 {
+        let pinnedElsewhere = TabPinning.linkOpensNewTab(isPinned: tab.isPinned, userClick: true, method: "GET", fromMainFrame: true,
+                                                         current: tab.committedURL, target: url)
+        if modifiers.contains(.command) || button == 4 || pinnedElsewhere {
             PopupGate.userOpenedLink(now: ProcessInfo.processInfo.systemUptime, burst: &popupBurst)
-            let foreground = modifiers.contains(.shift) != Self.switchesToNewTabs
+            let foreground = pinnedElsewhere && !modifiers.contains(.command) && button != 4
+                || modifiers.contains(.shift) != Self.switchesToNewTabs
             reaskAsNewTab(url, foreground: foreground, noReferrer: true, in: tab, webView: wv) { NSSound.beep() }
             return
         }
         closeReader(in: tab)
+        tab.nextNavigationCountable = true // the user's click: it goes in History
         wv.callAsyncJavaScript("location.assign(u)", arguments: ["u": url.absoluteString], in: nil, in: Tab.agentWorld) { result in
             if case .failure = result { NSSound.beep() }
         }

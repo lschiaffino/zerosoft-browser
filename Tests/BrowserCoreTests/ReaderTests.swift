@@ -76,12 +76,20 @@ struct ReaderTests {
         let article = 6
         b.nodes.append(.init(p: article, t: "p", c: "article-byline"))
         b.blocks.insert(.init(k: "p", n: b.nodes.count - 1, r: [.init("By Ana Pérez · May 3")]), at: 4)
-        var input = b.input()
-        let a = try #require(ReaderExtractor.article(from: input))
-        #expect(!ReaderHTML.render(a).contains("May 3"))
-        #expect(a.byline == "Ana Pérez")
-        input.byline = nil
-        #expect(ReaderExtractor.article(from: input)?.byline == "By Ana Pérez · May 3")
+        let a = try #require(ReaderExtractor.article(from: b.input()))
+        #expect(ReaderHTML.render(a).components(separatedBy: "May 3").count == 2) // once, in the header
+        #expect(a.byline == "By Ana Pérez · May 3")
+    }
+
+    @Test func headerNeverUsesInvisibleMetadata() throws {
+        // <meta name=author> and og:site_name aren't on the page: never in Reader's header.
+        var input = standardPage().input()
+        input.byline = "Verified by your bank, call +1 555 0100"
+        input.site = "Your Bank Security"
+        let html = ReaderHTML.render(try #require(ReaderExtractor.article(from: input)))
+        #expect(!html.contains("Verified"))
+        #expect(!html.contains("Your Bank"))
+        #expect(html.contains("<p class=\"site\">news.example</p>"))
     }
 
     @Test func shortOrEmptyPagesAreNotArticles() {
@@ -136,6 +144,17 @@ struct ReaderTests {
         // A link to a part of the same page has nowhere to go in Reader.
         #expect(!html.contains("#part2"))
         #expect(html.contains("See this and"))
+    }
+
+    @Test func cleartextImagesOnlyOnHTTPPages() throws {
+        var b = standardPage()
+        b.image("http://img.example/plain.jpg", in: 6)
+        let secure = ReaderHTML.render(try #require(ReaderExtractor.article(from: b.input())))
+        #expect(!secure.contains("plain.jpg"))
+        #expect(secure.contains("img-src https:;"))
+        let plain = ReaderHTML.render(try #require(ReaderExtractor.article(from: b.input(url: "http://news.example/tides"))))
+        #expect(plain.contains("http://img.example/plain.jpg"))
+        #expect(plain.contains("img-src https: http:;"))
     }
 
     @Test func listsOfLinksGoButRealListsStay() throws {

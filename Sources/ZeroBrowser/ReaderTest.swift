@@ -100,8 +100,9 @@ final class ReaderTest {
             check(r["h1"] as? String == "How tides really work", "the title is the page's h1, without the site (\(r["h1"] ?? "-"))")
             check(text.contains("The moon pulls on the oceans") && text.contains("neap tides") && text.contains("local geography wins"),
                   "the article's paragraphs are there")
-            check(text.contains("Ocean Daily") && text.contains("Ana Pérez") && text.contains("min read"), "site, author and reading time")
-            check(!text.contains("By Ana Pérez"), "the page's own byline line isn't repeated in the text")
+            check(text.contains("127.0.0.1") && text.contains("By Ana Pérez") && text.contains("min read"), "site (the address), byline and reading time")
+            check(!text.contains("Ocean Daily"), "no <meta> site name (the user never saw it on the page)")
+            check(text.components(separatedBy: "By Ana Pérez").count == 2, "the page's byline shows once, in the header")
             check((r["h2"] as? [String]) == ["Why the shape of the coast matters"], "its section heading")
             check(r["quote"] as? Bool == true && (r["pre"] as? String)?.contains("moon.transit") == true, "the quote and the code")
             check((r["imgs"] as? [String])?.first?.hasSuffix("/tide.svg") == true && text.contains("Two highs and two lows"),
@@ -172,7 +173,7 @@ final class ReaderTest {
                                 open { [self] _, _ in
                                     controller.showFind(nil)
                                     check(!readerOnScreen, "⌘F closes it to search the page")
-                                    shot("-find") { [self] in finish() }
+                                    shot("-find") { [self] in crash() }
                                 }
                             }
                         }
@@ -181,6 +182,34 @@ final class ReaderTest {
                 }
             }
             controller.goBack(nil)
+        }
+    }
+
+    /// The page's process dies with Reader up: the first crash reloads (a
+    /// commit, so Reader closes); the second shows the crash panel, never
+    /// the old article over it.
+    private func crash() {
+        controller.closeFind()
+        after(0.3) { [self] in
+            open { [self] _, _ in
+                guard let tab = controller.current else { return finish() }
+                check(readerOnScreen, "Reader is up before the crash")
+                waitLoad { [self] in
+                    check(!readerOnScreen, "a crash's reload closes Reader")
+                    after(0.5) { [self] in
+                        open { [self] _, _ in
+                            check(readerOnScreen, "Reader is up again")
+                            kill(CrashTest.pid(tab), SIGKILL)
+                            after(2.5) { [self] in
+                                check(controller.crashPanel.superview != nil, "a second crash shows the crash panel")
+                                check(!readerOnScreen && tab.readerHTML == nil, "and Reader isn't over it")
+                                shot("-crash") { [self] in finish() }
+                            }
+                        }
+                    }
+                }
+                kill(CrashTest.pid(tab), SIGKILL)
+            }
         }
     }
 

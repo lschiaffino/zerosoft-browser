@@ -1809,6 +1809,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     func syncCrashPanel() {
         // Always re-placed: selecting a tab puts its web view on top.
         crashPanel.removeFromSuperview()
+        if current?.crashNotice != nil, current?.readerHTML != nil { syncReader() } // the panel, not the article
         guard let tab = current, let reason = tab.crashNotice, let wv = tab.liveWebView else { return }
         crashPanel.show(reason, host: tab.committedURL?.host ?? tab.url?.host ?? "")
         crashPanel.reloadButton.target = self

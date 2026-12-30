@@ -80,6 +80,9 @@ public struct ReaderArticle: Equatable {
     public var site: String?
     public var lang: String?
     public var rtl: Bool
+    /// The page itself is http: its http images may load too. On an https
+    /// page only https images do (no cleartext request the page didn't make).
+    public var httpImages = false
     public var items: [Item]
     public var words: Int
     /// Minutes at 230 words a minute, at least 1.
@@ -87,6 +90,8 @@ public struct ReaderArticle: Equatable {
 }
 
 public enum ReaderExtractor {
+    /// Largest reader.js answer read (bytes); a page past it doesn't open in Reader.
+    public static let maximumInputBytes = 4 * 1024 * 1024
     /// Least article text (characters) for a page to open in Reader.
     public static let minimumChars = 250
 
@@ -237,12 +242,14 @@ public enum ReaderExtractor {
         var items: [ReaderArticle.Item] = []
         var wordCount = 0
         var images: Set<URL> = []
+        let httpPage = pageURL?.scheme?.lowercased() == "http"
+        let imageSchemes: Set<String> = httpPage ? ["http", "https"] : ["https"]
         var i = 0
         while i < kept.count {
             let (b, t, c) = kept[i]
             switch b.k {
             case "img":
-                if let s = b.src, let u = URL(string: s), ["http", "https"].contains(u.scheme?.lowercased() ?? ""),
+                if let s = b.src, let u = URL(string: s), imageSchemes.contains(u.scheme?.lowercased() ?? ""),
                    (b.w ?? 999) >= 100, (b.h ?? 999) >= 60, images.insert(u).inserted {
                     items.append(.image(u, alt: trimmed(b.alt ?? "")))
                 }
@@ -307,10 +314,12 @@ public enum ReaderExtractor {
         if title.isEmpty { title = pageURL?.host ?? "" }
 
         let lang = input.lang.flatMap { $0.range(of: "^[A-Za-z]{1,8}(-[A-Za-z0-9]{1,8})*$", options: .regularExpression) != nil ? $0 : nil }
-        let byline = (input.byline ?? foundByline).map(trimmed).flatMap { $0.isEmpty || $0.hasPrefix("http") ? nil : String($0.prefix(200)) }
-        let site = input.site.map(trimmed).flatMap { $0.isEmpty ? nil : String($0.prefix(100)) }
+        // The byline as the page shows it; never a <meta> the user didn't see.
+        let byline = foundByline.map(trimmed).flatMap { $0.isEmpty || $0.hasPrefix("http") ? nil : String($0.prefix(200)) }
+        // The site, from the browser (the address, as the address bar shows it), not from the page.
+        let site = pageURL?.host.map(HostDisplay.displayHost).flatMap { $0.isEmpty ? nil : $0 }
         return ReaderArticle(title: String(title.prefix(300)), byline: byline, site: site, lang: lang,
-                             rtl: input.dir?.lowercased() == "rtl", items: items, words: wordCount)
+                             rtl: input.dir?.lowercased() == "rtl", httpImages: httpPage, items: items, words: wordCount)
     }
 
     static func words(in s: String) -> Int {
@@ -338,7 +347,9 @@ public enum ReaderExtractor {
 public enum ReaderHTML {
     /// JavaScript is off in the reader view too; this CSP is a second wall:
     /// no scripts, frames, fonts, fetches or forms — images and our style only.
-    public static let csp = "default-src 'none'; img-src https: http:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+    public static func csp(httpImages: Bool) -> String {
+        "default-src 'none'; img-src https:\(httpImages ? " http:" : ""); style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+    }
 
     public static func escape(_ s: String) -> String {
         var out = ""
@@ -392,7 +403,7 @@ public enum ReaderHTML {
         return """
         <!doctype html>
         <html\(lang) dir="\(a.rtl ? "rtl" : "auto")"><head><meta charset="utf-8">
-        <meta http-equiv="Content-Security-Policy" content="\(csp)">
+        <meta http-equiv="Content-Security-Policy" content="\(csp(httpImages: a.httpImages))">
         <meta name="referrer" content="no-referrer">
         <meta name="color-scheme" content="light dark">
         <title>\(escape(a.title))</title>
