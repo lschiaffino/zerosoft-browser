@@ -123,6 +123,19 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         select(tab)
         return tab
     }
+    /// Recently Closed ▸ Reopen All Tabs: every closed tab of this window back
+    /// in its place, history included; the one closed last in front, the
+    /// others asleep until chosen. Returns how many came back.
+    @discardableResult func reopenAllClosedTabs() -> Int {
+        let all = closedTabs.popAll()
+        var newest: Tab?
+        for closed in all {
+            let tab = makeTab(selecting: false, at: closed.index, restoring: closed)
+            if newest == nil { newest = tab }
+        }
+        if let newest { select(newest) }
+        return all.count
+    }
     /// "Close N tabs?" while it is up (tests).
     var closeTabsAlert: NSAlert?
     /// Find in page (⌘F): bar under the toolbar, native highlights over the page.
