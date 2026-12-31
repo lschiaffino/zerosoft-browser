@@ -203,12 +203,19 @@ final class HistoryManager {
 
     // MARK: Forgetting
 
-    func remove(url: String) {
-        history.remove(url: url)
+    func remove(url: String) { remove(urls: [url]) }
+
+    /// Show All History's ⌫ on many pages: one pass over history and one save.
+    func remove(urls: [String]) {
+        guard !urls.isEmpty else { return }
+        for u in urls { history.remove(url: u) }
         // The last page of a site forgotten: its zoom goes too.
-        if let key = SiteZoom.siteKey(URL(string: url)),
-           !history.entries.values.contains(where: { SiteZoom.siteKey(URL(string: $0.url)) == key }) {
-            ZoomManager.shared.forget(site: URL(string: url))
+        let gone = Set(urls.compactMap { SiteZoom.siteKey(URL(string: $0)) })
+        if !gone.isEmpty {
+            let kept = Set(history.entries.values.compactMap { SiteZoom.siteKey(URL(string: $0.url)) })
+            for u in urls {
+                if let key = SiteZoom.siteKey(URL(string: u)), !kept.contains(key) { ZoomManager.shared.forget(site: URL(string: u)) }
+            }
         }
         changed(saveNow: true)
     }
@@ -282,6 +289,8 @@ final class HistoryManager {
 
     private func changed(saveNow: Bool = false) {
         dirty = true
+        // Show All History follows visits, deletions and clears.
+        NotificationCenter.default.post(name: Self.didChange, object: nil)
         if saveNow { self.saveNow(); return }
         guard pending == nil else { return }
         let work = DispatchWorkItem { [weak self] in
@@ -327,6 +336,11 @@ final class HistoryMenu: NSObject, NSMenuDelegate {
         let menu = NSMenu(title: "History")
         menu.addItem(withTitle: "Back", action: #selector(BrowserWindowController.goBack(_:)), keyEquivalent: "[")
         menu.addItem(withTitle: "Forward", action: #selector(BrowserWindowController.goForward(_:)), keyEquivalent: "]")
+        menu.addItem(.separator())
+        // ⌘Y, as in Safari: every page kept, by day, with search.
+        let all = NSMenuItem(title: "Show All History", action: #selector(showAllHistory(_:)), keyEquivalent: "y")
+        all.target = self
+        menu.addItem(all)
         menu.addItem(.separator())
         // As in Safari; ⇧⌘T does the same when a window closed last.
         menu.addItem(withTitle: "Reopen Last Closed Window", action: #selector(AppDelegate.reopenClosedWindow(_:)), keyEquivalent: "")
@@ -374,6 +388,8 @@ final class HistoryMenu: NSObject, NSMenuDelegate {
             menu.addItem(item)
         }
     }
+
+    @objc func showAllHistory(_ sender: Any?) { HistoryWindowController.shared.show() }
 
     @objc func openEntry(_ sender: NSMenuItem) {
         guard let s = sender.representedObject as? String, let url = URL(string: s) else { return }
