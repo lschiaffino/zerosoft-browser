@@ -956,6 +956,32 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         makeTab(selecting: false, at: at).load(url)
     }
 
+    /// Several pages behind the current tab, in the order given (Show All
+    /// History's ⌘-Return). A `user@` address is still asked about first, in
+    /// front, as `openInBackgroundTab` does; only one can ask at a time, so
+    /// another one in the same batch (or one while a sheet is up) is left
+    /// out rather than loaded unasked. Returns whether a question is up.
+    @discardableResult
+    func openInBackgroundTabs(_ urls: [URL]) -> Bool {
+        var previous: Int?
+        var asked = false
+        for url in urls {
+            let at = HistoryOpen.backgroundIndex(previous: previous, current: tabs.firstIndex { $0 === current }, count: tabs.count)
+            let tab: Tab
+            if URLUserInfo.has(url) {
+                guard !asked, window?.attachedSheet == nil else { continue }
+                tab = makeTab(selecting: true, at: at)
+                open(url, typed: true)
+                asked = true
+            } else {
+                tab = makeTab(selecting: false, at: at)
+                tab.load(url)
+            }
+            previous = tabs.firstIndex { $0 === tab }
+        }
+        return asked
+    }
+
     @objc func focusAddressBar(_ sender: Any?) { window?.makeFirstResponder(addressField) }
     @objc func goBack(_ sender: Any?) {
         guard let tab = current else { return }

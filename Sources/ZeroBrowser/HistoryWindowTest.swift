@@ -6,7 +6,10 @@ import BrowserCore
 /// under Today / Yesterday / a date; the search field filters as the address
 /// bar does, with "No Results"; a new visit shows up live; ⌫ deletes the
 /// selected page from history; Return opens it in a new tab of the front
-/// window; closing the window drops its list. Screenshots the window.
+/// window; ⌘-Return opens pages behind the current tab in list order and
+/// leaves the History window up, ⇧⌘ (or the Switch setting) in front; Open
+/// in New Window makes one window with just those pages; closing the window
+/// drops its list. Screenshots the window.
 /// Prints PASS/FAIL per check, exits 0 only if all pass.
 final class HistoryWindowTest {
     let controller: BrowserWindowController
@@ -51,8 +54,8 @@ final class HistoryWindowTest {
         if let i = hw.rowsForTest.firstIndex(of: "page:\(title)") { hw.table.selectRowIndexes([i], byExtendingSelection: false) }
     }
 
-    private func key(_ code: UInt16, _ chars: String) -> NSEvent? {
-        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: hw.window?.windowNumber ?? 0,
+    private func key(_ code: UInt16, _ chars: String, _ flags: NSEvent.ModifierFlags = []) -> NSEvent? {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: hw.window?.windowNumber ?? 0,
                          context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)
     }
 
@@ -61,6 +64,7 @@ final class HistoryWindowTest {
         // An hour-old visit could fall on yesterday right after midnight: all "today" visits are now.
         seed("https://shop.example/cart", "Cart", daysAgo: 1)
         seed("https://www.weather.example/", "Weather", daysAgo: 3)
+        seed("http://127.0.0.1:8820/links.html", "Links page", daysAgo: 0)
         seed("http://127.0.0.1:8820/other.html", "Local page", daysAgo: 0)
         seed("https://news.example/today", "Morning news", daysAgo: 0)
         seed("https://docs.example/swift", "Swift docs", daysAgo: 0)
@@ -71,10 +75,10 @@ final class HistoryWindowTest {
         check(hw.window?.isVisible == true && hw.window?.firstResponder === hw.field.currentEditor(), "⌘Y shows the History window, typing goes to its search field")
         let rows = hw.rowsForTest
         let third = HistoryList.title(of: Calendar.current.startOfDay(for: Date().addingTimeInterval(-3 * 86_400)), now: Date())
-        let expected = ["header:Today", "page:Swift docs", "page:Morning news", "page:Local page",
+        let expected = ["header:Today", "page:Swift docs", "page:Morning news", "page:Local page", "page:Links page",
                         "header:Yesterday", "page:Cart", "header:\(third)", "page:Weather"]
         check(rows == expected, "newest first, under Today, Yesterday and the date (\(rows))")
-        check(hw.footerForTest == "5 pages" && hw.emptyTextForTest == nil, "the footer counts the pages (\(hw.footerForTest))")
+        check(hw.footerForTest == "6 pages" && hw.emptyTextForTest == nil, "the footer counts the pages (\(hw.footerForTest))")
 
         hw.window?.contentView?.layoutSubtreeIfNeeded()
         shot("list") { [self] in searching() }
@@ -88,7 +92,7 @@ final class HistoryWindowTest {
         type("nothing-like-this")
         check(hw.rowsForTest.isEmpty && hw.emptyTextForTest == "No Results" && hw.footerForTest == "0 pages", "no match says No Results")
         type("")
-        check(hw.emptyTextForTest == nil && hw.rowsForTest.count == 8, "clearing the search lists everything again")
+        check(hw.emptyTextForTest == nil && hw.rowsForTest.count == 9, "clearing the search lists everything again")
 
         mgr.recordVisit(URL(string: "https://live.example/new"), title: "Live page", typed: false)
         after(HistoryWindowController.liveDelay + 0.4) { [self] in
@@ -114,6 +118,115 @@ final class HistoryWindowTest {
             check(controller.tabs.count == before + 1 && controller.current?.url?.absoluteString == "http://127.0.0.1:8820/other.html",
                   "Return opens the page in a new tab of the front window (\(controller.current?.url?.absoluteString ?? "none"))")
             hw.window?.makeKeyAndOrderFront(nil)
+            behind { [self] in twoDeleted() }
+        }
+    }
+
+    private func urls(of tabs: [Tab]) -> [String] { tabs.map { $0.url?.absoluteString ?? "-" } }
+
+    private static let local = "http://127.0.0.1:8820/other.html", links = "http://127.0.0.1:8820/links.html"
+
+    /// By address: a page that loads takes its own title in history.
+    private func selectURLs(_ urls: [String]) -> Int {
+        let rows = urls.compactMap { u in hw.rows.firstIndex { if case .page(let e) = $0 { return e.url == u }; return false } }
+        hw.table.selectRowIndexes(IndexSet(rows), byExtendingSelection: false)
+        return rows.count
+    }
+
+    /// ⌘-Return: behind the current tab, in list order; History stays up.
+    private func behind(then next: @escaping () -> Void) {
+        let front = controller.current
+        let before = controller.tabs.count
+        let at = controller.tabs.firstIndex { $0 === front } ?? -1
+        let two = selectURLs([Self.local, Self.links])
+        hw.window?.makeFirstResponder(hw.table)
+        if let e = key(36, "\r", .command) { hw.table.keyDown(with: e) } // ⌘-Return
+        after(1.5) { [self] in
+            let added = Array(controller.tabs.dropFirst(at + 1).prefix(2))
+            check(two == 2 && controller.tabs.count == before + 2 && controller.current === front
+                  && urls(of: added) == ["http://127.0.0.1:8820/other.html", "http://127.0.0.1:8820/links.html"],
+                  "⌘-Return opens the pages behind the current tab, in list order (\(urls(of: controller.tabs)))")
+            // Headless, no window is key: the front of this app's windows is what tells.
+            check(hw.window?.isVisible == true && NSApp.orderedWindows.first === hw.window,
+                  "⌘-Return leaves the History window in front to pick more")
+
+            _ = selectURLs([Self.links])
+            if let e = key(36, "\r", [.command, .shift]) { hw.table.keyDown(with: e) } // ⇧⌘-Return
+            after(1.0) { [self] in
+                check(controller.tabs.count == before + 3 && controller.current !== front
+                      && controller.current?.url?.absoluteString == "http://127.0.0.1:8820/links.html",
+                      "⇧⌘-Return opens it in front (\(controller.current?.url?.absoluteString ?? "none"))")
+                BrowserSettings.setSwitchToNewTabs(true, in: AppSettings.defaults)
+                let shown = controller.current
+                _ = selectURLs([Self.local])
+                if let e = key(36, "\r", .command) { hw.table.keyDown(with: e) }
+                BrowserSettings.setSwitchToNewTabs(false, in: AppSettings.defaults)
+                after(1.0) { [self] in
+                    check(controller.tabs.count == before + 4 && controller.current !== shown
+                          && controller.current?.url?.absoluteString == "http://127.0.0.1:8820/other.html",
+                          "with Switch to new tabs right away on, ⌘-Return opens it in front, as a ⌘-clicked link")
+                    privateInFront(then: next)
+                }
+            }
+        }
+    }
+
+    /// A private window in front: history pages still go to the normal window.
+    /// ⌥ or ⌃ with ⌘ is a plain open, for a double-click as for Return.
+    private func privateInFront(then next: @escaping () -> Void) {
+        check(HistoryWindowController.disposition([.command, .option]) == .newTabs(foreground: true)
+              && HistoryWindowController.disposition([.command, .control]) == .newTabs(foreground: true)
+              && HistoryWindowController.disposition([.command, .capsLock]) == .newTabs(foreground: false),
+              "⌥⌘ and ⌃⌘ are plain opens; Caps Lock doesn't matter")
+        guard let app = NSApp.delegate as? AppDelegate else { return next() }
+        let priv = BrowserWindowController(initialURL: nil, mode: .private)
+        app.show(priv)
+        let before = controller.tabs.count
+        after(0.5) { [self] in
+            hw.window?.makeKeyAndOrderFront(nil)
+            _ = selectURLs([Self.links])
+            hw.window?.makeFirstResponder(hw.table)
+            if let e = key(36, "\r", .command) { hw.table.keyDown(with: e) }
+            after(1.0) { [self] in
+                check(priv.tabs.count == 1 && controller.tabs.count == before + 1,
+                      "with a private window in front, ⌘-Return opens in the normal window, never the private one (\(priv.tabs.count), \(controller.tabs.count - before))")
+                priv.window?.close()
+                after(0.3) { [self] in newWindow(then: next) }
+            }
+        }
+    }
+
+    /// Open in New Window: one new window with just the picked pages.
+    private func newWindow(then next: @escaping () -> Void) {
+        let app = NSApp.delegate as? AppDelegate
+        let windowsBefore = app?.windows.count ?? 0
+        let tabsBefore = controller.tabs.count
+        hw.window?.makeKeyAndOrderFront(nil)
+        let item = hw.table.menu?.items.first { $0.action == #selector(HistoryWindowController.openInNewWindow(_:)) }
+        check(item?.title == "Open in New Window", "the context menu has Open in New Window")
+        let two = selectURLs([Self.links, Self.local])
+        hw.openInNewWindow(nil)
+        after(1.5) { [self] in
+            let made = app?.windows.last
+            check(two == 2 && (app?.windows.count ?? 0) == windowsBefore + 1 && made !== controller && controller.tabs.count == tabsBefore
+                  && urls(of: made?.tabs ?? []) == ["http://127.0.0.1:8820/other.html", "http://127.0.0.1:8820/links.html"]
+                  && made?.mode == .normal,
+                  "Open in New Window: a new normal window with just those pages, no empty tab (\(urls(of: made?.tabs ?? [])))")
+            // The front window with the tabs opened from History, for the record.
+            let png = URL(fileURLWithPath: output.deletingPathExtension().path + "-tabs.png")
+            SelfTest.writeWindowPNG(of: controller, to: png) { [self] error in
+                print("historywindow-test: \(error == nil ? "wrote \(png.path)" : "screenshot failed")")
+                made?.window?.close()
+                after(0.3) { [self] in
+                    hw.window?.makeKeyAndOrderFront(nil)
+                    next()
+                }
+            }
+        }
+    }
+
+    private func twoDeleted() {
+        do {
             let two = ["Swift docs", "Morning news"].compactMap { hw.rowsForTest.firstIndex(of: "page:\($0)") }
             hw.table.selectRowIndexes(IndexSet(two), byExtendingSelection: false)
             if let e = key(51, "\u{7F}") { hw.table.keyDown(with: e) } // ⌫ on two pages: one removal, one save

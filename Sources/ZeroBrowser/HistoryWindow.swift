@@ -3,8 +3,9 @@ import BrowserCore
 
 /// Show All History (⌘Y), as in Safari: every page this Mac keeps, newest
 /// first, under a header per day, with a search field. Return or a
-/// double-click opens the page in a new tab of the front browser window; ⌫
-/// deletes the selected pages. Nothing here leaves the Mac.
+/// double-click opens the page in a new tab of the front browser window
+/// (with ⌘, behind its current tab, as a ⌘-clicked link); ⌫ deletes the
+/// selected pages. Nothing here leaves the Mac.
 final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate,
                                      NSSearchFieldDelegate, NSMenuItemValidation {
     static let shared = HistoryWindowController()
@@ -107,6 +108,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSTab
     private func contextMenu() -> NSMenu {
         let m = NSMenu()
         m.addItem(withTitle: "Open in New Tab", action: #selector(openSelected(_:)), keyEquivalent: "").target = self
+        m.addItem(withTitle: "Open in New Window", action: #selector(openInNewWindow(_:)), keyEquivalent: "").target = self
         m.addItem(withTitle: "Copy Address", action: #selector(copyAddress(_:)), keyEquivalent: "").target = self
         m.addItem(.separator())
         m.addItem(withTitle: "Delete", action: #selector(deleteSelected(_:)), keyEquivalent: "").target = self
@@ -240,7 +242,22 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSTab
     /// In new tabs of the front browser window (a new window if none), the
     /// last one in front, as History ▸ a page does but without replacing
     /// what that window shows.
-    @objc func openSelected(_ sender: Any?) { open(pages(for: sender)) }
+    @objc func openSelected(_ sender: Any?) {
+        // A context-menu item is always "in front"; Return and a double-click follow ⌘ / ⇧⌘.
+        open(pages(for: sender), sender is NSMenuItem ? .newTabs(foreground: true) : Self.disposition(NSApp.currentEvent?.modifierFlags ?? []))
+    }
+
+    /// Open in New Window: one new normal window with the pages, in order.
+    @objc func openInNewWindow(_ sender: Any?) { open(pages(for: sender), .newWindow) }
+
+    /// ⌘ and ⇧⌘ from the event that asked, with Settings' "Switch to new tabs right away".
+    static func disposition(_ flags: NSEvent.ModifierFlags) -> HistoryOpen.Disposition {
+        // Exactly ⌘ or ⇧⌘, as for Return: with ⌥ or ⌃ as well it is a plain open.
+        let flags = flags.intersection([.command, .shift, .option, .control])
+        guard flags == .command || flags == [.command, .shift] else { return .newTabs(foreground: true) }
+        return HistoryOpen.disposition(command: flags.contains(.command), shift: flags.contains(.shift),
+                                switchToNewTabs: BrowserSettings.switchToNewTabs(in: AppSettings.defaults))
+    }
 
     /// A context-menu item acts on its targets; keys act on the selection.
     private func pages(for sender: Any?) -> [HistoryEntry] { sender is NSMenuItem ? targets : selectedEntries }
@@ -248,7 +265,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSTab
     /// Double-click: only the page clicked (never a header or the empty area).
     @objc func openClicked(_ sender: Any?) {
         guard let e = entry(at: table.clickedRow) else { return }
-        open([e])
+        open([e], Self.disposition(NSApp.currentEvent?.modifierFlags ?? []))
     }
 
     private func entry(at row: Int) -> HistoryEntry? {
@@ -264,21 +281,35 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSTab
         return selectedEntries
     }
 
-    private func open(_ entries: [HistoryEntry]) {
-        let urls = entries.compactMap { URL(string: $0.url) }
+    func open(_ entries: [HistoryEntry], _ how: HistoryOpen.Disposition) {
+        let urls = Array(entries.compactMap { URL(string: $0.url) }.prefix(Self.maxOpen))
         guard !urls.isEmpty, let app = NSApp.delegate as? AppDelegate else { return }
-        var w = app.frontBrowserWindow
+        // The front normal window: these pages come from normal windows' history.
+        var w = how == .newWindow ? nil : app.frontNormalWindow
+        var fresh = false
         if w == nil || w?.window?.attachedSheet != nil {
-            let fresh = BrowserWindowController(initialURL: nil)
-            app.show(fresh)
-            w = fresh
+            // Never private: these pages come from normal windows' history.
+            let made = BrowserWindowController(initialURL: nil)
+            app.show(made)
+            w = made
+            fresh = true
         }
         guard let w else { return }
-        for url in urls.prefix(Self.maxOpen) {
-            w.addTab(url: nil)
-            w.open(url, typed: true)
+        let blank = fresh ? w.current : nil
+        switch how {
+        case .newTabs(foreground: false):
+            // Stays up to pick more, as Safari keeps a ⌘-clicked bookmark's
+            // window where it is; unless a `user@` page asks first there.
+            if w.openInBackgroundTabs(urls) { w.window?.makeKeyAndOrderFront(nil) } else { window?.makeKeyAndOrderFront(nil) }
+        case .newTabs(foreground: true), .newWindow:
+            for url in urls {
+                w.addTab(url: nil)
+                w.open(url, typed: true)
+            }
+            w.window?.makeKeyAndOrderFront(nil)
         }
-        w.window?.makeKeyAndOrderFront(nil)
+        // A window made just for these pages keeps no empty start tab.
+        if let blank, w.tabs.count > 1, blank.showsStartPage { w.close(blank, remember: false) }
     }
 
     /// Opening more pages than this at once is almost surely a slip.
@@ -316,13 +347,17 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSTab
     var footerForTest: String { footer.stringValue }
 }
 
-/// Return opens and ⌫ deletes the selected pages.
+/// Return opens (⌘-Return behind) and ⌫ deletes the selected pages.
 final class HistoryTableView: NSTableView {
     weak var owner: HistoryWindowController?
 
     override func keyDown(with event: NSEvent) {
         let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
-        if [36, 76].contains(event.keyCode), mods.isEmpty { owner?.openSelected(nil); return } // Return, Enter
+        // Return, Enter; with ⌘ behind the current tab, ⇧⌘ in front.
+        if [36, 76].contains(event.keyCode), mods.isEmpty || mods == .command || mods == [.command, .shift], let owner {
+            owner.open(owner.selectedEntries, HistoryWindowController.disposition(mods))
+            return
+        }
         if [51, 117].contains(event.keyCode), mods.isEmpty || mods == .command { owner?.deleteSelected(nil); return } // ⌫, ⌦, ⌘⌫
         super.keyDown(with: event)
     }

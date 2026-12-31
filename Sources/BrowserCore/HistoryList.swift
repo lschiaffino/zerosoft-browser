@@ -42,3 +42,30 @@ public enum HistoryList {
     /// What one search found, for the window's footer and VoiceOver.
     public static func countText(_ n: Int) -> String { n == 1 ? "1 page" : "\(n) pages" }
 }
+
+/// How Show All History opens the pages picked with Return or a double-click.
+/// Plain: new tabs of the front window, the last one in front. ⌘: new tabs
+/// behind its current tab, and the History window stays up to pick more; ⇧⌘
+/// brings them forward. "Switch to new tabs right away" swaps ⌘ and ⇧⌘, the
+/// same rule as a ⌘-clicked link (`LinkClick`). ⌥ and ⌃ mean nothing here.
+public enum HistoryOpen {
+    public enum Disposition: Equatable, Sendable {
+        case newTabs(foreground: Bool)
+        case newWindow
+    }
+
+    public static func disposition(command: Bool, shift: Bool, switchToNewTabs: Bool = false) -> Disposition {
+        guard command else { return .newTabs(foreground: true) }
+        return .newTabs(foreground: shift != switchToNewTabs)
+    }
+
+    /// Where the next background tab of one batch is asked to go: right after
+    /// the one before it (where it actually landed: a pinned current tab sends
+    /// the first past the pinned block), else right after the current tab,
+    /// else at the end. So the batch keeps list order.
+    public static func backgroundIndex(previous: Int?, current: Int?, count: Int) -> Int {
+        if let previous, previous >= 0, previous < count { return previous + 1 }
+        guard let current, current >= 0, current < count else { return count }
+        return current + 1
+    }
+}

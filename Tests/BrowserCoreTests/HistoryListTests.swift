@@ -58,4 +58,53 @@ import Testing
         #expect(HistoryList.countText(1) == "1 page")
         #expect(HistoryList.countText(12) == "12 pages")
     }
+
+    @Test func plainOpenIsInFront() {
+        #expect(HistoryOpen.disposition(command: false, shift: false) == .newTabs(foreground: true))
+        // ⇧ alone is still a plain open; the setting is about ⌘ only.
+        #expect(HistoryOpen.disposition(command: false, shift: true) == .newTabs(foreground: true))
+        #expect(HistoryOpen.disposition(command: false, shift: false, switchToNewTabs: true) == .newTabs(foreground: true))
+    }
+
+    @Test func commandOpensBehindAndShiftSwaps() {
+        #expect(HistoryOpen.disposition(command: true, shift: false) == .newTabs(foreground: false))
+        #expect(HistoryOpen.disposition(command: true, shift: true) == .newTabs(foreground: true))
+    }
+
+    @Test func switchToNewTabsSwapsCommandLikeLinks() {
+        #expect(HistoryOpen.disposition(command: true, shift: false, switchToNewTabs: true) == .newTabs(foreground: true))
+        #expect(HistoryOpen.disposition(command: true, shift: true, switchToNewTabs: true) == .newTabs(foreground: false))
+        // Same answer as a ⌘-clicked link for every combination.
+        for cmdShift in [false, true] {
+            for setting in [false, true] {
+                let link = LinkClick.disposition(command: true, shift: cmdShift, control: false, button: 1, switchToNewTabs: setting)
+                #expect(link == .newTab(foreground: HistoryOpen.disposition(command: true, shift: cmdShift, switchToNewTabs: setting) == .newTabs(foreground: true)))
+            }
+        }
+    }
+
+    @Test func backgroundTabsGoAfterTheCurrentOneInOrder() {
+        #expect(HistoryOpen.backgroundIndex(previous: nil, current: 1, count: 4) == 2)
+        #expect(HistoryOpen.backgroundIndex(previous: 2, current: 1, count: 5) == 3)
+        #expect(HistoryOpen.backgroundIndex(previous: nil, current: 3, count: 4) == 4)
+        // The first landed past a pinned block (current pinned at 0, block of 3):
+        // the next follows it, not the current tab.
+        #expect(HistoryOpen.backgroundIndex(previous: 3, current: 0, count: 5) == 4)
+        // Simulated batch through the pinned rule keeps list order.
+        var pinned = [true, true, true, false]
+        var order: [Int] = []
+        var prev: Int?
+        for n in 0..<3 {
+            let at = TabPinning.insertionIndex(requested: HistoryOpen.backgroundIndex(previous: prev, current: 0, count: pinned.count),
+                                               isPinned: false, pinned: pinned)
+            pinned.insert(false, at: at)
+            order.insert(n, at: at - 3 >= 0 ? at - 3 : 0)
+            prev = at
+        }
+        #expect(order.prefix(3) == [0, 1, 2])
+        // No current tab (or a stale index): at the end.
+        #expect(HistoryOpen.backgroundIndex(previous: nil, current: nil, count: 4) == 4)
+        #expect(HistoryOpen.backgroundIndex(previous: nil, current: 9, count: 4) == 4)
+        #expect(HistoryOpen.backgroundIndex(previous: nil, current: -1, count: 0) == 0)
+    }
 }
