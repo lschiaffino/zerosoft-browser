@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-31 | Tab groups (a dictionary per window and one optional id per tab; the rules run once per render over the tab list; a chip view per group, none at launch or in the bench). Against #104: +0.9 / +0.8 MB, startup −3 ms (5-tab runs: +9 ms), within noise, so flat | 80.6 | 206.1 | n/a | 264 (5-tab runs: 281) | 440 |
 | 2026-12-31 | The vertical tab column's top and bottom fade where rows are hidden; a row brought into view keeps a 24 pt margin (the strip's fade, shared: a layer mask only while the column overflows, none with tabs at the top or with 1 or 5 rows). Against #103: +0.4 / +0.6 MB, startup +2 ms, so flat | 79.7 | 205.3 | n/a | 267 (5-tab runs: 272) | 446 |
 | 2026-12-31 | Dragging a tab into another window scrolls that window's strip near its ends; the insertion bar stays drawn at a cut edge (work only during a drag over another window; nothing at launch or on the load path). Against #102: −0.4 / −0.4 MB, startup −2 ms, so flat | 79.3 | 204.7 | n/a | 265 (5-tab runs: 265) | 442 |
 | 2026-12-31 | Tab strip ends fade where tabs are hidden (#102; row added in #103). A layer mask only while the strip overflows (none at 1 or 5 tabs, so nothing measured here changes); keyboard and VoiceOver reveal only on focus. Against #101: −0.8 / −1.8 MB, startup −26 ms (#101 was measured on a loaded machine), so flat | 79.7 | 205.1 | n/a | 267 (5-tab runs: 266) | 455 |

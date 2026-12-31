@@ -99,6 +99,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     private var bookmarksBarHeight: NSLayoutConstraint?
     private var bookmarksBarObserver: NSObjectProtocol?
     let tabStrip = NSStackView()
+    /// This window's tab groups (TabGroupsUI.swift), by id: name and color.
+    var tabGroups: [UUID: SessionSnapshot.GroupEntry] = [:]
+    /// While a tab is dragged: the group it had when the drag began (it
+    /// stays in it only next to that group's tabs).
+    var draggedTabStartGroup: (tab: Tab, group: UUID?)?
+    /// Test aid (--tabgroups-test): the Name This Group sheet while it's up.
+    var askingGroupNameForTest: NSAlert?
     /// Holds the strip across the top and scrolls it sideways when its
     /// tabs, at their minimum width, don't fit (TabStripScroller.swift).
     let tabStripScroll = TabStripScrollView()
@@ -257,9 +264,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             restoreClosedTabs(reopening.closedTabs)
             select(tabs[ClosedWindows.selected(reopening.selected, count: tabs.count)])
         } else if let restoring, !restoring.tabs.isEmpty {
+            // The file's groups (already checked by SessionSnapshot.decode), each a new id.
+            let ids = (restoring.groups ?? []).map { g -> UUID in
+                let id = UUID()
+                tabGroups[id] = g
+                return id
+            }
             for (i, entry) in restoring.tabs.enumerated() {
-                makeTab(selecting: false, restoring: Tab.Closed(index: i, url: URL(string: entry.url), title: entry.title, state: nil,
-                                                                pinned: entry.pinned == true))
+                let tab = makeTab(selecting: false, restoring: Tab.Closed(index: i, url: URL(string: entry.url), title: entry.title, state: nil,
+                                                                          pinned: entry.pinned == true))
+                tab.groupID = entry.group.flatMap { ids.indices.contains($0) ? ids[$0] : nil }
             }
             select(tabs[min(max(0, restoring.selected), tabs.count - 1)])
         } else if let initialHTML { addTab(html: initialHTML) } else { addTab(url: initialURL) }
@@ -268,9 +282,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// This window for the session file.
     func sessionWindow() -> SessionSnapshot.Window {
         let selected = tabs.firstIndex { $0 === current } ?? 0
+        // Groups by first appearance; the snapshot drops any no kept tab uses.
+        var order: [UUID] = []
+        for t in tabs { if let g = t.groupID, tabGroups[g] != nil, !order.contains(g) { order.append(g) } }
         // A POST result reloaded as a GET could repeat an action: not kept.
-        return SessionSnapshot.window(tabs: tabs.map { ($0.showsStartPage || $0.lastNavigationWasPost ? nil : $0.url, $0.title, $0.isPinned) },
-                                      selected: selected)
+        return SessionSnapshot.window(tabs: tabs.map { ($0.showsStartPage || $0.lastNavigationWasPost ? nil : $0.url, $0.title, $0.isPinned,
+                                                        $0.groupID.flatMap { order.firstIndex(of: $0) }) },
+                                      selected: selected, groups: order.compactMap { tabGroups[$0] })
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -526,6 +544,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         wire(tab)
         // Never inside the pinned block (a pinned tab: never after it).
         tabs.insert(tab, at: TabPinning.insertionIndex(requested: index, isPinned: tab.isPinned, pinned: tabs.map(\.isPinned)))
+        // Opened between two tabs of a group (a link from inside it): joins it.
+        joinGroupOnArrival(tab)
         if selecting { select(tab) }
         return tab
     }
@@ -565,6 +585,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         tab.retarget(webViewDelegates)
         wire(tab)
         tabs.insert(tab, at: min(max(index ?? tabs.count, 0), tabs.count))
+        // Its group stays in the window it left; here it joins one only by landing inside it.
+        tab.groupID = nil
+        joinGroupOnArrival(tab)
         // While it moved it was in no window: every speaker recounts it.
         Tab.postAudioChanged()
     }
@@ -684,16 +707,30 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         let dest = TabPinning.destination(togglingPinOf: i, pinned: tabs.map(\.isPinned))
         tabs.remove(at: i)
         tab.isPinned = pinned
+        // A pinned tab is in no group (an unpinned one joins none).
+        tab.groupID = nil
         tabs.insert(tab, at: dest)
         renderTabs()
     }
 
     /// Moves the tab at `from` to `to` (an index in the final order), if
-    /// its range allows it. The tab in front stays in front.
+    /// its range allows it. The tab in front stays in front. Landing
+    /// inside a group joins it; next to its own group it stays in it.
     func moveTab(at from: Int, to: Int) {
         guard let dest = TabReorder.destination(of: from, proposed: to, pinned: tabs.map(\.isPinned)), dest != from else { return }
         tabs = TabReorder.moved(tabs, from: from, to: dest)
+        let tab = tabs[dest]
+        // Mid-drag, the group it started in (passing through another group doesn't keep it there).
+        let own = draggedTabStartGroup?.tab === tab ? draggedTabStartGroup?.group : tab.groupID
+        tab.groupID = TabGroups.groupAfterMove(tabs.map(\.groupID), at: dest, own: own)
         renderTabs()
+    }
+
+    /// Moves a tab without the group rules or a render (the group actions
+    /// set its group themselves). `to`: an index in the final order.
+    func placeTabForGroup(from: Int, to: Int) {
+        guard tabs.indices.contains(from), (0..<tabs.count).contains(to), !tabs[from].isPinned else { return }
+        tabs = TabReorder.moved(tabs, from: from, to: to)
     }
 
     func select(_ tab: Tab) {
@@ -784,7 +821,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     func renderTabs() {
         tabStrip.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        normalizeTabGroups()
         for (i, tab) in tabs.enumerated() {
+            // A group's chip (its name and color) before its first tab.
+            if let g = tab.groupID, let info = tabGroups[g], i == 0 || tabs[i - 1].groupID != g {
+                addGroupChip(g, info)
+            }
             // A pinned tab in the strip is compact: one letter, the full title
             // in its tooltip. A column has room for every title.
             // A collapsed column: one letter for every tab (TabColumnWidth.collapsed).
@@ -836,6 +878,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                 b.imagePosition = .imageLeading
             }
             if tab === liftedTab { b.alphaValue = 0.45 }
+            markGroup(b, tab)
             tabStrip.addArrangedSubview(b)
             if tabAxis == .horizontal {
                 b.widthAnchor.constraint(lessThanOrEqualToConstant: CGFloat(TabStripScroll.maximumWidth)).isActive = true

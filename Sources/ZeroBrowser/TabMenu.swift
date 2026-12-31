@@ -6,6 +6,20 @@ import BrowserCore
 final class TabButton: NSButton {
     weak var tab: Tab?
     weak var controller: BrowserWindowController?
+    /// Its tab group's color: a line under the tab in the strip, a bar at
+    /// the row's left in the column (Chrome's mark for a group's tabs).
+    var groupColor: NSColor? { didSet { needsDisplay = true } }
+    var groupMarkVertical = false
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard let groupColor else { return }
+        groupColor.setFill()
+        let b = bounds
+        let r = groupMarkVertical ? NSRect(x: b.minX + 1, y: b.minY + 4, width: 3, height: b.height - 8)
+                                  : NSRect(x: b.minX + 6, y: isFlipped ? b.maxY - 3 : b.minY + 1, width: b.width - 12, height: 2)
+        NSBezierPath(roundedRect: r, xRadius: 1, yRadius: 1).fill()
+    }
 
     override func menu(for event: NSEvent) -> NSMenu? {
         guard let tab, let controller else { return nil }
@@ -60,6 +74,8 @@ extension BrowserWindowController {
         let origin = down.locationInWindow
         var dragging = false, cancelled = false, moved = false, outside = false, released = false
         var lastPointer = origin
+        draggedTabStartGroup = (tab, tab.groupID)
+        defer { draggedTabStartGroup = nil }
         var target: BrowserWindowController?
         func setTarget(_ t: BrowserWindowController?, at screen: NSPoint) {
             if t !== target { target?.showDropMarker(nil) }
@@ -314,6 +330,7 @@ extension BrowserWindowController {
         add("Duplicate Tab", #selector(tabMenuDuplicate(_:)))
         add(tab.audio.menuTitle, #selector(tabMenuToggleMute(_:)))
         add(tab.isPinned ? "Unpin Tab" : "Pin Tab", #selector(tabMenuTogglePin(_:)))
+        addGroupItems(to: menu, for: tab)
         add("Move Tab to New Window", #selector(tabMenuMoveToNewWindow(_:)), enabled: canMoveToNewWindow(tab))
         // Move Tab to Window ▸ each other window it can go into (as in Chrome);
         // greyed out when there is none.
