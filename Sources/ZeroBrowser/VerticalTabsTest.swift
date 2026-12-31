@@ -83,6 +83,18 @@ final class VerticalTabsTest {
         }
         check(controller.tabAxis == .horizontal && controller.tabColumn.isHidden && controller.tabStrip.superview === controller.tabRow,
               "tabs start across the top")
+        // Regression (#95): a window opened with tabs at the top had no left
+        // edge for the page, which could lay out 0 pt wide (clicks fell on nothing).
+        for wc in [controller, BrowserWindowController(initialURL: url(44))] {
+            wc.window?.contentView?.layoutSubtreeIfNeeded()
+            let page = wc.webContainer.convert(wc.webContainer.bounds, to: nil)
+            let wv = wc.current?.webView
+            let wvFrame = wv.map { $0.convert($0.bounds, to: nil) } ?? .zero
+            check(page.minX == 0 && page.width > 300 && wvFrame.width > 300
+                  && !wc.horizontalOnly.isEmpty && wc.horizontalOnly.allSatisfy(\.isActive) && !wc.verticalOnly.contains(where: \.isActive),
+                  "with the tabs at the top the page starts at the window's left edge and has its width (page \(page), web view \(wvFrame))")
+            if wc !== controller { wc.tabs.forEach { wc.close($0, remember: false) } }
+        }
         let startWidth = controller.window?.frame.width ?? 0
         check(startWidth <= 1280, "30 tabs across the top don't widen the window (\(startWidth))")
         defer {

@@ -439,6 +439,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             findBar.leadingAnchor.constraint(equalTo: tabColumn.trailingAnchor),
             split.leadingAnchor.constraint(equalTo: tabColumn.trailingAnchor),
         ]
+        // A window starts with its tabs at the top (`tabAxis`); syncTabLayout
+        // below swaps the sets only if the tabs go to the side. Without this
+        // the page had no left edge and could lay out 0 pt wide (#95).
+        NSLayoutConstraint.activate(horizontalOnly)
         NSLayoutConstraint.activate([
             tabRow.topAnchor.constraint(equalTo: content.topAnchor, constant: 4),
             tabRow.leadingAnchor.constraint(equalTo: content.leadingAnchor),
