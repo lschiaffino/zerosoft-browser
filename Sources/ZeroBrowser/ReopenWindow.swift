@@ -89,6 +89,14 @@ extension AppDelegate: NSMenuItemValidation {
         return ordered.first { w in live.contains { $0 === w } } ?? live.last
     }
 
+    /// The browser window nearest the front that isn't private (Show All
+    /// History opens normal history there, never in a private window).
+    var frontNormalWindow: BrowserWindowController? {
+        let live = windows.filter { $0.window?.isVisible == true && !$0.tabs.isEmpty && !$0.isPrivate }
+        let ordered = NSApp.orderedWindows.compactMap { $0.windowController as? BrowserWindowController }
+        return ordered.first { w in live.contains { $0 === w } } ?? live.last
+    }
+
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(reopenClosedWindow(_:)) { return !closedWindows.isEmpty }
         if item.action == #selector(reopenClosedTab(_:)) {

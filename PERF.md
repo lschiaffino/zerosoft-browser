@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-31 | Show All History: ⌘-Return opens behind, Open in New Window (work only when pages are opened from the History window; nothing at launch or on the load path). Against #91: −0.5 / −0.4 MB, startup +17 ms (5-tab runs: 277; nothing on the startup path changed), so flat | 79.1 | 205.3 | n/a | 288 (5-tab runs: 277) | 493 |
 | 2026-12-31 | Show All History (⌘Y): nothing until the window opens; then one sort of the kept pages per search keystroke and at most one live rebuild per 0.25 s (a history change now posts a notification; nothing else listens). ⌫ on N pages is one pass and one save. Against main in the same session (79.7 / 205.8 MB, startup 274): −0.1 / −0.1 MB, startup −3 ms, so flat | 79.6 | 205.7 | n/a | 271 (5-tab runs: 273) | 488 |
 | 2026-12-31 | History ▸ Recently Closed (filled only when the submenu opens or AppKit asks, ≤ 15 items; nothing at launch or per load). Against main in the same session (79.7 / 205.8 MB, startup 274, first load 511): +0.1 / +0.7 MB, startup +9 ms, first load +25 ms (machine loaded by two other gauntlets), so flat | 79.8 | 206.5 | n/a | 283 (5-tab runs: 282) | 536 |
 | 2026-12-31 | ⇧⌘T from Settings or About (menu validation only): flat | 80.1 | 205.5 | n/a | 264 (5-tab runs: 262) | 478 |
