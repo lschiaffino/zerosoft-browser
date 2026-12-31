@@ -348,8 +348,9 @@ extension BrowserWindowController {
     func revealCurrentTab() {
         guard tabAxis == .vertical else { return revealCurrentTabInStrip() }
         guard let b = tabButtons.first(where: { ($0 as? TabButton)?.tab === current }) else { return }
+        // Not laid out yet: tried again at the next change.
+        guard revealInColumn(b) else { return }
         revealedTab = current
-        revealInColumn(b)
     }
 
     /// While a tab is dragged near the top or bottom edge of a long

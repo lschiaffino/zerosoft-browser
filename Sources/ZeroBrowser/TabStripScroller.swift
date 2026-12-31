@@ -194,7 +194,9 @@ extension BrowserWindowController {
     func revealInColumn(_ b: NSView) -> Bool {
         let s = tabColumnScroll
         guard b.isDescendant(of: tabColumnDoc) else { return false }
-        tabColumnDoc.layoutSubtreeIfNeeded()
+        // The column, not just its list: the list's height (a row just
+        // added) is set from above.
+        tabColumn.layoutSubtreeIfNeeded()
         guard s.columnVisibleHeight > 0 else { return false }
         let r = b.convert(b.bounds, to: tabColumnDoc)
         let o = CGFloat(TabStripScroll.originToReveal(tabMinX: Double(r.minY), tabMaxX: Double(r.maxY), origin: Double(s.columnOrigin),

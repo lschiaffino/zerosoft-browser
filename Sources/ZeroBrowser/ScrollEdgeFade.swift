@@ -23,6 +23,9 @@ final class ScrollEdgeFade {
     /// `origin`: how far the list is scrolled from its start.
     func update(_ view: NSView, origin: CGFloat, visible: CGFloat, content: CGFloat) {
         let s = TabStripScroll.fadeStops(origin: Double(origin), visibleWidth: Double(visible), contentWidth: Double(content))
+        // Scrolling mid-list gives the same stops every event: nothing to redo.
+        if let s, let old = stops, view.layer?.mask === mask, mask.frame == view.bounds,
+           s.elementsEqual(old, by: { $0.location == $1.location && $0.opacity == $1.opacity }) { return }
         stops = s
         CATransaction.begin()
         CATransaction.setDisableActions(true)
