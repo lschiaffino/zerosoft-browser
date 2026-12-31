@@ -233,6 +233,22 @@ final class ClosedWindowTest {
                 newest?.window?.close()
                 after(0.3) { [self] in
                     check(stack == 1, "setup: it is waiting again")
+                    // ⇧⌘T with Settings in front reaches the app delegate, which hands it to the front browser window.
+                    let item = NSMenuItem(title: "Reopen Closed Tab", action: #selector(BrowserWindowController.reopenClosedTab(_:)), keyEquivalent: "T")
+                    check(app.validateMenuItem(item) && item.title == "Reopen Closed Window",
+                          "with no browser window in front, ⇧⌘T still offers the closed window (\(item.title))")
+                    if let win = controller.window {
+                        let alert = NSAlert()
+                        alert.messageText = "Sheet"
+                        alert.beginSheetModal(for: win)
+                        let blocked = NSMenuItem(title: "Reopen Closed Tab", action: #selector(BrowserWindowController.reopenClosedTab(_:)), keyEquivalent: "T")
+                        check(win.attachedSheet != nil && !app.validateMenuItem(blocked), "with a sheet on the front window, ⇧⌘T stays greyed out")
+                        win.endSheet(alert.window)
+                    }
+                    app.reopenClosedTab(nil)
+                    check(stack == 0 && newest !== controller, "and brings it back")
+                    newest?.window?.close()
+                    check(stack == 1, "setup: closed again")
                     controller.window?.makeKeyAndOrderFront(nil)
                     if controller.tabSearch?.isShown != true { controller.searchTabs(nil) }
                     let listed = controller.tabSearch?.rowsForTest ?? []

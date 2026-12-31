@@ -70,8 +70,32 @@ extension AppDelegate: NSMenuItemValidation {
         NotificationCenter.default.post(name: .browserTabsChanged, object: self)
     }
 
+    /// ⇧⌘T with no browser window in front (Settings, the About panel):
+    /// it reaches here, not a window. The frontmost browser window decides,
+    /// as if it were in front; with none, the last closed window comes back.
+    @objc func reopenClosedTab(_ sender: Any?) {
+        if let w = frontBrowserWindow {
+            // A sheet on it (print, a page dialog): nothing opens behind it.
+            guard w.window?.attachedSheet == nil else { NSSound.beep(); return }
+            w.reopenClosedTab(sender)
+        } else { reopenClosedWindow(sender) }
+    }
+
+    /// The browser window nearest the front (NSApp.orderedWindows is front to
+    /// back), never one that is closing (no tabs left, still in `windows` for a turn).
+    var frontBrowserWindow: BrowserWindowController? {
+        let live = windows.filter { $0.window?.isVisible == true && !$0.tabs.isEmpty }
+        let ordered = NSApp.orderedWindows.compactMap { $0.windowController as? BrowserWindowController }
+        return ordered.first { w in live.contains { $0 === w } } ?? live.last
+    }
+
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(reopenClosedWindow(_:)) { return !closedWindows.isEmpty }
+        if item.action == #selector(reopenClosedTab(_:)) {
+            if let w = frontBrowserWindow { return w.window?.attachedSheet == nil && w.validateMenuItem(item) }
+            item.title = "Reopen Closed Window"
+            return !closedWindows.isEmpty
+        }
         return true
     }
 }
