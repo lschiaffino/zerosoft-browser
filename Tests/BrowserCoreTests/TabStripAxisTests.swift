@@ -99,4 +99,29 @@ import Testing
         #expect(TabColumnWidth.dragged(from: 220, dx: -500) == TabColumnWidth.minimum)
         #expect(TabColumnWidth.dragged(from: 380, dx: 100) == TabColumnWidth.maximum)
     }
+
+    @Test func draggingNarrowSnapsShutAndKeepsTheWidthToReopenAt() {
+        // A bit narrower than the minimum: stops at the minimum, still open.
+        #expect(TabColumnWidth.dragged(from: 220, startCollapsed: false, dx: -80) == (160, false))
+        // Past the snap point: collapsed, the old width kept.
+        let shut = TabColumnWidth.dragged(from: 260, startCollapsed: false, dx: -200)
+        #expect(shut.collapsed && shut.width == 260)
+        #expect(TabColumnWidth.shown(width: shut.width, collapsed: true) == TabColumnWidth.collapsed)
+        // From collapsed: a small move stays shut, a real drag opens it.
+        #expect(TabColumnWidth.dragged(from: 260, startCollapsed: true, dx: 30) == (260, true))
+        #expect(TabColumnWidth.dragged(from: 260, startCollapsed: true, dx: 70) == (160, false))
+        #expect(TabColumnWidth.dragged(from: 260, startCollapsed: true, dx: 200) == (252, false))
+        #expect(TabColumnWidth.dragged(from: 260, startCollapsed: true, dx: 900) == (TabColumnWidth.maximum, false))
+        #expect(TabColumnWidth.dragged(from: 260, startCollapsed: false, dx: .nan) == (260, false))
+        #expect(TabColumnWidth.shown(width: 9_999, collapsed: false) == TabColumnWidth.maximum)
+        #expect(TabColumnWidth.collapsed < TabColumnWidth.collapseBelow && TabColumnWidth.collapseBelow < TabColumnWidth.minimum)
+    }
+
+    @Test func aCollapsedColumnShowsLetters() {
+        #expect(TabStripAxis.vertical.label(title: "Mail", host: "mail.example", pinned: false, compact: true) == "M")
+        #expect(TabStripAxis.vertical.label(title: "", host: "www.wikipedia.org", pinned: true, compact: true) == "W")
+        #expect(TabStripAxis.vertical.label(title: "Mail", host: nil, pinned: false) == "Mail")
+        #expect(TabStripAxis.horizontal.label(title: "Mail", host: nil, pinned: false, compact: true) == "Mail",
+                "the top strip ignores the column's state")
+    }
 }

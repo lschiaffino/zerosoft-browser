@@ -442,7 +442,11 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   list scrolls at its edges), sideways off the column to tear it off, into
   another window's column or strip. Drag the column's right edge to make it
   wider or narrower (160 to 400 pt; double-click for the standard 220), and
-  every window follows. One setting for all windows, off by default. Across the top, many tabs now squeeze instead of widening the
+  every window follows. View → Collapse Tab Column (⌃⌘S, the sidebar button
+  at the column's foot, or drag the edge below 110 pt) shrinks it to 52 pt
+  with one letter per tab: the title is in the tooltip and VoiceOver label,
+  camera and audio marks stay, and Expand Tab Column (or a drag right) opens
+  it at the width it had. One setting for all windows, off by default. Across the top, many tabs now squeeze instead of widening the
   window.
 - Page zoom: ⌘+ (or ⌘=), ⌘−, ⌘0 and View → Zoom In / Zoom Out / Actual
   Size, in Chrome's steps from 50% to 300%. The zoom is remembered per site

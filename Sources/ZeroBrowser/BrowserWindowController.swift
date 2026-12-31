@@ -117,6 +117,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     var tabWidthObserver: NSObjectProtocol?
     var tabColumnWidthConstraint: NSLayoutConstraint?
     let tabColumnHandle = TabColumnResizeHandle()
+    /// Collapsed to letters (View ▸ Collapse Tab Column): how the rows and
+    /// the column's foot are drawn now.
+    var tabColumnCompact = false
+    let tabColumnFoot = NSStackView()
+    let tabColumnNewTab = NSButton()
+    let tabColumnCollapseButton = NSButton()
+    var tabColumnFootHeight: NSLayoutConstraint?
+    var tabColumnBadgeFull: NSAttributedString?
     /// The tab the column last scrolled to.
     weak var revealedTab: Tab?
     let webContainer = NSView()
@@ -369,6 +377,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         privateBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
         privateBadge.isHidden = !isPrivate
         tabColumnPrivateBadge.attributedStringValue = badge
+        tabColumnBadgeFull = badge
         tabColumnPrivateBadge.toolTip = privateBadge.toolTip
         tabColumnPrivateBadge.setAccessibilityLabel("Private window")
         tabColumnPrivateBadge.isHidden = !isPrivate
@@ -418,7 +427,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         let barTop = toolbar.topAnchor.constraint(equalTo: tabRow.bottomAnchor, constant: 6)
         tabRowHeight = rowHeight
         toolbarTop = barTop
-        let columnWidth = tabColumn.widthAnchor.constraint(equalToConstant: CGFloat(VerticalTabsSetting.width))
+        let columnWidth = tabColumn.widthAnchor.constraint(equalToConstant: CGFloat(VerticalTabsSetting.shownWidth))
         tabColumnWidthConstraint = columnWidth
         // The page and the find bar start at the window's left edge, or
         // right of the tab column.
@@ -463,7 +472,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             self?.syncTabLayout()
         }
         tabWidthObserver = NotificationCenter.default.addObserver(forName: VerticalTabsSetting.widthDidChange, object: nil, queue: .main) { [weak self] _ in
-            self?.setTabColumnWidth(CGFloat(VerticalTabsSetting.width))
+            self?.setTabColumnWidth(CGFloat(VerticalTabsSetting.shownWidth), collapsed: VerticalTabsSetting.isCollapsed)
         }
         syncTabLayout()
     }
@@ -762,7 +771,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         for (i, tab) in tabs.enumerated() {
             // A pinned tab in the strip is compact: one letter, the full title
             // in its tooltip. A column has room for every title.
-            let label = tabAxis.label(title: tab.displayTitle, host: tab.url?.host, pinned: tab.isPinned)
+            // A collapsed column: one letter for every tab (TabColumnWidth.collapsed).
+            let compact = tabAxis == .vertical && tabColumnCompact
+            let label = tabAxis.label(title: tab.displayTitle, host: tab.url?.host, pinned: tab.isPinned, compact: compact)
             let b = TabButton(title: label, target: self, action: #selector(tabClicked(_:)))
             b.tab = tab
             b.controller = self
@@ -784,6 +795,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                 }
             } else if tabAxis == .vertical {
                 b.toolTip = tab.displayTitle + (b.toolTip.map { "\n" + $0 } ?? "")
+                // VoiceOver reads the title, not the letter.
+                if compact { b.setAccessibilityLabel(tab.displayTitle) }
             }
             if tab.isSuspended {
                 // Dimmed title: the tab sleeps and reloads when clicked.
@@ -793,7 +806,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             }
             Self.markCapture(b, status: tab.captureStatus)
             Self.markAudio(b, audio: tab.audio)
-            if tabAxis == .vertical, tab.isPinned, b.image == nil {
+            // Collapsed, a camera or audio mark takes the letter's place: in
+            // ~30 pt both would clip, and the mark must always show.
+            if compact, b.image != nil { b.imagePosition = .imageOnly }
+            if tabAxis == .vertical, tab.isPinned, b.image == nil, !compact {
                 // A column row says it's pinned with a pin (a capture or audio mark comes first).
                 b.image = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: nil)?
                     .withSymbolConfiguration(.init(pointSize: 9, weight: .semibold))
@@ -809,7 +825,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                 b.setContentCompressionResistancePriority(Self.tabWidthPriority, for: .horizontal)
             } else {
                 // Full-width rows, title from the left, as in Chrome's and Edge's side tabs.
-                b.alignment = .left
+                b.alignment = compact ? .center : .left
                 b.widthAnchor.constraint(equalTo: tabStrip.widthAnchor).isActive = true
                 b.heightAnchor.constraint(equalToConstant: Self.tabRowHeightInColumn).isActive = true
             }

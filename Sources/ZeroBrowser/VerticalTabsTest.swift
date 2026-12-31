@@ -241,7 +241,7 @@ final class VerticalTabsTest {
         VerticalTabsSetting.width = 300 // the screenshot shows a widened column
         if let t2 = tab(2) { controller.select(t2) }
         after(1.0) { [self] in
-            shoot("-vertical") { [self] in backToTop() }
+            shoot("-vertical") { [self] in collapsing() }
         }
     }
 
@@ -273,7 +273,7 @@ final class VerticalTabsTest {
         check(abs(col.width - (std + 60)) < 0.5 && abs(page.minX - col.maxX) < 0.5 && VerticalTabsSetting.width == Double(std + 60),
               "dragging the edge 60 pt right widens the column, the page follows (\(col.width), page at \(page.minX))")
         if let b = controller.tabButtons.first { check(rect(b).width > std + 20, "the rows widen with it (\(rect(b).width))") }
-        dragEdge(-500)
+        dragEdge(-140) // to 140 pt: above the snap point, held at the minimum
         check(abs(rect(controller.tabColumn).width - CGFloat(TabColumnWidth.minimum)) < 0.5, "never narrower than \(Int(TabColumnWidth.minimum)) pt")
         dragEdge(900)
         check(abs(rect(controller.tabColumn).width - CGFloat(TabColumnWidth.maximum)) < 0.5, "never wider than \(Int(TabColumnWidth.maximum)) pt")
@@ -293,6 +293,134 @@ final class VerticalTabsTest {
         w3.tabs.forEach { w3.close($0, remember: false) }
         check(UserDefaults.standard.object(forKey: VerticalTabsSetting.widthKey).map { "\($0)" } == realWidth,
               "a test session never writes the real width")
+    }
+
+    /// View ▸ Collapse Tab Column (⌃⌘S), the foot's button, and a drag past
+    /// the snap point: one letter per tab, the page gets the room.
+    private func collapsing() {
+        let realCollapsed = UserDefaults.standard.object(forKey: VerticalTabsSetting.collapsedKey).map { "\($0)" }
+        guard let item = menuItem(#selector(BrowserWindowController.toggleTabColumnCollapsed(_:))), let action = item.action else {
+            check(false, "View ▸ Collapse Tab Column"); return
+        }
+        _ = controller.validateMenuItem(item)
+        check(item.title == "Collapse Tab Column" && item.menu?.title == "View" && item.keyEquivalent == "s"
+              && item.keyEquivalentModifierMask == [.command, .control], "View ▸ Collapse Tab Column, ⌃⌘S")
+        if let ctx = contextItem(controller.tabColumn.menu) {
+            check(controller.validateMenuItem(ctx) && !ctx.isHidden, "the column's right-click menu has Collapse Tab Column")
+        } else { check(false, "the column's right-click menu has Collapse Tab Column") }
+        VerticalTabsSetting.width = 300
+        NSApp.sendAction(action, to: controller, from: item)
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        _ = controller.validateMenuItem(item)
+        let col = rect(controller.tabColumn), page = rect(controller.webContainer)
+        check(VerticalTabsSetting.isCollapsed && abs(col.width - CGFloat(TabColumnWidth.collapsed)) < 0.5 && abs(page.minX - col.maxX) < 0.5,
+              "collapsed: the column is \(Int(TabColumnWidth.collapsed)) pt, the page starts right of it (\(col.width), \(page.minX))")
+        check(item.title == "Expand Tab Column", "the item now says Expand Tab Column")
+        if let t1 = tab(1), let b = button(t1) {
+            check(b.title == TabPinning.label(title: t1.displayTitle, host: t1.url?.host) && b.title.count == 1 && b.alignment == .center && b.accessibilityLabel() == t1.displayTitle,
+                  "a row is one letter, its VoiceOver label the full title (\(b.title))")
+            check(b.toolTip?.hasPrefix(t1.displayTitle) == true, "its tooltip gives the title")
+        }
+        if let t5 = tab(5), let b = button(t5) {
+            check(b.title.count == 1 && b.accessibilityLabel()?.hasSuffix(", pinned") == true, "the pinned tab too, still said pinned")
+        }
+        let rows = controller.tabButtons.map(rect)
+        check(rows.allSatisfy { $0.width <= CGFloat(TabColumnWidth.collapsed) }, "every row fits the collapsed column")
+        check(controller.tabColumnNewTab.imagePosition == .imageOnly && controller.tabColumnFoot.orientation == .vertical
+              && rect(controller.tabColumnNewTab).maxX <= col.maxX + 0.5 && rect(controller.tabColumnCollapseButton).maxX <= col.maxX + 0.5,
+              "the foot is icons, stacked, inside the column")
+        let w4 = BrowserWindowController(initialURL: url(42))
+        w4.window?.contentView?.layoutSubtreeIfNeeded()
+        check(abs(w4.tabColumn.frame.width - CGFloat(TabColumnWidth.collapsed)) < 0.5 && w4.tabColumnCompact, "a new window opens collapsed too")
+        w4.tabs.forEach { w4.close($0, remember: false) }
+        privateFoot()
+        shootCollapsed { [self] in collapsing2(item: item, action: action, realCollapsed: realCollapsed) }
+    }
+
+    /// A private window's foot (New Tab, the Private badge, the fold
+    /// button): at the minimum width the button is whole, collapsed the
+    /// three icons are stacked inside the foot, none overlapping.
+    private func privateFoot() {
+        let wasCollapsed = VerticalTabsSetting.isCollapsed, wasWidth = VerticalTabsSetting.width
+        VerticalTabsSetting.setColumn(width: TabColumnWidth.minimum, collapsed: false)
+        let p = BrowserWindowController(initialURL: url(43), mode: .private)
+        p.window?.contentView?.layoutSubtreeIfNeeded()
+        func r(_ v: NSView) -> NSRect { v.convert(v.bounds, to: nil) }
+        let col = r(p.tabColumn), fold = r(p.tabColumnCollapseButton), badge = r(p.tabColumnPrivateBadge)
+        check(!p.tabColumnPrivateBadge.isHidden && fold.width >= p.tabColumnCollapseButton.intrinsicContentSize.width - 0.5
+              && fold.maxX <= col.maxX + 0.5 && badge.maxX <= fold.minX + 0.5,
+              "a private window at \(Int(TabColumnWidth.minimum)) pt: badge and fold button whole, inside the column (fold \(fold), badge \(badge))")
+        VerticalTabsSetting.isCollapsed = true
+        p.window?.contentView?.layoutSubtreeIfNeeded()
+        let foot = r(p.tabColumnFoot)
+        let items = [p.tabColumnNewTab, p.tabColumnPrivateBadge, p.tabColumnCollapseButton].map(r)
+        let inside = items.allSatisfy { foot.insetBy(dx: -3, dy: -3).contains($0) /* a button's frame runs past its alignment rect */ }
+        let apart = zip(items, items.dropFirst()).allSatisfy { !$0.intersects($1) }
+        check(inside && apart && p.tabColumnPrivateBadge.attributedStringValue.length == 1,
+              "collapsed, the private foot is three icons, stacked, apart, inside the foot (\(items), foot \(foot))")
+        p.tabs.forEach { p.close($0, remember: false) }
+        VerticalTabsSetting.setColumn(width: wasWidth, collapsed: wasCollapsed)
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+    }
+
+    private func contextItem(_ m: NSMenu?) -> NSMenuItem? {
+        m?.items.first { $0.action == #selector(BrowserWindowController.toggleTabColumnCollapsed(_:)) }
+    }
+
+    private func shootCollapsed(then: @escaping () -> Void) { after(0.6) { [self] in shoot("-collapsed", then: then) } }
+
+    private func collapsing2(item: NSMenuItem, action: Selector, realCollapsed: String?) {
+        // The foot's button opens it, at the width it had.
+        controller.tabColumnCollapseButton.performClick(nil)
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        check(!VerticalTabsSetting.isCollapsed && abs(rect(controller.tabColumn).width - 300) < 0.5, "the foot's button expands it to the width it had (\(rect(controller.tabColumn).width))")
+        if let t1 = tab(1), let b = button(t1) { check(b.title == t1.displayTitle && b.alignment == .left, "titles are back") }
+        // A drag past the snap point shuts it; a drag right opens it.
+        dragEdge(CGFloat(TabColumnWidth.collapseBelow) - 300 - 10)
+        check(VerticalTabsSetting.isCollapsed && abs(rect(controller.tabColumn).width - CGFloat(TabColumnWidth.collapsed)) < 0.5
+              && VerticalTabsSetting.width == 300, "dragging the edge past \(Int(TabColumnWidth.collapseBelow)) pt snaps it shut, the width kept")
+        dragEdge(20)
+        check(VerticalTabsSetting.isCollapsed, "a small drag right leaves it shut")
+        dragEdge(150)
+        check(!VerticalTabsSetting.isCollapsed && abs(rect(controller.tabColumn).width - CGFloat(TabColumnWidth.collapsed + 150)) < 0.5,
+              "a real drag right opens it where the pointer is (\(rect(controller.tabColumn).width))")
+        // VoiceOver: one decrement below the minimum shuts it, one increment opens it.
+        VerticalTabsSetting.width = TabColumnWidth.minimum
+        _ = controller.tabColumnHandle.accessibilityPerformDecrement()
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        check(VerticalTabsSetting.isCollapsed && controller.tabColumnHandle.accessibilityValue() as? Int == Int(TabColumnWidth.collapsed),
+              "VoiceOver's decrement at the minimum collapses it")
+        _ = controller.tabColumnHandle.accessibilityPerformIncrement()
+        check(!VerticalTabsSetting.isCollapsed, "and increment expands it")
+        // Collapsed, back to the top and then to the side again: still collapsed.
+        NSApp.sendAction(action, to: controller, from: item)
+        VerticalTabsSetting.isOn = false
+        check(!controller.validateMenuItem(item) && controller.tabStrip.superview === controller.tabRow
+              && controller.tabButtons.compactMap { $0 as? TabButton }.contains { $0.title.count > 2 },
+              "with the tabs at the top the item is off and the strip shows titles")
+        if let ctx = contextItem(controller.tabRow?.menu) {
+            _ = controller.validateMenuItem(ctx)
+            check(ctx.isHidden, "the strip's right-click menu leaves Collapse Tab Column out")
+        } else { check(false, "the strip's right-click menu leaves Collapse Tab Column out") }
+        VerticalTabsSetting.isOn = true
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        check(abs(rect(controller.tabColumn).width - CGFloat(TabColumnWidth.collapsed)) < 0.5 && controller.tabColumnCompact,
+              "back on the side it is still collapsed")
+        // Expanded while the tabs are at the top: the column opens when they come back.
+        VerticalTabsSetting.isOn = false
+        VerticalTabsSetting.isCollapsed = false
+        VerticalTabsSetting.isOn = true
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        check(!controller.tabColumnCompact && abs(rect(controller.tabColumn).width - CGFloat(VerticalTabsSetting.width)) < 0.5
+              && controller.tabButtons.compactMap { $0 as? TabButton }.allSatisfy { $0.alignment == .left },
+              "expanded while at the top: back on the side it is open, with titles")
+        // Double-click: standard width, open.
+        dragEdge(0, doubleClick: true)
+        check(!VerticalTabsSetting.isCollapsed && abs(rect(controller.tabColumn).width - BrowserWindowController.tabColumnWidth) < 0.5,
+              "a double-click on the edge opens it at the standard width")
+        check(UserDefaults.standard.object(forKey: VerticalTabsSetting.collapsedKey).map { "\($0)" } == realCollapsed,
+              "a test session never writes the real collapsed setting")
+        backToTop()
     }
 
     private func backToTop() {

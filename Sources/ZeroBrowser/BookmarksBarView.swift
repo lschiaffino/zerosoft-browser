@@ -187,6 +187,12 @@ extension BrowserWindowController: NSMenuItemValidation {
             item.title = BookmarksBarSetting.isShown ? "Hide Bookmarks Bar" : "Show Bookmarks Bar"
         }
         if item.action == #selector(toggleVerticalTabs(_:)) { item.title = Self.verticalTabsMenuTitle() }
+        if item.action == #selector(toggleTabColumnCollapsed(_:)) {
+            item.title = Self.collapseTabColumnMenuTitle()
+            // The right-click menu beside top tabs (no shortcut there) leaves it out.
+            item.isHidden = !VerticalTabsSetting.isOn && item.keyEquivalent.isEmpty
+            return VerticalTabsSetting.isOn
+        }
         if item.action == #selector(chooseReaderAppearance(_:)) { return validateReaderAppearance(item) }
         if item.action == #selector(toggleReader(_:)) {
             item.title = isReaderShown ? "Hide Reader" : "Show Reader"
