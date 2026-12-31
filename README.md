@@ -440,8 +440,9 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   Everything a tab does works the same there: its menu, pinned tabs first
   (with a pin), sleeping tabs dimmed, dragging up and down to reorder (the
   list scrolls at its edges), sideways off the column to tear it off, into
-  another window's column or strip. One setting for all windows, off by
-  default. Across the top, many tabs now squeeze instead of widening the
+  another window's column or strip. Drag the column's right edge to make it
+  wider or narrower (160 to 400 pt; double-click for the standard 220), and
+  every window follows. One setting for all windows, off by default. Across the top, many tabs now squeeze instead of widening the
   window.
 - Page zoom: ⌘+ (or ⌘=), ⌘−, ⌘0 and View → Zoom In / Zoom Out / Actual
   Size, in Chrome's steps from 50% to 300%. The zoom is remembered per site

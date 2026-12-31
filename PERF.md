@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-31 | Resizable tab column (one more 5 pt view per window and one defaults read at window creation; nothing on the load path). Against #96: −0.9 / 0.0 MB, startup +1 ms, so flat | 73.6 | 200.1 | n/a | 265 (5-tab runs: 274) | 439 |
 | 2026-12-31 | Search Tabs tells VoiceOver its count (one count of the rows and one announcement 0.4 s after typing pauses; one rebuild per keystroke instead of two). Against #95: +0.5 / −0.4 MB, startup +2 ms, so flat | 74.5 | 200.1 | n/a | 264 (5-tab runs: 265) | 436 |
 | 2026-12-31 | Show Tabs Vertically (off by default; the column is built once per window, hidden; nothing on the load path). Strip tabs now give way to the window (compression 400): before, 30 tabs pushed a window to 5,397 pt wide. Against #94: −6.1 / −5.2 MB, startup −9 ms (a quieter machine; nothing per tab changed), so flat | 74.0 | 200.5 | n/a | 262 (5-tab runs: 265) | 434 |
 | 2026-12-31 | VoiceOver hears the History search's count (one count of the listed rows per search change, one announcement 0.4 s after typing pauses; the field's action skips a search already done). A first bench right after the e2e suites read startup 298 ms; a rerun read 271. Against #93: +0.5 / −0.6 MB, startup +2 ms, so flat | 80.1 | 205.7 | n/a | 271 (5-tab runs: 271) | 488 |

@@ -20,6 +20,82 @@ enum VerticalTabsSetting {
             NotificationCenter.default.post(name: didChange, object: nil)
         }
     }
+
+    /// The column's width, dragged by its edge (`TabColumnWidth`). Every
+    /// window follows; posted as `widthDidChange` once a drag ends.
+    static let widthDidChange = Notification.Name("ZeroTabColumnWidthDidChange")
+    static let widthKey = "TabColumnWidth"
+    private static var widthMemory: Double?
+
+    static var width: Double {
+        get {
+            if let widthMemory { return widthMemory }
+            // A number only (a hand-written Boolean would bridge to 1 pt).
+            guard persists, let n = UserDefaults.standard.object(forKey: widthKey) as? NSNumber,
+                  CFGetTypeID(n) != CFBooleanGetTypeID() else { return TabColumnWidth.standard }
+            return TabColumnWidth.clamped(n.doubleValue)
+        }
+        set {
+            let w = TabColumnWidth.clamped(newValue)
+            widthMemory = w
+            if persists { UserDefaults.standard.set(w, forKey: widthKey) }
+            NotificationCenter.default.post(name: widthDidChange, object: nil)
+        }
+    }
+}
+
+/// The column's right edge: drag it to make the tabs wider or narrower
+/// (the page follows live), double-click it for the standard width.
+final class TabColumnResizeHandle: NSView {
+    weak var controller: BrowserWindowController?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.splitter)
+        setAccessibilityLabel("Tab column width")
+        toolTip = "Drag to resize the tabs. Double-click for the standard width."
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeLeftRight) }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let controller, let window else { return }
+        if event.clickCount == 2 { VerticalTabsSetting.width = TabColumnWidth.standard; return }
+        let startX = event.locationInWindow.x
+        let start = Double(controller.tabColumnWidthConstraint?.constant ?? CGFloat(TabColumnWidth.standard))
+        var moved = false
+        // The page under the pointer would show its own cursor mid-drag.
+        NSCursor.resizeLeftRight.push()
+        defer { NSCursor.pop() }
+        while window.isVisible, window.attachedSheet == nil {
+            guard let e = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: Date(timeIntervalSinceNow: 0.1),
+                                           inMode: .eventTracking, dequeue: true) else {
+                if NSEvent.pressedMouseButtons & 1 == 0 { break }
+                continue
+            }
+            let w = TabColumnWidth.dragged(from: start, dx: Double(e.locationInWindow.x - startX))
+            controller.setTabColumnWidth(CGFloat(w))
+            moved = moved || w != start
+            if e.type == .leftMouseUp { break }
+        }
+        // Saved once, at the end: every window follows then.
+        if moved, let w = controller.tabColumnWidthConstraint?.constant { VerticalTabsSetting.width = Double(w) }
+    }
+
+    // VoiceOver: increment / decrement by 20 pt, the new width read out.
+    override func accessibilityPerformIncrement() -> Bool { step(20) }
+    override func accessibilityPerformDecrement() -> Bool { step(-20) }
+    private func step(_ d: Double) -> Bool {
+        VerticalTabsSetting.width += d
+        NSAccessibility.post(element: self, notification: .valueChanged)
+        return true
+    }
+    override func accessibilityValue() -> Any? { Int(VerticalTabsSetting.width) }
+    override func accessibilityMinValue() -> Any? { Int(TabColumnWidth.minimum) }
+    override func accessibilityMaxValue() -> Any? { Int(TabColumnWidth.maximum) }
 }
 
 /// Top-down coordinates for the column's scrolling list.
@@ -28,7 +104,7 @@ final class FlippedView: NSView {
 }
 
 extension BrowserWindowController {
-    static let tabColumnWidth: CGFloat = 220
+    static let tabColumnWidth = CGFloat(TabColumnWidth.standard)
     static let tabRowHeightInColumn: CGFloat = 26
     /// How hard a strip tab keeps its width: below
     /// `NSLayoutConstraint.Priority.windowSizeStayPut` (500), so many tabs
@@ -68,7 +144,8 @@ extension BrowserWindowController {
         foot.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 10)
 
         let edge = NSBox(); edge.boxType = .separator
-        for v in [tabColumnScroll, foot, edge] as [NSView] {
+        tabColumnHandle.controller = self
+        for v in [tabColumnScroll, foot, edge, tabColumnHandle] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             tabColumn.addSubview(v)
         }
@@ -76,7 +153,7 @@ extension BrowserWindowController {
         NSLayoutConstraint.activate([
             tabColumnScroll.topAnchor.constraint(equalTo: tabColumn.topAnchor),
             tabColumnScroll.leadingAnchor.constraint(equalTo: tabColumn.leadingAnchor),
-            tabColumnScroll.trailingAnchor.constraint(equalTo: edge.leadingAnchor),
+            tabColumnScroll.trailingAnchor.constraint(equalTo: tabColumnHandle.leadingAnchor),
             tabColumnScroll.bottomAnchor.constraint(equalTo: foot.topAnchor, constant: -4),
             foot.leadingAnchor.constraint(equalTo: tabColumn.leadingAnchor),
             foot.trailingAnchor.constraint(equalTo: edge.leadingAnchor),
@@ -90,6 +167,22 @@ extension BrowserWindowController {
             tabColumnDoc.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
             tabColumnDoc.widthAnchor.constraint(equalTo: clip.widthAnchor),
         ])
+        // The edge to drag: the last 5 pt of the column, separator included,
+        // right of the list's scroller (which never sits under it).
+        NSLayoutConstraint.activate([
+            tabColumnHandle.topAnchor.constraint(equalTo: tabColumn.topAnchor),
+            tabColumnHandle.bottomAnchor.constraint(equalTo: tabColumn.bottomAnchor),
+            tabColumnHandle.trailingAnchor.constraint(equalTo: tabColumn.trailingAnchor),
+            tabColumnHandle.widthAnchor.constraint(equalToConstant: 5),
+        ])
+    }
+
+    /// Sets the column's width now (during a drag, before it is saved).
+    func setTabColumnWidth(_ w: CGFloat) {
+        let w = CGFloat(TabColumnWidth.clamped(Double(w)))
+        guard let c = tabColumnWidthConstraint, c.constant != w else { return }
+        c.constant = w
+        window?.contentView?.layoutSubtreeIfNeeded()
     }
 
     /// Follows the setting: moves the same tab strip (and its buttons, with

@@ -62,3 +62,24 @@ public enum TabStripAxis: Equatable, Sendable {
         }
     }
 }
+
+/// The width of the vertical tab column: dragged by its right edge, the
+/// same for every window, remembered. Kept where a title still reads and
+/// the page keeps most of the window.
+public enum TabColumnWidth {
+    public static let standard = 220.0
+    public static let minimum = 160.0
+    public static let maximum = 400.0
+
+    /// A width asked for by a drag (or read back from the defaults, which
+    /// anyone can edit): inside the range; anything not a number is the
+    /// standard width.
+    public static func clamped(_ w: Double) -> Double {
+        guard w.isFinite else { return standard }
+        return min(max(w, minimum), maximum)
+    }
+
+    /// While the edge is dragged: the width it started at, moved by how far
+    /// the pointer went (right is wider).
+    public static func dragged(from start: Double, dx: Double) -> Double { clamped(start + dx) }
+}

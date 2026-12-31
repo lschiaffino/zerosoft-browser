@@ -48,6 +48,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         if let bookmarksObserver { NotificationCenter.default.removeObserver(bookmarksObserver) }
         if let zoomObserver { NotificationCenter.default.removeObserver(zoomObserver) }
         if let tabLayoutObserver { NotificationCenter.default.removeObserver(tabLayoutObserver) }
+        if let tabWidthObserver { NotificationCenter.default.removeObserver(tabWidthObserver) }
     }
     /// Test aid (--private-test).
     var downloadsButtonVisibleForTest: Bool { !downloadsButton.isHidden }
@@ -113,6 +114,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     var horizontalOnly: [NSLayoutConstraint] = []
     var verticalOnly: [NSLayoutConstraint] = []
     var tabLayoutObserver: NSObjectProtocol?
+    var tabWidthObserver: NSObjectProtocol?
+    var tabColumnWidthConstraint: NSLayoutConstraint?
+    let tabColumnHandle = TabColumnResizeHandle()
     /// The tab the column last scrolled to.
     weak var revealedTab: Tab?
     let webContainer = NSView()
@@ -414,6 +418,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         let barTop = toolbar.topAnchor.constraint(equalTo: tabRow.bottomAnchor, constant: 6)
         tabRowHeight = rowHeight
         toolbarTop = barTop
+        let columnWidth = tabColumn.widthAnchor.constraint(equalToConstant: CGFloat(VerticalTabsSetting.width))
+        tabColumnWidthConstraint = columnWidth
         // The page and the find bar start at the window's left edge, or
         // right of the tab column.
         horizontalOnly = [
@@ -433,7 +439,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             tabColumn.topAnchor.constraint(equalTo: bookmarksBar.bottomAnchor),
             tabColumn.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             tabColumn.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            tabColumn.widthAnchor.constraint(equalToConstant: Self.tabColumnWidth),
+            columnWidth,
             toolbar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             toolbar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             toolbar.heightAnchor.constraint(equalToConstant: 30),
@@ -455,6 +461,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         syncBookmarksBar()
         tabLayoutObserver = NotificationCenter.default.addObserver(forName: VerticalTabsSetting.didChange, object: nil, queue: .main) { [weak self] _ in
             self?.syncTabLayout()
+        }
+        tabWidthObserver = NotificationCenter.default.addObserver(forName: VerticalTabsSetting.widthDidChange, object: nil, queue: .main) { [weak self] _ in
+            self?.setTabColumnWidth(CGFloat(VerticalTabsSetting.width))
         }
         syncTabLayout()
     }
