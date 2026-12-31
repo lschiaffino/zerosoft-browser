@@ -53,6 +53,8 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSTab
         field.placeholderString = "Search History"
         field.delegate = self
         field.sendsSearchStringImmediately = true
+        field.target = self
+        field.action = #selector(searchChanged(_:))
         field.setAccessibilityIdentifier("historySearch")
         let clear = NSButton(title: "Clear History…", target: HistoryMenu.shared, action: #selector(HistoryMenu.clearHistory(_:)))
         clear.bezelStyle = .rounded
@@ -139,6 +141,10 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSTab
         observer = nil
         dayObserver = nil
         field.stringValue = ""
+        lastAnnouncement = nil
+        spoken = nil
+        searchedText = ""
+        announceWork?.cancel()
         rows = []
         table.reloadData()
     }
@@ -215,7 +221,38 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSTab
 
     // MARK: Search field
 
-    func controlTextDidChange(_ obj: Notification) { reload() }
+    func controlTextDidChange(_ obj: Notification) { searchChanged(nil) }
+
+    /// Typing, and the field's ⓧ (which clears it without a text change).
+    @objc func searchChanged(_ sender: Any?) {
+        // The field's action also follows each keystroke: one rebuild per change.
+        if sender != nil, field.stringValue == searchedText { return }
+        searchedText = field.stringValue
+        reload()
+        // VoiceOver hears what the search found, as the footer shows it
+        // (the list itself changes silently): once typing pauses, and not
+        // the same count twice in a row.
+        lastAnnouncement = HistoryList.announcement(count: shownCount, query: field.stringValue, enabled: HistoryManager.shared.enabled)
+        announceWork?.cancel()
+        guard lastAnnouncement != nil else { spoken = nil; return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, let text = self.lastAnnouncement, text != self.spoken, self.window?.isVisible == true else { return }
+            self.spoken = text
+            NSAccessibility.post(element: self.window ?? NSApp as Any, notification: .announcementRequested,
+                                 userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        }
+        announceWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.announceDelay, execute: work)
+    }
+
+    static let announceDelay: TimeInterval = 0.4
+    /// Pages listed now (not headers).
+    private var shownCount: Int { rows.reduce(0) { if case .page = $1 { return $0 + 1 }; return $0 } }
+    /// What the last search would say; `spoken`: what VoiceOver was last told.
+    private(set) var lastAnnouncement: String?
+    private(set) var spoken: String?
+    private var announceWork: DispatchWorkItem?
+    private var searchedText = ""
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         switch selector {

@@ -81,17 +81,35 @@ final class HistoryWindowTest {
         check(hw.footerForTest == "6 pages" && hw.emptyTextForTest == nil, "the footer counts the pages (\(hw.footerForTest))")
 
         hw.window?.contentView?.layoutSubtreeIfNeeded()
-        shot("list") { [self] in searching() }
+        shot("list") { [self] in announcing() }
+    }
+
+    /// VoiceOver is told once typing pauses, and the field's ⓧ clears the search.
+    private func announcing() {
+        type("swif")
+        type("swift")
+        check(hw.spoken == nil, "nothing is read out while typing goes on")
+        after(HistoryWindowController.announceDelay + 0.3) { [self] in
+            check(hw.spoken == "1 page", "once typing pauses VoiceOver hears the count (\(hw.spoken ?? "nothing"))")
+            hw.field.stringValue = ""
+            hw.searchChanged(hw.field) // the ⓧ button: an action, no text change
+            check(hw.rowsForTest.count == 9 && hw.lastAnnouncement == nil && hw.spoken == nil,
+                  "the field's ⓧ lists everything again (\(hw.rowsForTest.count))")
+            searching()
+        }
     }
 
     private func searching() {
         type("cart")
         check(hw.rowsForTest == ["header:Yesterday", "page:Cart"], "search filters by title or address (\(hw.rowsForTest))")
+        check(hw.lastAnnouncement == "1 page", "VoiceOver hears what the search found (\(hw.lastAnnouncement ?? "nothing"))")
         type("https://www.weather")
         check(hw.rowsForTest.count == 2 && hw.rowsForTest.last == "page:Weather", "scheme and www. are ignored, as in the address bar (\(hw.rowsForTest))")
         type("nothing-like-this")
         check(hw.rowsForTest.isEmpty && hw.emptyTextForTest == "No Results" && hw.footerForTest == "0 pages", "no match says No Results")
+        check(hw.lastAnnouncement == "No Results", "and VoiceOver hears No Results")
         type("")
+        check(hw.lastAnnouncement == nil, "an empty field is read out as nothing")
         check(hw.emptyTextForTest == nil && hw.rowsForTest.count == 9, "clearing the search lists everything again")
 
         mgr.recordVisit(URL(string: "https://live.example/new"), title: "Live page", typed: false)

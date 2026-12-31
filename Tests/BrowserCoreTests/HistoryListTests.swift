@@ -59,6 +59,15 @@ import Testing
         #expect(HistoryList.countText(12) == "12 pages")
     }
 
+    @Test func voiceOverHearsTheSearchCount() {
+        #expect(HistoryList.announcement(count: 3, query: "swift") == "3 pages")
+        #expect(HistoryList.announcement(count: 1, query: "swift") == "1 page")
+        #expect(HistoryList.announcement(count: 0, query: "zzz") == "No Results")
+        #expect(HistoryList.announcement(count: 40, query: "") == nil)
+        #expect(HistoryList.announcement(count: 40, query: "   ") == nil)
+        #expect(HistoryList.announcement(count: 0, query: "swift", enabled: false) == nil)
+    }
+
     @Test func plainOpenIsInFront() {
         #expect(HistoryOpen.disposition(command: false, shift: false) == .newTabs(foreground: true))
         // ⇧ alone is still a plain open; the setting is about ⌘ only.

@@ -41,6 +41,15 @@ public enum HistoryList {
 
     /// What one search found, for the window's footer and VoiceOver.
     public static func countText(_ n: Int) -> String { n == 1 ? "1 page" : "\(n) pages" }
+
+    /// What VoiceOver says after a keystroke in the search field, as the
+    /// footer would: "3 pages", "No Results". Nothing once the field is
+    /// empty again (the full list is back, which needs no count read out).
+    /// With history off the window says so itself: nothing to count.
+    public static func announcement(count: Int, query: String, enabled: Bool = true) -> String? {
+        guard enabled, !query.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        return count == 0 ? "No Results" : countText(count)
+    }
 }
 
 /// How Show All History opens the pages picked with Return or a double-click.

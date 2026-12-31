@@ -253,7 +253,8 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   right-click for Open in New Window (one new window with just those pages)
   and Copy Address.
   The list follows new visits while it is open and keeps nothing once
-  closed. Clear History… is there too.
+  closed. VoiceOver hears what each search found ("3 pages", "No Results").
+  Clear History… is there too.
 - Downloads: links with `download`, files the browser can't show and
   `Content-Disposition: attachment` responses are saved to ~/Downloads. The
   first download a site starts asks first: a native sheet over that tab only
