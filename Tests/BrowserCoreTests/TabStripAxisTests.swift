@@ -82,3 +82,21 @@ import Testing
         #expect(TabStripAxis.vertical.label(title: "Mail", host: "mail.example", pinned: true) == "Mail")
     }
 }
+
+@Suite struct TabColumnWidthTests {
+    @Test func widthsStayInTheRange() {
+        #expect(TabColumnWidth.clamped(250) == 250)
+        #expect(TabColumnWidth.clamped(10) == TabColumnWidth.minimum)
+        #expect(TabColumnWidth.clamped(9_999) == TabColumnWidth.maximum)
+        #expect(TabColumnWidth.clamped(.nan) == TabColumnWidth.standard, "a broken default reads as the standard width")
+        #expect(TabColumnWidth.clamped(.infinity) == TabColumnWidth.standard)
+        #expect(TabColumnWidth.clamped(TabColumnWidth.standard) == TabColumnWidth.standard)
+    }
+
+    @Test func draggingMovesFromWhereItStarted() {
+        #expect(TabColumnWidth.dragged(from: 220, dx: 40) == 260)
+        #expect(TabColumnWidth.dragged(from: 220, dx: -30) == 190)
+        #expect(TabColumnWidth.dragged(from: 220, dx: -500) == TabColumnWidth.minimum)
+        #expect(TabColumnWidth.dragged(from: 380, dx: 100) == TabColumnWidth.maximum)
+    }
+}

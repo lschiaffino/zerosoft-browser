@@ -237,10 +237,62 @@ final class VerticalTabsTest {
         let w2 = BrowserWindowController(initialURL: url(40))
         check(w2.tabAxis == .vertical && !w2.tabColumn.isHidden && w2.tabButtons.count == 1, "a new window opens with its tabs on the side")
         w2.tabs.forEach { w2.close($0, remember: false) }
+        resizing()
+        VerticalTabsSetting.width = 300 // the screenshot shows a widened column
         if let t2 = tab(2) { controller.select(t2) }
         after(1.0) { [self] in
             shoot("-vertical") { [self] in backToTop() }
         }
+    }
+
+    /// Drags the column's edge by `dx` (or double-clicks it).
+    private func dragEdge(_ dx: CGFloat, doubleClick: Bool = false) {
+        let h = controller.tabColumnHandle
+        let r = rect(h)
+        let start = NSPoint(x: r.midX, y: r.midY)
+        if !doubleClick {
+            for f in [0.5, 1.0] as [CGFloat] {
+                if let e = mouse(.leftMouseDragged, NSPoint(x: start.x + dx * f, y: start.y)) { NSApp.postEvent(e, atStart: false) }
+            }
+            if let up = mouse(.leftMouseUp, NSPoint(x: start.x + dx, y: start.y)) { NSApp.postEvent(up, atStart: false) }
+        }
+        guard let down = NSEvent.mouseEvent(with: .leftMouseDown, location: start, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                            windowNumber: controller.window?.windowNumber ?? 0, context: nil, eventNumber: 0,
+                                            clickCount: doubleClick ? 2 : 1, pressure: 1) else { return }
+        h.mouseDown(with: down)
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+    }
+
+    private func resizing() {
+        let std = BrowserWindowController.tabColumnWidth
+        let realWidth = UserDefaults.standard.object(forKey: VerticalTabsSetting.widthKey).map { "\($0)" }
+        check(abs(rect(controller.tabColumnHandle).maxX - rect(controller.tabColumn).maxX) < 0.5 && controller.tabColumnHandle.accessibilityRole() == .splitter,
+              "the column's right edge is a handle (a splitter for VoiceOver)")
+        dragEdge(60)
+        let col = rect(controller.tabColumn), page = rect(controller.webContainer)
+        check(abs(col.width - (std + 60)) < 0.5 && abs(page.minX - col.maxX) < 0.5 && VerticalTabsSetting.width == Double(std + 60),
+              "dragging the edge 60 pt right widens the column, the page follows (\(col.width), page at \(page.minX))")
+        if let b = controller.tabButtons.first { check(rect(b).width > std + 20, "the rows widen with it (\(rect(b).width))") }
+        dragEdge(-500)
+        check(abs(rect(controller.tabColumn).width - CGFloat(TabColumnWidth.minimum)) < 0.5, "never narrower than \(Int(TabColumnWidth.minimum)) pt")
+        dragEdge(900)
+        check(abs(rect(controller.tabColumn).width - CGFloat(TabColumnWidth.maximum)) < 0.5, "never wider than \(Int(TabColumnWidth.maximum)) pt")
+        let w3 = BrowserWindowController(initialURL: url(41))
+        w3.window?.contentView?.layoutSubtreeIfNeeded()
+        check(abs(w3.tabColumn.frame.width - CGFloat(TabColumnWidth.maximum)) < 0.5, "a new window opens at the width set (\(w3.tabColumn.frame.width))")
+        dragEdge(0, doubleClick: true)
+        w3.window?.contentView?.layoutSubtreeIfNeeded()
+        check(abs(rect(controller.tabColumn).width - std) < 0.5 && abs(w3.tabColumn.frame.width - std) < 0.5,
+              "a double-click on the edge brings the standard width back, in every window")
+        _ = controller.tabColumnHandle.accessibilityPerformIncrement()
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        check(abs(rect(controller.tabColumn).width - (std + 20)) < 0.5, "VoiceOver's increment widens it by 20 pt")
+        _ = controller.tabColumnHandle.accessibilityPerformDecrement()
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        check(abs(rect(controller.tabColumn).width - std) < 0.5, "and decrement narrows it back")
+        w3.tabs.forEach { w3.close($0, remember: false) }
+        check(UserDefaults.standard.object(forKey: VerticalTabsSetting.widthKey).map { "\($0)" } == realWidth,
+              "a test session never writes the real width")
     }
 
     private func backToTop() {
