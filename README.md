@@ -23,6 +23,8 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   Search Tabs lists each closed window as one Recently Closed row ("Closed
   window, 3 tabs"), found by any of its tabs' titles or addresses; Return
   reopens the whole window. A private window's Search Tabs never lists them.
+  ⌘⇧T works with Settings or About in front too (the front browser window
+  decides); with a sheet up it stays greyed out.
 - Search Tabs (⇧⌘A, Window ▸ Search Tabs…), as in Chrome, but across every
   window: a search field over the page lists your open tabs, most recently
   used first, then Recently Closed. Type words from a tab's title or
