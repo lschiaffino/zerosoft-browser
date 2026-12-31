@@ -10,7 +10,9 @@ import WebKit
 /// and File ▸ Reopen says which; closing the last tab with ⌘W makes a window
 /// that reopens with it; a window merged away or a private window is never
 /// kept; a private window's ⇧⌘T never brings back a normal window; History ▸
-/// Reopen Last Closed Window is greyed out with nothing to reopen.
+/// Reopen Last Closed Window is greyed out with nothing to reopen; Search
+/// Tabs lists a closed window as one row (not in a private window) and
+/// Return reopens it; Clear History forgets closed windows.
 /// Prints PASS/FAIL per check, exits 0 only if all pass.
 final class ClosedWindowTest {
     let controller: BrowserWindowController
@@ -187,13 +189,61 @@ final class ClosedWindowTest {
                                 let before = app.windows.count
                                 p2.reopenClosedTab(nil)
                                 check(app.windows.count == before && stack == 1, "⇧⌘T in a private window opened nothing")
-                                p2.window?.close()
-                                // "since now" removes no real history entry, but closed windows all go.
-                                HistoryMenu.clear(since: Date(), websiteData: false)
-                                check(stack == 0 && !historyItemEnabled(), "Clear History forgets closed windows (their tabs' history)")
-                                finish()
+                                searching(p2)
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    private func type(_ s: TabSearchOverlay, _ text: String) {
+        s.field.stringValue = text
+        s.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: s.field))
+    }
+
+    /// Search Tabs ▸ Recently Closed lists a closed window as one row (never
+    /// in a private window), found by any of its tabs; Return reopens it whole.
+    private func searching(_ p2: BrowserWindowController) {
+        p2.searchTabs(nil)
+        let privRows = p2.tabSearch?.rowsForTest ?? []
+        check(p2.tabSearch?.isShown == true && !privRows.contains { $0.hasPrefix("closedwindow:") },
+              "a private window's Search Tabs never lists a closed normal window (\(privRows))")
+        p2.searchTabs(nil)
+        p2.window?.close()
+        controller.window?.makeKeyAndOrderFront(nil)
+        controller.searchTabs(nil)
+        guard let s = controller.tabSearch, s.isShown else { check(false, "⇧⌘A shows Search Tabs"); return finish() }
+        let rows = s.rowsForTest
+        check(rows.filter { $0.hasPrefix("closedwindow:") }.count == 1 && rows.contains { $0.hasPrefix("closedwindow:2:") },
+              "the closed window is one Recently Closed row, with its 2 tabs (\(rows))")
+        type(s, "golf")
+        let found = s.rowsForTest
+        check(found.contains("closedwindow:2:Golf club"), "a tab behind finds its window, shown by that tab (\(found))")
+        guard let i = found.firstIndex(of: "closedwindow:2:Golf club") else { return finish() }
+        let png = URL(fileURLWithPath: output.deletingPathExtension().path + "-search.png")
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        SelfTest.writeWindowPNG(of: controller, to: png) { [self] error in
+            print("closedwindow-test: \(error.map { "screenshot failed \($0)" } ?? "wrote \(png.path)")")
+            s.pick(i) // Return
+            after(0.5) { [self] in
+                check(newest !== controller && newest?.tabs.map(\.displayTitle).last == "Golf club" && stack == 0,
+                      "Return reopens the whole window and it leaves the list (\(newest?.tabs.map(\.displayTitle) ?? []))")
+                newest?.window?.close()
+                after(0.3) { [self] in
+                    check(stack == 1, "setup: it is waiting again")
+                    controller.window?.makeKeyAndOrderFront(nil)
+                    if controller.tabSearch?.isShown != true { controller.searchTabs(nil) }
+                    let listed = controller.tabSearch?.rowsForTest ?? []
+                    check(listed.contains { $0.hasPrefix("closedwindow:") }, "setup: Search Tabs lists it (\(listed))")
+                    // "since now" removes no real history entry, but closed windows all go.
+                    HistoryMenu.clear(since: Date(), websiteData: false)
+                    check(stack == 0 && !historyItemEnabled(), "Clear History forgets closed windows (their tabs' history)")
+                    after(0.3) { [self] in
+                        let left = controller.tabSearch?.rowsForTest ?? []
+                        check(!left.contains { $0.hasPrefix("closedwindow:") }, "and a Search Tabs list that is up drops their rows (\(left))")
+                        finish()
                     }
                 }
             }
