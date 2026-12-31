@@ -323,8 +323,56 @@ final class ClosedWindowTest {
                 check(!normal.contains("Secret menu tab") && normal.count == 1, "a normal window never lists a private window's tab (\(normal))")
                 check(app.frontBrowserWindow != nil, "the front browser window is found for the menu")
                 p.window?.close()
-                after(0.3) { next() }
+                after(0.3) { [self] in reopenAll(then: next) }
             }
+        }
+    }
+
+    /// Recently Closed ▸ Reopen All Tabs: last, with two or more closed tabs;
+    /// every one back in its place, the one closed last in front, the others
+    /// asleep; greyed out while the window shows a sheet.
+    private func reopenAll(then next: @escaping () -> Void) {
+        controller.window?.makeKeyAndOrderFront(nil)
+        let start = controller.tabs.count
+        for (t, u) in [("Alpha all", "https://alpha.example/"), ("Bravo all", "https://bravo.example/"), ("Charlie all", "https://charlie.example/")] {
+            sleeping(t, u, in: controller)
+        }
+        // A pinned one too: it goes back into the pinned block.
+        sleeping("Delta pinned", "https://delta.example/", in: controller, pinned: true)
+        let order = controller.tabs.map(\.displayTitle)
+        func named(_ n: String) -> Tab? { controller.tabs.first { $0.displayTitle == n } }
+        func allItem(_ items: [NSMenuItem]) -> [NSMenuItem] { items.filter { $0.action == #selector(HistoryMenu.reopenAllRecentTabs(_:)) } }
+        if let b = named("Bravo all") { controller.close(b) }
+        if let d = named("Delta pinned") { controller.close(d) }
+        if let a = named("Alpha all") { controller.close(a) }
+        let items = recentItems(controller)
+        let all = allItem(items)
+        check(all.count == 1 && all.first?.title == "Reopen All 3 Tabs" && items.last === all.first
+              && items.dropLast().last?.isSeparatorItem == true && all.first.map(menu.validateMenuItem) == true,
+              "with 3 closed tabs (one pinned), Reopen All 3 Tabs comes last, after a separator (\(items.map(\.title)))")
+        if let win = controller.window, let item = all.first {
+            let alert = NSAlert()
+            alert.messageText = "Sheet"
+            alert.beginSheetModal(for: win)
+            check(win.attachedSheet != nil && !menu.validateMenuItem(item), "Reopen All is greyed out while the window shows a sheet")
+            win.endSheet(alert.window)
+        }
+        if let item = all.first { menu.reopenAllRecentTabs(item) }
+        let now = controller.tabs.map(\.displayTitle)
+        check(now == order && controller.current?.displayTitle == "Alpha all" && controller.closedTabEntries.isEmpty,
+              "every closed tab is back in its place, the one closed last in front (\(now))")
+        check(named("Bravo all")?.liveWebView == nil, "the others come back asleep")
+        check(allItem(recentItems(controller)).isEmpty, "with nothing closed, no Reopen All item")
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        let png = URL(fileURLWithPath: output.deletingPathExtension().path + "-reopen-all.png")
+        SelfTest.writeWindowPNG(of: controller, to: png) { [self] error in
+            print("closedwindow-test: \(error.map { "screenshot failed \($0)" } ?? "wrote \(png.path)")")
+            if let c = named("Charlie all") { controller.close(c) }
+            check(allItem(recentItems(controller)).isEmpty, "with one closed tab, no Reopen All item (that tab's own item does it)")
+            controller.reopenAllClosedTabs()
+            for n in ["Alpha all", "Bravo all", "Charlie all", "Delta pinned"] { if let t = named(n) { controller.close(t, remember: false) } }
+            check(controller.tabs.count == start, "tidy: the window has its tabs from before (\(controller.tabs.count) vs \(start))")
+            after(0.3) { next() }
         }
     }
 

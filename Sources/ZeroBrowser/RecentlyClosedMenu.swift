@@ -9,6 +9,12 @@ final class RecentlyClosedTab: NSObject {
     init(window: BrowserWindowController, id: UUID) { self.window = window; self.id = id }
 }
 
+/// Reopen All Tabs: the window whose closed tabs it brings back.
+final class RecentlyClosedAll: NSObject {
+    weak var window: BrowserWindowController?
+    init(window: BrowserWindowController) { self.window = window }
+}
+
 extension HistoryMenu: NSMenuItemValidation {
     /// Filled whenever AppKit needs the items (Help ▸ Search, accessibility),
     /// so it is never a stale list; not on each key equivalent lookup (a
@@ -33,6 +39,13 @@ extension HistoryMenu: NSMenuItemValidation {
 
     /// A tab item is greyed out while its window shows a sheet, as ⇧⌘T is.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(reopenAllRecentTabs(_:)) {
+            guard let ref = item.representedObject as? RecentlyClosedAll, let w = ref.window else { return false }
+            // A page may close its own tab while the menu is up: the count follows.
+            guard let title = RecentlyClosed.reopenAllTitle(closedTabs: w.closedTabEntries.count) else { return false }
+            item.title = title
+            return w.window?.attachedSheet == nil
+        }
         if item.action == #selector(reopenRecentTab(_:)) {
             guard let ref = item.representedObject as? RecentlyClosedTab, let w = ref.window else { return false }
             return w.window?.attachedSheet == nil
@@ -78,6 +91,14 @@ extension HistoryMenu: NSMenuItemValidation {
             item.target = self
             menu.addItem(item)
         }
+        // Firefox's "Restore All Tabs": every closed tab of this window at once.
+        if let front, let title = RecentlyClosed.reopenAllTitle(closedTabs: front.closedTabEntries.count) {
+            menu.addItem(.separator())
+            let all = NSMenuItem(title: title, action: #selector(reopenAllRecentTabs(_:)), keyEquivalent: "")
+            all.representedObject = RecentlyClosedAll(window: front)
+            all.target = self
+            menu.addItem(all)
+        }
     }
 
     static func title(of c: Tab.Closed) -> String {
@@ -89,6 +110,12 @@ extension HistoryMenu: NSMenuItemValidation {
         // Its window may have closed since (its closed tabs went with it).
         guard let ref = sender.representedObject as? RecentlyClosedTab, let w = ref.window, !w.tabs.isEmpty,
               w.window?.attachedSheet == nil, w.reopenClosedTab(id: ref.id) != nil else { NSSound.beep(); return }
+        w.window?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc func reopenAllRecentTabs(_ sender: NSMenuItem) {
+        guard let ref = sender.representedObject as? RecentlyClosedAll, let w = ref.window, !w.tabs.isEmpty,
+              w.window?.attachedSheet == nil, w.reopenAllClosedTabs() > 0 else { NSSound.beep(); return }
         w.window?.makeKeyAndOrderFront(nil)
     }
 

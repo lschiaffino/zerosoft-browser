@@ -62,4 +62,34 @@ import Testing
         let t = RecentlyClosed.windowTitle(front: long, count: 3, maxLength: 50)
         #expect(t == String(repeating: "x", count: 49) + "… and 2 More Tabs")
     }
+
+    @Test func reopenAllOnlyWithTwoOrMore() {
+        #expect(RecentlyClosed.reopenAllTitle(closedTabs: 0) == nil)
+        #expect(RecentlyClosed.reopenAllTitle(closedTabs: 1) == nil)
+        #expect(RecentlyClosed.reopenAllTitle(closedTabs: 2) == "Reopen All 2 Tabs")
+        #expect(RecentlyClosed.reopenAllTitle(closedTabs: 20) == "Reopen All 20 Tabs")
+    }
+
+    @Test func popAllIsNewestFirstAndEmpties() {
+        var s = ClosedTabStack<Int>(limit: 3)
+        for i in 1...5 { s.push(i) }
+        let all = s.popAll()
+        #expect(all == [5, 4, 3])
+        #expect(s.isEmpty)
+        #expect(s.popAll().isEmpty)
+    }
+
+    /// Undone newest first, each closed tab lands back in its own place.
+    @Test func popAllOrderRestoresPlaces() {
+        var tabs = ["a", "b", "c", "d", "e"]
+        var s = ClosedTabStack<(index: Int, name: String)>()
+        for name in ["b", "d", "a"] {
+            let i = tabs.firstIndex(of: name)!
+            tabs.remove(at: i)
+            s.push((i, name))
+        }
+        #expect(tabs == ["c", "e"])
+        for c in s.popAll() { tabs.insert(c.name, at: min(c.index, tabs.count)) }
+        #expect(tabs == ["a", "b", "c", "d", "e"])
+    }
 }

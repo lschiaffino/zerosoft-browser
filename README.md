@@ -30,7 +30,10 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   the front window's closed tabs and the closed windows ("Golf club and 2
   More Tabs", every tab's title in the tooltip). A tab comes back in the
   window it was closed from, history included; a window comes back whole.
-  A private window lists only its own closed tabs, and the menu keeps
+  With two or more closed tabs, its last item is Reopen All N Tabs (as
+  Firefox's Restore All Tabs): every one back in its own place, the one
+  closed last in front, the others asleep until you pick them, so twenty
+  cost no memory. A private window lists only its own closed tabs, and the menu keeps
   nothing once it closes. Memory only, like ⌘⇧T.
 - Search Tabs (⇧⌘A, Window ▸ Search Tabs…), as in Chrome, but across every
   window: a search field over the page lists your open tabs, most recently

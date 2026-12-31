@@ -93,4 +93,10 @@ public enum RecentlyClosed {
         default: return "\(name) and \(count - 1) More Tabs"
         }
     }
+
+    /// The last item, as Firefox's "Restore All Tabs": only when there is
+    /// more than one closed tab to bring back (one is the item above it).
+    public static func reopenAllTitle(closedTabs: Int) -> String? {
+        closedTabs >= 2 ? "Reopen All \(closedTabs) Tabs" : nil
+    }
 }

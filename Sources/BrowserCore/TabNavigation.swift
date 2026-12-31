@@ -62,6 +62,13 @@ public struct ClosedTabStack<Entry> {
 
     public mutating func pop() -> Entry? { entries.popLast() }
 
+    /// Takes out every entry, newest first: the order that puts each closed
+    /// tab back in its own place (Recently Closed ▸ Reopen All Tabs).
+    public mutating func popAll() -> [Entry] {
+        defer { entries = [] }
+        return entries.reversed()
+    }
+
     /// Takes out one entry (Search Tabs reopens a chosen closed tab, not only the last).
     public mutating func remove(at index: Int) -> Entry? {
         entries.indices.contains(index) ? entries.remove(at: index) : nil
