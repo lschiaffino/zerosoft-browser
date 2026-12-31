@@ -22,6 +22,24 @@ final class TabButton: NSButton {
         if tab !== controller.current { controller.select(tab) } // re-renders the strip: this button leaves it
         withExtendedLifetime(self) { controller.trackTabDrag(tab, from: event, in: window) }
     }
+
+    /// Reached with the keyboard (Full Keyboard Access): a tab scrolled out
+    /// of the strip comes into view, as a focused control should.
+    override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        // A click focuses the button first (with Full Keyboard Access on):
+        // clicking the tab in front must not move the strip under the pointer.
+        if ok, NSApp.currentEvent?.type != .leftMouseDown { controller?.revealFocusedTabButton(self) }
+        return ok
+    }
+
+    /// VoiceOver moving onto a tab asks for AXScrollToVisible: the strip
+    /// scrolls to it (otherwise VoiceOver would read a tab no one can see).
+    override func accessibilityPerformAction(_ action: NSAccessibility.Action) {
+        // Not laid out yet: AppKit's own handling instead.
+        if action.rawValue == "AXScrollToVisible", let controller, controller.revealFocusedTabButton(self) { return }
+        super.accessibilityPerformAction(action)
+    }
 }
 
 extension BrowserWindowController {

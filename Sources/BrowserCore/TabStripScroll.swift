@@ -24,6 +24,32 @@ public enum TabStripScroll {
     /// it is there to scroll to.
     public static let revealMargin = 24.0
 
+    /// How far each end of a scrolled strip fades out, at most. Below
+    /// `revealMargin`, so the tab in front (revealed with that margin)
+    /// is never faded (except in a strip so narrow, under ~130 pt, that
+    /// the margin itself shrinks).
+    public static let fadeWidth = 20.0
+
+    /// How far each end of the strip fades: as much as is hidden past
+    /// that end, up to `fadeWidth` (so the fade grows in as the strip
+    /// scrolls off an end, and is gone right at the end). Both 0 when
+    /// everything fits. Neither takes more than a third of the view.
+    public static func edgeFades(origin: Double, visibleWidth: Double, contentWidth: Double) -> (leading: Double, trailing: Double) {
+        guard origin.isFinite, visibleWidth.isFinite, contentWidth.isFinite, visibleWidth > 0 else { return (0, 0) }
+        let o = clamp(origin, contentWidth: contentWidth, visibleWidth: visibleWidth)
+        let cap = min(fadeWidth, visibleWidth / 3)
+        let hiddenAfter = maxOrigin(contentWidth: contentWidth, visibleWidth: visibleWidth) - o
+        return (min(cap, max(0, o)), min(cap, max(0, hiddenAfter)))
+    }
+
+    /// The fade as gradient stops across the view (location 0…1, opacity
+    /// 0 or 1), left to right; nil when nothing is hidden (no mask).
+    public static func fadeStops(origin: Double, visibleWidth: Double, contentWidth: Double) -> [(location: Double, opacity: Double)]? {
+        let (l, t) = edgeFades(origin: origin, visibleWidth: visibleWidth, contentWidth: contentWidth)
+        guard l > 0 || t > 0 else { return nil }
+        return [(0, l > 0 ? 0 : 1), (l / visibleWidth, 1), (1 - t / visibleWidth, 1), (1, t > 0 ? 0 : 1)]
+    }
+
     /// The farthest the strip can scroll (0 when everything fits).
     public static func maxOrigin(contentWidth: Double, visibleWidth: Double) -> Double {
         guard contentWidth.isFinite, visibleWidth.isFinite else { return 0 }
