@@ -28,26 +28,62 @@ public struct SessionSnapshot: Codable, Equatable, Sendable {
         public var title: String?
         /// Pinned tab; left out of the file when not pinned.
         public var pinned: Bool?
-        public init(url: String, title: String?, pinned: Bool? = nil) {
-            self.url = url; self.title = title; self.pinned = pinned == true ? true : nil
+        /// The tab's group: an index into its window's `groups`; left out
+        /// when the tab is in none.
+        public var group: Int?
+        public init(url: String, title: String?, pinned: Bool? = nil, group: Int? = nil) {
+            self.url = url; self.title = title; self.pinned = pinned == true ? true : nil; self.group = group
         }
 
-        private enum CodingKeys: String, CodingKey { case url, title, pinned }
+        private enum CodingKeys: String, CodingKey { case url, title, pinned, group }
 
-        /// A `pinned` that isn't a Bool (an edited file) counts as not
-        /// pinned instead of failing the whole session.
+        /// A `pinned` or `group` of the wrong type (an edited file) counts
+        /// as not pinned, or in no group, instead of failing the whole session.
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             url = try c.decode(String.self, forKey: .url)
             title = try c.decodeIfPresent(String.self, forKey: .title)
             pinned = (try? c.decodeIfPresent(Bool.self, forKey: .pinned)) == true ? true : nil
+            group = (try? c.decodeIfPresent(Int.self, forKey: .group)) ?? nil
+        }
+    }
+
+    /// A tab group: its name ("" for none) and color.
+    public struct GroupEntry: Codable, Equatable, Sendable {
+        public var name: String
+        public var color: TabGroupColor
+        public init(name: String, color: TabGroupColor) { self.name = name; self.color = color }
+
+        private enum CodingKeys: String, CodingKey { case name, color }
+
+        /// An unknown color (an edited file, a later version) reads as grey.
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            name = TabGroups.cleanName((try? c.decodeIfPresent(String.self, forKey: .name)) ?? nil)
+            color = (try? c.decodeIfPresent(TabGroupColor.self, forKey: .color)) ?? .grey
         }
     }
 
     public struct Window: Codable, Equatable, Sendable {
+        public static let maxGroups = 100
         public var tabs: [TabEntry]
         public var selected: Int
-        public init(tabs: [TabEntry], selected: Int) { self.tabs = tabs; self.selected = selected }
+        /// Left out of the file when the window has no groups.
+        public var groups: [GroupEntry]?
+        public init(tabs: [TabEntry], selected: Int, groups: [GroupEntry]? = nil) {
+            self.tabs = tabs; self.selected = selected; self.groups = groups?.isEmpty == true ? nil : groups
+        }
+
+        private enum CodingKeys: String, CodingKey { case tabs, selected, groups }
+
+        /// Groups that can't be read are dropped (their tabs stay, in no group).
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            tabs = try c.decode([TabEntry].self, forKey: .tabs)
+            selected = try c.decode(Int.self, forKey: .selected)
+            let g = (try? c.decodeIfPresent([GroupEntry].self, forKey: .groups)) ?? nil
+            groups = g.map { Array($0.prefix(Self.maxGroups)) }
+        }
     }
 
     public var version: Int
@@ -100,14 +136,39 @@ public struct SessionSnapshot: Codable, Equatable, Sendable {
     }
 
     public static func window(tabs: [(url: URL?, title: String?, pinned: Bool)], selected: Int) -> Window {
+        window(tabs: tabs.map { ($0.url, $0.title, $0.pinned, nil) }, selected: selected, groups: [])
+    }
+
+    /// With tab groups: `group` indexes `groups`.
+    public static func window(tabs: [(url: URL?, title: String?, pinned: Bool, group: Int?)], selected: Int,
+                              groups: [GroupEntry]) -> Window {
         var entries: [TabEntry] = []
         var newSelected = 0
         for (i, t) in tabs.enumerated() {
             guard entries.count < maxTabsPerWindow, let u = persistableURL(t.url) else { continue }
-            entries.append(TabEntry(url: u, title: cleanTitle(t.title), pinned: t.pinned))
+            entries.append(TabEntry(url: u, title: cleanTitle(t.title), pinned: t.pinned, group: t.group))
             if i <= selected { newSelected = entries.count - 1 }
         }
-        return Window(tabs: entries, selected: newSelected)
+        let (kept, g) = checkedGroups(entries, groups)
+        return Window(tabs: kept, selected: newSelected, groups: g)
+    }
+
+    /// The groups' rules (`TabGroups.normalized`) on tabs read or about to
+    /// be written: an index out of range, a pinned tab or a split group's
+    /// shorter run is in no group; groups no tab uses are dropped and the
+    /// rest renumbered in tab order. Nil when no group is left.
+    static func checkedGroups(_ tabs: [TabEntry], _ groups: [GroupEntry]) -> ([TabEntry], [GroupEntry]?) {
+        let ids = tabs.map { t -> Int? in t.group.flatMap { groups.indices.contains($0) ? $0 : nil } }
+        let norm = TabGroups.normalized(ids, pinned: tabs.map { $0.pinned == true }, known: Set(groups.indices))
+        var renumber: [Int: Int] = [:]
+        var used: [GroupEntry] = []
+        var out = tabs
+        for i in out.indices {
+            guard let g = norm[i] else { out[i].group = nil; continue }
+            if renumber[g] == nil { renumber[g] = used.count; used.append(groups[g]) }
+            out[i].group = renumber[g]
+        }
+        return (out, used.isEmpty ? nil : used)
     }
 
     /// The page picks its title: it is cleaned like the tab strip's (no bidi
@@ -135,7 +196,7 @@ public struct SessionSnapshot: Codable, Equatable, Sendable {
             // tabs are moved to the front (an edited file may mix them).
             let kept = w.tabs.prefix(maxTabsPerWindow).enumerated().compactMap { (i, t) -> (Int, TabEntry)? in
                 guard let u = persistableURL(URL(string: t.url)) else { return nil }
-                return (i, TabEntry(url: u, title: cleanTitle(t.title), pinned: t.pinned))
+                return (i, TabEntry(url: u, title: cleanTitle(t.title), pinned: t.pinned, group: t.group))
             }
             guard !kept.isEmpty else { return nil }
             let ordered = kept.filter { $0.1.pinned == true } + kept.filter { $0.1.pinned != true }
@@ -143,7 +204,8 @@ public struct SessionSnapshot: Codable, Equatable, Sendable {
             // The selected tab, or the nearest kept one before it (as `window(tabs:)`).
             let sel = kept.last { $0.0 <= wanted }?.0 ?? kept[0].0
             let selected = ordered.firstIndex { $0.0 == sel } ?? 0
-            return Window(tabs: ordered.map(\.1), selected: selected)
+            let (tabs, groups) = checkedGroups(ordered.map(\.1), w.groups ?? [])
+            return Window(tabs: tabs, selected: selected, groups: groups)
         }
         return SessionSnapshot(windows: windows)
     }

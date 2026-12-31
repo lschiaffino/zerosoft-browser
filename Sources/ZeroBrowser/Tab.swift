@@ -200,6 +200,9 @@ final class Tab: NSObject {
     /// Other Tabs and Close Tabs to the Right, saved in the session. Set
     /// through `BrowserWindowController.setPinned`, which moves the tab.
     var isPinned = false
+    /// Its tab group in this window (`BrowserWindowController.tabGroups`);
+    /// nil for none. Kept to the groups' rules on every render.
+    var groupID: UUID?
     /// Links we re-asked as this page's own noopener window.open (pinned
     /// tab, ⌘-click, the link menu), oldest first; the pop-up gate already
     /// allowed them, and createWebViewWith takes the matching one.
