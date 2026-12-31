@@ -53,6 +53,11 @@ extension BrowserWindowController {
             guard let e = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp, .keyDown],
                                            until: Date(timeIntervalSinceNow: 0.1), inMode: .eventTracking, dequeue: true) else {
                 if NSEvent.pressedMouseButtons & 1 == 0 { break }
+                // Held still at the edge of a long column: keep scrolling, keep moving.
+                if dragging, !cancelled, !outside, tabAxis == .vertical {
+                    autoscrollColumn(atWindowPoint: lastPointer)
+                    if dragTab(tab, toWindowPoint: lastPointer) { moved = true }
+                }
                 continue
             }
             if e.type == .leftMouseUp { released = true; lastPointer = e.locationInWindow; break }
@@ -77,12 +82,14 @@ extension BrowserWindowController {
             let screen = window.convertPoint(toScreen: p)
             let over = dropTarget(atScreen: screen, for: tab)
             setTarget(over, at: screen)
-            let strip = tabStripView.convert(tabStripView.bounds, to: nil)
+            let strip = tabAreaInWindow
             let away = over != nil || (canMoveToNewWindow(tab)
-                && TabReorder.isTearOff(pointerY: Double(p.y), stripMinY: Double(strip.minY), stripMaxY: Double(strip.maxY)))
+                && tabAxis.isTearOff(x: Double(p.x), y: Double(p.y),
+                                     strip: (Double(strip.minX), Double(strip.minY), Double(strip.maxX), Double(strip.maxY))))
             if away != outside { outside = away; liftTabButton(tab, away) }
             if outside { continue }
-            if dragTab(tab, toWindowX: p.x) { moved = true }
+            autoscrollColumn(atWindowPoint: p)
+            if dragTab(tab, toWindowPoint: p) { moved = true }
         }
         liftTabButton(tab, false)
         let wasOverWindow = target != nil
@@ -124,16 +131,17 @@ extension BrowserWindowController {
         let number = Self.windowNumberAt(p)
         guard let wc = app.windows.first(where: { $0.window?.windowNumber == number }), let w = wc.window,
               w.isVisible, w.isOnActiveSpace, !w.isMiniaturized, wc !== self, canMove(tab, to: wc) else { return nil }
-        let strip = w.convertToScreen(wc.tabStripView.convert(wc.tabStripView.bounds, to: nil))
-        return TabReorder.isOverStrip(pointerY: Double(p.y), stripMinY: Double(strip.minY), stripMaxY: Double(strip.maxY)) ? wc : nil
+        let strip = w.convertToScreen(wc.tabAreaInWindow)
+        return wc.tabAxis.isOverStrip(x: Double(p.x), y: Double(p.y),
+                                      strip: (Double(strip.minX), Double(strip.minY), Double(strip.maxX), Double(strip.maxY))) ? wc : nil
     }
 
     /// Where a tab from another window lands in this strip when let go at
     /// a screen point.
     func insertionIndex(for tab: Tab, atScreen p: NSPoint) -> Int {
-        let x = window.map { $0.convertPoint(fromScreen: p).x } ?? 0
+        let q = window.map { $0.convertPoint(fromScreen: p) } ?? .zero
         if tabButtons.count != tabs.count { renderTabs() }
-        return TabReorder.insertionIndex(pointerX: Double(x), frames: tabFramesInWindow(), pinned: tabs.map(\.isPinned),
+        return TabReorder.insertionIndex(pointerX: tabAxis.along(x: Double(q.x), y: Double(q.y)), frames: tabFramesInWindow(), pinned: tabs.map(\.isPinned),
                                          isPinned: tab.isPinned)
     }
 
@@ -146,7 +154,10 @@ extension BrowserWindowController {
         }
         let frames = tabFramesInWindow()
         let strip = tabStripView.convert(tabStripView.bounds, to: nil)
-        let x = index < frames.count ? frames[index].minX - 2 : (frames.last.map { $0.maxX + 2 } ?? Double(strip.minX))
+        let start = tabAxis.alongRange(minX: Double(strip.minX), minY: Double(strip.minY), maxX: Double(strip.maxX), maxY: Double(strip.maxY)).minX
+        // Along the tabs: just before tab `index`, or past the last one.
+        let at = index < frames.count ? frames[index].minX - (tabAxis == .vertical ? 1 : 2)
+            : (frames.last.map { $0.maxX + (tabAxis == .vertical ? 1 : 2) } ?? start)
         dropMarkerShownForTest += 1
         let marker = dropMarker ?? {
             let v = NSView()
@@ -157,7 +168,12 @@ extension BrowserWindowController {
             return v
         }()
         marker.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
-        marker.frame = content.convert(NSRect(x: CGFloat(x) - 1, y: strip.minY, width: 2, height: strip.height), from: nil)
+        // A bar across the strip, or a line across the column.
+        let bar = tabAxis == .horizontal ? NSRect(x: CGFloat(at) - 1, y: strip.minY, width: 2, height: strip.height)
+            : NSRect(x: strip.minX, y: CGFloat(-at) - 1, width: strip.width, height: 2)
+        marker.frame = content.convert(bar, from: nil)
+        // A place scrolled out of a column's view isn't drawn over the toolbar or its foot.
+        marker.isHidden = tabAxis == .vertical && !tabAreaInWindow.insetBy(dx: 0, dy: -2).contains(NSPoint(x: bar.midX, y: bar.midY))
     }
 
     /// The dragged tab looks lifted while it would tear off.
@@ -179,23 +195,25 @@ extension BrowserWindowController {
     /// One step of a drag: the tab takes the place under the pointer.
     /// Returns whether it moved.
     @discardableResult
-    func dragTab(_ tab: Tab, toWindowX x: CGFloat) -> Bool {
+    func dragTab(_ tab: Tab, toWindowPoint p: NSPoint) -> Bool {
         guard let i = tabs.firstIndex(where: { $0 === tab }) else { return false }
         // A tab opened in the background meanwhile may not be drawn yet.
         if tabButtons.count != tabs.count { renderTabs() }
-        guard let to = TabReorder.dropIndex(dragging: i, pointerX: Double(x), frames: tabFramesInWindow(),
+        guard let to = TabReorder.dropIndex(dragging: i, pointerX: tabAxis.along(x: Double(p.x), y: Double(p.y)), frames: tabFramesInWindow(),
                                             pinned: tabs.map(\.isPinned)), to != i else { return false }
         moveTab(at: i, to: to)
         tabDragMovesForTest += 1
         return true
     }
 
-    /// Each tab button's left and right edge in window coordinates, in tab order.
+    /// Each tab button's extent along the tabs (`TabStripAxis.alongRange`:
+    /// left and right edges in a strip, top and bottom ones in a column),
+    /// in window coordinates, in tab order.
     func tabFramesInWindow() -> [(minX: Double, maxX: Double)] {
         tabStripView.layoutSubtreeIfNeeded()
         return tabButtons.map { b in
             let r = b.convert(b.bounds, to: nil)
-            return (Double(r.minX), Double(r.maxX))
+            return tabAxis.alongRange(minX: Double(r.minX), minY: Double(r.minY), maxX: Double(r.maxX), maxY: Double(r.maxY))
         }
     }
 
