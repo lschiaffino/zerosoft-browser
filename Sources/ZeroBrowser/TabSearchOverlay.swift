@@ -189,6 +189,9 @@ final class TabSearchOverlay: NSVisualEffectView, NSSearchFieldDelegate, NSTable
             NSLayoutConstraint.activate(placement)
         }
         field.stringValue = ""
+        searchedText = ""
+        spoken = nil
+        announceWork?.cancel()
         collect()
         reload()
         window.makeFirstResponder(field)
@@ -207,6 +210,8 @@ final class TabSearchOverlay: NSVisualEffectView, NSSearchFieldDelegate, NSTable
         mouseMonitor = nil
         let window = self.window
         let back = previousResponder
+        announceWork?.cancel()
+        announceWork = nil
         NSLayoutConstraint.deactivate(placement)
         placement = []
         heightConstraint = nil
@@ -453,9 +458,55 @@ final class TabSearchOverlay: NSVisualEffectView, NSSearchFieldDelegate, NSTable
 
     // MARK: Field
 
-    func controlTextDidChange(_ obj: Notification) { reload() }
-    /// The clear button (and Return, already handled): the list follows the field.
-    @objc func fieldAction() { reload() }
+    func controlTextDidChange(_ obj: Notification) { searchChanged() }
+
+    /// The field's action also follows each keystroke (and is all its ⓧ
+    /// sends): one rebuild per change of text.
+    @objc func fieldAction() {
+        if field.stringValue == searchedText { return }
+        searchChanged()
+    }
+
+    private func searchChanged() {
+        searchedText = field.stringValue
+        reload()
+        announceCount()
+    }
+
+    /// VoiceOver hears what the search found, as the headers show it (the
+    /// list itself changes silently): once typing pauses, not the same
+    /// count twice in a row, nothing for an empty field. Only for typing: a
+    /// background tab change that rebuilds the list says nothing.
+    private func announceCount() {
+        announceWork?.cancel()
+        guard lastAnnouncement != nil else { spoken = nil; return }
+        let work = DispatchWorkItem { [weak self] in
+            // Counted when it is read out: a close from the list or a
+            // background change in the meantime has rebuilt the rows.
+            guard let self, self.isShown, let text = self.lastAnnouncement, text != self.spoken else { return }
+            self.spoken = text
+            self.announcementsForTest.append(text)
+            NSAccessibility.post(element: self.window ?? NSApp as Any, notification: .announcementRequested,
+                                 userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        }
+        announceWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.announceDelay, execute: work)
+    }
+
+    static let announceDelay: TimeInterval = 0.4
+    /// What the list would say now, as its headers show it; `spoken`: what
+    /// VoiceOver was last told.
+    var lastAnnouncement: String? {
+        guard isShown else { return nil }
+        let open = rows.filter { if case .open = $0 { return true }; return false }.count
+        let closed = rows.filter { switch $0 { case .closed, .closedWindow: return true; default: return false } }.count
+        return TabSearch.announcement(open: open, closed: closed, capped: open >= Self.maxOpen, query: field.stringValue)
+    }
+    private(set) var spoken: String?
+    /// Test aid: every announcement posted, in order.
+    var announcementsForTest: [String] = []
+    private var announceWork: DispatchWorkItem?
+    private var searchedText = ""
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         switch selector {

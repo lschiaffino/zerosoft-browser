@@ -48,7 +48,8 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   overview search is reported to hang past 50 tabs; ours ranks 1,000 tabs
   in under 10 ms per keystroke in a debug build, see PERF.md). Titles and
   addresses are read up to 300 characters, so a page can't slow the list
-  with a huge title or path.
+  with a huge title or path. VoiceOver hears what each search found ("3
+  open tabs, 1 recently closed", "No tabs match") once typing pauses.
   Close tabs from the list: the highlighted or hovered row shows an X (Chrome
   shows it on hover only), and ⌘⌫ with the field empty closes the
   highlighted tab. The tab in front has no X, since ⌘W closes it. A closed tab
