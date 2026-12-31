@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-31 | Fix: the page's left edge with tabs at the top (one constraint set activated at window creation). **Corrects the four rows below (#95–#98):** in those builds a window opened with its tabs at the top laid the page out 0 pt wide, so the bench rendered nothing and read ~6 MB low ("a quieter machine" was wrong). Against #94, the last good row: −1.3 / −1.2 MB, startup −2 ms, so flat | 78.8 | 204.5 | n/a | 269 (5-tab runs: 269) | 483 |
 | 2026-12-31 | Collapse Tab Column (⌃⌘S: off by default; one more defaults read per window, two buttons in the column's foot; collapsed rows are the same buttons with one letter; nothing on the load path). Against #97: −0.3 / −0.1 MB, startup +3 ms, so flat | 73.3 | 200.0 | n/a | 268 (5-tab runs: 265) | 439 |
 | 2026-12-31 | Resizable tab column (one more 5 pt view per window and one defaults read at window creation; nothing on the load path). Against #96: −0.9 / 0.0 MB, startup +1 ms, so flat | 73.6 | 200.1 | n/a | 265 (5-tab runs: 274) | 439 |
 | 2026-12-31 | Search Tabs tells VoiceOver its count (one count of the rows and one announcement 0.4 s after typing pauses; one rebuild per keystroke instead of two). Against #95: +0.5 / −0.4 MB, startup +2 ms, so flat | 74.5 | 200.1 | n/a | 264 (5-tab runs: 265) | 436 |
