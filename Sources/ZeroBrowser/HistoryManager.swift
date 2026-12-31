@@ -320,6 +320,8 @@ final class HistoryMenu: NSObject, NSMenuDelegate {
     static let shared = HistoryMenu()
     static let recentCount = 15
     private var fixedItems = 0
+    /// History ▸ Recently Closed, filled when it opens (ReopenWindow.swift).
+    let recentlyClosedMenu = NSMenu(title: "Recently Closed")
 
     func build() -> NSMenu {
         let menu = NSMenu(title: "History")
@@ -328,6 +330,12 @@ final class HistoryMenu: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
         // As in Safari; ⇧⌘T does the same when a window closed last.
         menu.addItem(withTitle: "Reopen Last Closed Window", action: #selector(AppDelegate.reopenClosedWindow(_:)), keyEquivalent: "")
+        // As in Safari: pick any closed tab or window, not only the last.
+        let recent = NSMenuItem(title: "Recently Closed", action: nil, keyEquivalent: "")
+        recentlyClosedMenu.delegate = self
+        clearRecentlyClosed()
+        recent.submenu = recentlyClosedMenu
+        menu.addItem(recent)
         menu.addItem(.separator())
         let clear = NSMenuItem(title: "Clear History…", action: #selector(clearHistory(_:)), keyEquivalent: "")
         clear.target = self
@@ -341,6 +349,7 @@ final class HistoryMenu: NSObject, NSMenuDelegate {
     /// Filled only when the menu actually opens (menuNeedsUpdate also runs
     /// on every key equivalent lookup, e.g. each ⌘[).
     func menuWillOpen(_ menu: NSMenu) {
+        if menu === recentlyClosedMenu { return fillRecentlyClosed() }
         while menu.items.count > fixedItems { menu.removeItem(at: fixedItems) }
         let mgr = HistoryManager.shared
         guard mgr.enabled else {

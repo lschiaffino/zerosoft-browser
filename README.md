@@ -25,6 +25,13 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   reopens the whole window. A private window's Search Tabs never lists them.
   ⌘⇧T works with Settings or About in front too (the front browser window
   decides); with a sheet up it stays greyed out.
+- History ▸ Recently Closed, as in Safari and Firefox: pick any closed tab
+  or window, not only the last. Newest first, in the order ⌘⇧T walks them:
+  the front window's closed tabs and the closed windows ("Golf club and 2
+  More Tabs", every tab's title in the tooltip). A tab comes back in the
+  window it was closed from, history included; a window comes back whole.
+  A private window lists only its own closed tabs, and the menu keeps
+  nothing once it closes. Memory only, like ⌘⇧T.
 - Search Tabs (⇧⌘A, Window ▸ Search Tabs…), as in Chrome, but across every
   window: a search field over the page lists your open tabs, most recently
   used first, then Recently Closed. Type words from a tab's title or

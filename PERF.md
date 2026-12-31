@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-31 | History ▸ Recently Closed (filled only when the submenu opens or AppKit asks, ≤ 15 items; nothing at launch or per load). Against main in the same session (79.7 / 205.8 MB, startup 274, first load 511): +0.1 / +0.7 MB, startup +9 ms, first load +25 ms (machine loaded by two other gauntlets), so flat | 79.8 | 206.5 | n/a | 283 (5-tab runs: 282) | 536 |
 | 2026-12-31 | ⇧⌘T from Settings or About (menu validation only): flat | 80.1 | 205.5 | n/a | 264 (5-tab runs: 262) | 478 |
 | 2026-12-31 | Search Tabs lists closed windows (their tabs ranked with the closed tabs, at most 10 windows; nothing at launch or on the load path): flat | 79.4 | 205.7 | n/a | 262 (5-tab runs: 264) | 477 |
 | 2026-12-31 | Reopen Closed Window (a snapshot of the window's tabs when it closes, in memory; nothing at launch or on the load path). A/B against main in the same session: 79.9 / 206.5 MB, startup 265 (5-tab runs: 311): flat | 80.3 | 205.8 | n/a | 288 (5-tab runs: 289) | 535 |

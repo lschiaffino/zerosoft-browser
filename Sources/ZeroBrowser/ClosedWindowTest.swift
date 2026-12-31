@@ -12,7 +12,9 @@ import WebKit
 /// kept; a private window's ⇧⌘T never brings back a normal window; History ▸
 /// Reopen Last Closed Window is greyed out with nothing to reopen; Search
 /// Tabs lists a closed window as one row (not in a private window) and
-/// Return reopens it; Clear History forgets closed windows.
+/// Return reopens it; History ▸ Recently Closed lists closed tabs and windows
+/// newest first and reopens the chosen one (a private window: only its own
+/// tabs); Clear History forgets closed windows.
 /// Prints PASS/FAIL per check, exits 0 only if all pass.
 final class ClosedWindowTest {
     let controller: BrowserWindowController
@@ -249,20 +251,96 @@ final class ClosedWindowTest {
                     check(stack == 0 && newest !== controller, "and brings it back")
                     newest?.window?.close()
                     check(stack == 1, "setup: closed again")
-                    controller.window?.makeKeyAndOrderFront(nil)
-                    if controller.tabSearch?.isShown != true { controller.searchTabs(nil) }
-                    let listed = controller.tabSearch?.rowsForTest ?? []
-                    check(listed.contains { $0.hasPrefix("closedwindow:") }, "setup: Search Tabs lists it (\(listed))")
-                    // "since now" removes no real history entry, but closed windows all go.
-                    HistoryMenu.clear(since: Date(), websiteData: false)
-                    check(stack == 0 && !historyItemEnabled(), "Clear History forgets closed windows (their tabs' history)")
-                    after(0.3) { [self] in
-                        let left = controller.tabSearch?.rowsForTest ?? []
-                        check(!left.contains { $0.hasPrefix("closedwindow:") }, "and a Search Tabs list that is up drops their rows (\(left))")
-                        finish()
-                    }
+                    recentMenu { [self] in clearing() }
                 }
             }
+        }
+    }
+
+    private var menu: HistoryMenu { HistoryMenu.shared }
+    private func recentItems(_ front: BrowserWindowController?) -> [NSMenuItem] {
+        menu.fillRecentlyClosed(front: front)
+        return menu.recentlyClosedMenu.items
+    }
+
+    /// History ▸ Recently Closed: this window's closed tabs and closed
+    /// windows, newest first; each item reopens its own; a private window
+    /// lists only its own tabs and its tabs never show in a normal window.
+    private func recentMenu(then next: @escaping () -> Void) {
+        let built = HistoryMenu().build()
+        let sub = built.items.first { $0.title == "Recently Closed" }?.submenu
+        check(sub?.items.map(\.title) == ["No Recently Closed Items"], "History has a Recently Closed submenu, never empty (\(sub?.items.map(\.title) ?? []))")
+        sleeping("Hotel menu", "https://hotel.example/", in: controller)
+        if let hotel = controller.tabs.last { controller.close(hotel) }
+        var items = recentItems(controller)
+        let titles = items.map(\.title)
+        print("closedwindow-test: Recently Closed: \(titles)")
+        check(titles.count == 2 && titles.first == "Hotel menu" && titles.last?.hasSuffix(" and 1 More Tab") == true,
+              "the tab closed last comes first, then the window as its front tab and 1 more (\(titles))")
+        check(items.last?.image != nil && items.last?.toolTip?.contains("Golf club") == true,
+              "the window item has a window symbol and lists its tabs (\(items.last?.toolTip ?? "none"))")
+        check(items.allSatisfy { $0.isEnabled && $0.target === menu && menu.validateMenuItem($0) }, "the items can be chosen")
+        if let win = controller.window, let tab = items.first {
+            let alert = NSAlert()
+            alert.messageText = "Sheet"
+            alert.beginSheetModal(for: win)
+            check(!menu.validateMenuItem(tab), "a tab item is greyed out while its window shows a sheet")
+            win.endSheet(alert.window)
+        }
+        let before = controller.tabs.count
+        if let tab = items.first { menu.reopenRecentTab(tab) }
+        check(controller.tabs.count == before + 1 && controller.current?.displayTitle == "Hotel menu"
+              && controller.closedTabEntries.isEmpty, "choosing the tab reopens it in its window, in front")
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        let png = URL(fileURLWithPath: output.deletingPathExtension().path + "-menu-reopened.png")
+        SelfTest.writeWindowPNG(of: controller, to: png) { [self] error in
+            print("closedwindow-test: \(error.map { "screenshot failed \($0)" } ?? "wrote \(png.path)")")
+            recentWindow(then: next)
+        }
+    }
+
+    private func recentWindow(then next: @escaping () -> Void) {
+        var items = recentItems(controller)
+        check(items.map(\.title).count == 1 && items.first?.image != nil, "the reopened tab left the menu (\(items.map(\.title)))")
+        if let w = items.first { menu.reopenRecentWindow(w) }
+        after(0.5) { [self] in
+            check(stack == 0 && newest !== controller && newest?.tabs.map(\.displayTitle).last == "Golf club",
+                  "choosing the window reopens it whole (\(newest?.tabs.map(\.displayTitle) ?? []))")
+            items = recentItems(controller)
+            check(items.count == 1 && items.first?.title == "No Recently Closed Items" && items.first?.isEnabled == false,
+                  "with nothing closed, one greyed-out row (\(items.map(\.title)))")
+            newest?.window?.close()
+            after(0.3) { [self] in
+                let p = newWindow(.private)
+                sleeping("Secret menu tab", "https://secret.example/menu", in: p)
+                if let s = p.tabs.last { p.close(s) }
+                let priv = recentItems(p).map(\.title)
+                check(stack == 1 && priv == ["Secret menu tab"], "a private window lists only its own closed tabs (\(priv))")
+                menu.menuDidClose(menu.recentlyClosedMenu)
+                let left = menu.recentlyClosedMenu.items.map(\.title)
+                check(left == ["No Recently Closed Items"], "closed, the menu keeps none of them (\(left))")
+                let normal = recentItems(controller).map(\.title)
+                check(!normal.contains("Secret menu tab") && normal.count == 1, "a normal window never lists a private window's tab (\(normal))")
+                check(app.frontBrowserWindow != nil, "the front browser window is found for the menu")
+                p.window?.close()
+                after(0.3) { next() }
+            }
+        }
+    }
+
+    /// Clear History forgets closed windows, and Search Tabs drops them.
+    private func clearing() {
+        controller.window?.makeKeyAndOrderFront(nil)
+        if controller.tabSearch?.isShown != true { controller.searchTabs(nil) }
+        let listed = controller.tabSearch?.rowsForTest ?? []
+        check(listed.contains { $0.hasPrefix("closedwindow:") }, "setup: Search Tabs lists it (\(listed))")
+        // "since now" removes no real history entry, but closed windows all go.
+        HistoryMenu.clear(since: Date(), websiteData: false)
+        check(stack == 0 && !historyItemEnabled(), "Clear History forgets closed windows (their tabs' history)")
+        after(0.3) { [self] in
+            let left = controller.tabSearch?.rowsForTest ?? []
+            check(!left.contains { $0.hasPrefix("closedwindow:") }, "and a Search Tabs list that is up drops their rows (\(left))")
+            finish()
         }
     }
 
