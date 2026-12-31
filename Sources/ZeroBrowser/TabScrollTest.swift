@@ -1,0 +1,211 @@
+import AppKit
+import BrowserCore
+import WebKit
+
+/// `ZeroBrowser --tabscroll-test out.png http://127.0.0.1:PORT/other.html`
+/// (serve Tests/PinPages, any page works). Many tabs across the top: no
+/// tab gets narrower than `TabStripScroll.minimumWidth` (a pinned one
+/// than its letter), the strip scrolls instead of widening the window,
+/// New Tab stays in view, the tab in front is always scrolled into view
+/// (selected, opened in front, after a narrower window), a tab opened in
+/// the background doesn't scroll the strip, a mouse wheel scrolls it, a
+/// drag near either end scrolls it, and with few tabs nothing scrolls
+/// and tabs share the row as before. Writes -overflow.png.
+/// Prints PASS/FAIL, exits 0 only if all pass.
+final class TabScrollTest {
+    let controller: BrowserWindowController
+    let output: URL
+    let page: URL
+    private var failures = 0
+
+    init(controller: BrowserWindowController, output: URL, page: URL) {
+        self.controller = controller
+        self.output = output
+        self.page = page
+    }
+
+    private func check(_ ok: Bool, _ name: String) {
+        print("tabscroll-test: \(ok ? "PASS" : "FAIL") \(name)")
+        if !ok { failures += 1 }
+    }
+
+    private func url(_ n: Int) -> URL {
+        var c = URLComponents(url: page, resolvingAgainstBaseURL: false)!
+        c.queryItems = [URLQueryItem(name: "n", value: String(n))]
+        return c.url!
+    }
+
+    private var scroll: TabStripScrollView { controller.tabStripScroll }
+    private func rect(_ v: NSView) -> NSRect { v.convert(v.bounds, to: nil) }
+    private func layout() { controller.window?.contentView?.layoutSubtreeIfNeeded() }
+    private func button(_ t: Tab?) -> NSButton? {
+        controller.tabButtons.first { ($0 as? TabButton)?.tab === t }
+    }
+    /// Fully inside the strip's visible part.
+    private func inView(_ t: Tab?) -> Bool {
+        guard let b = button(t) else { return false }
+        return inView(b)
+    }
+
+    func run() {
+        setvbuf(stdout, nil, _IOLBF, 0)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in
+            print("tabscroll-test: FAIL timed out"); self?.failures += 1; self?.finish()
+        }
+        controller.window?.setFrame(NSRect(x: 40, y: 40, width: 1200, height: 760), display: true)
+        controller.open(url(0), typed: true)
+        for i in 1..<30 {
+            controller.makeTab(selecting: false, restoring: Tab.Closed(index: i, url: url(i), title: "Tab \(i) — a long page title that a strip cuts",
+                                                                     state: nil))
+        }
+        if let t = controller.tabs.dropFirst(3).first { controller.setPinned(t, true) }
+        after(1.0) { [self] in overflow() }
+    }
+
+    private func overflow() {
+        layout()
+        check(controller.tabAxis == .horizontal && controller.tabRow.map(controller.tabStrip.isDescendant(of:)) == true,
+              "the tabs run across the top, inside the strip's scroller")
+        let width = controller.window?.frame.width ?? 0
+        check(abs(width - 1200) < 1, "30 tabs don't widen the window (\(width))")
+        let rows = controller.tabButtons.map(rect)
+        let pinned = controller.tabs.map(\.isPinned)
+        let narrowest = zip(rows, pinned).filter { !$0.1 }.map(\.0.width).min() ?? 0
+        check(narrowest >= CGFloat(TabStripScroll.minimumWidth) - 0.5, "no tab is narrower than \(TabStripScroll.minimumWidth) pt (\(narrowest))")
+        let pin = zip(rows, pinned).first { $0.1 }?.0.width ?? 0
+        check(pin >= CGFloat(TabStripScroll.pinnedMinimumWidth) - 0.5, "nor the pinned one than its letter (\(pin))")
+        check(zip(rows, rows.dropFirst()).allSatisfy { $0.maxX <= $1.minX + 0.5 }, "tabs run left to right in tab order")
+        check(scroll.stripContentWidth > scroll.stripVisibleWidth + 100, "the strip is longer than the row: it scrolls (\(scroll.stripContentWidth) vs \(scroll.stripVisibleWidth))")
+        let plusButton = controller.tabRow?.arrangedSubviews.first { ($0 as? NSButton)?.action == #selector(BrowserWindowController.newTab(_:)) }
+        let plus = plusButton.map(rect) ?? .zero, win = controller.window?.contentView?.bounds ?? .zero
+        check(plus.width > 0 && plus.maxX <= win.maxX && plus.minX >= rect(scroll).maxX - 0.5, "New Tab stays in view, right of the strip (\(plus))")
+        check(scroll.stripOrigin == 0 && inView(controller.tabs.first),
+              "the first tab, in front, is in view (\(button(controller.tabs.first).map(rect) ?? .zero) in \(rect(scroll)))")
+
+        // A tab opened in the background doesn't move the strip.
+        controller.makeTab(selecting: false, restoring: Tab.Closed(index: controller.tabs.count, url: url(30), title: "Tab 30", state: nil))
+        layout()
+        check(scroll.stripOrigin == 0, "a tab opened in the background doesn't scroll the strip")
+
+        // Selecting the last: scrolled to it.
+        controller.select(controller.tabs[controller.tabs.count - 1])
+        layout()
+        check(inView(controller.current) && scroll.stripOrigin > 0, "selecting the last tab scrolls it into view (origin \(scroll.stripOrigin))")
+        check(abs(scroll.stripOrigin - (scroll.stripContentWidth - scroll.stripVisibleWidth)) < 1, "all the way to the end, not past it")
+        // And back to the first.
+        controller.select(controller.tabs[0])
+        layout()
+        check(scroll.stripOrigin == 0 && inView(controller.current), "selecting the first scrolls back")
+
+        // A new tab in front (⌘T): it is the last one, in view.
+        controller.newTab(nil)
+        layout()
+        check(controller.current === controller.tabs.last && inView(controller.current), "a new tab in front is in view")
+
+        // The tab in front moves (not another tab coming to the front): followed.
+        controller.select(controller.tabs[6])
+        layout()
+        controller.moveTab(at: 6, to: controller.tabs.count - 1)
+        layout()
+        check(controller.current === controller.tabs.last && inView(controller.current), "moved to the end, the tab in front stays in view")
+        if let t = controller.current {
+            controller.setPinned(t, true)
+            layout()
+            check(controller.tabs.firstIndex { $0 === t } ?? 99 < 2 && inView(t), "pinned, it jumps to the start and the strip follows")
+            controller.setPinned(t, false)
+            layout()
+            check(inView(t), "and unpinned, it is still in view")
+        }
+
+        // The mouse wheel scrolls the strip (down = toward the end).
+        controller.select(controller.tabs[0])
+        layout()
+        if let cg = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -3, wheel2: 0, wheel3: 0),
+           let e = NSEvent(cgEvent: cg) {
+            scroll.scrollWheel(with: e)
+            let after1 = scroll.stripOrigin
+            check(after1 > 0, "a wheel turned down scrolls the strip toward the end (\(after1))")
+            if let back = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: 30, wheel2: 0, wheel3: 0),
+               let e2 = NSEvent(cgEvent: back) {
+                scroll.scrollWheel(with: e2)
+                check(scroll.stripOrigin == 0, "and up, back to the start, never past it")
+            }
+        } else {
+            check(false, "make a wheel event")
+        }
+
+        // A drag held near the right end scrolls; near the left, back.
+        let area = rect(scroll)
+        controller.autoscrollTabs(atWindowPoint: NSPoint(x: area.maxX - 4, y: area.midY))
+        let o1 = scroll.stripOrigin
+        check(o1 > 0, "a tab dragged near the right end scrolls the strip (\(o1))")
+        controller.autoscrollTabs(atWindowPoint: NSPoint(x: area.maxX - 4, y: area.midY + 200))
+        check(scroll.stripOrigin == o1, "but not when the pointer is far below the strip")
+        controller.autoscrollTabs(atWindowPoint: NSPoint(x: area.minX + 4, y: area.midY))
+        let o2 = scroll.stripOrigin
+        check(o2 < o1, "near the left end, back")
+        controller.autoscrollTabs(atWindowPoint: NSPoint(x: area.midX, y: area.midY))
+        check(scroll.stripOrigin == o2, "in the middle it stays")
+
+        // A narrower window: the tab in front stays in view once selected again.
+        controller.select(controller.tabs[20])
+        controller.window?.setFrame(NSRect(x: 40, y: 40, width: 760, height: 760), display: true)
+        layout()
+        let narrowRows = controller.tabButtons.map(rect)
+        let narrowest2 = zip(narrowRows, controller.tabs.map(\.isPinned)).filter { !$0.1 }.map(\.0.width).min() ?? 0
+        check(narrowest2 >= CGFloat(TabStripScroll.minimumWidth) - 0.5 && abs((controller.window?.frame.width ?? 0) - 760) < 1,
+              "a narrower window keeps the minimum width and its own size (\(narrowest2))")
+        check(inView(controller.current), "the tab in front stays in view as the window narrows")
+        controller.window?.setFrame(NSRect(x: 40, y: 40, width: 1200, height: 760), display: true)
+        layout()
+        check(scroll.stripOrigin <= scroll.stripContentWidth - scroll.stripVisibleWidth + 0.5, "wider again: never scrolled past the end")
+        after(0.6) { [self] in shoot("-overflow") { [self] in few() } }
+    }
+
+    private func few() {
+        // Down to three tabs: nothing scrolls, the tabs share the row as before.
+        while controller.tabs.count > 3, let t = controller.tabs.last { controller.close(t, remember: false) }
+        layout()
+        check(scroll.stripContentWidth <= scroll.stripVisibleWidth + 0.5 && scroll.stripOrigin == 0,
+              "three tabs fit: nothing scrolls (\(scroll.stripContentWidth) in \(scroll.stripVisibleWidth))")
+        let rows = controller.tabButtons.map(rect)
+        check(rows.allSatisfy { $0.width <= CGFloat(TabStripScroll.maximumWidth) + 0.5 }
+              && rows.filter { $0.width > 100 }.count >= 2, "and they keep their width (\(rows.map(\.width)))")
+        check(controller.tabButtons.allSatisfy(inView), "every tab is in view")
+        let pinnedWidths = zip(rows, controller.tabs.map(\.isPinned)).filter { $0.1 }.map(\.0.width)
+        check(!pinnedWidths.isEmpty && pinnedWidths.allSatisfy { $0 <= CGFloat(TabStripScroll.pinnedMaximumWidth) + 0.5 },
+              "a pinned tab stays compact with room to spare (\(pinnedWidths))")
+        let plusButton = controller.tabRow?.arrangedSubviews.first { ($0 as? NSButton)?.action == #selector(BrowserWindowController.newTab(_:)) }
+        let plus = plusButton.map(rect) ?? .zero
+        let last = rows.last ?? .zero
+        check(plus.minX >= last.maxX && plus.minX - last.maxX < 20, "New Tab sits right after the last tab, as before (\(plus), last tab ends \(last.maxX))")
+        if let cg = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -3, wheel2: 0, wheel3: 0),
+           let e = NSEvent(cgEvent: cg) {
+            scroll.scrollWheel(with: e)
+            check(scroll.stripOrigin == 0, "a wheel over a strip that fits moves nothing")
+        }
+        finish()
+    }
+
+    /// Its whole width within the strip's visible part (and on the row).
+    private func inView(_ b: NSButton) -> Bool {
+        let s = rect(scroll), r = rect(b)
+        return r.width > 0 && r.minX >= s.minX - 0.5 && r.maxX <= s.maxX + 0.5 && r.midY > s.minY && r.midY < s.maxY
+    }
+
+    private func shoot(_ suffix: String, then: @escaping () -> Void) {
+        let url = URL(fileURLWithPath: output.deletingPathExtension().path + suffix + ".png")
+        SelfTest.writeWindowPNG(of: controller, to: url) { error in
+            if let error { print("tabscroll-test: screenshot failed \(error)") } else { print("tabscroll-test: wrote \(url.path)") }
+            then()
+        }
+    }
+
+    private func finish() {
+        print("tabscroll-test: \(failures == 0 ? "ALL PASS" : "\(failures) FAILED")")
+        let code: Int32 = failures == 0 ? 0 : 1
+        DispatchQueue.main.async { exit(code) }
+    }
+
+    private func after(_ s: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + s, execute: f) }
+}

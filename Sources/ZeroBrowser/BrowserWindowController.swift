@@ -99,6 +99,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     private var bookmarksBarHeight: NSLayoutConstraint?
     private var bookmarksBarObserver: NSObjectProtocol?
     let tabStrip = NSStackView()
+    /// Holds the strip across the top and scrolls it sideways when its
+    /// tabs, at their minimum width, don't fit (TabStripScroller.swift).
+    let tabStripScroll = TabStripScrollView()
+    let tabStripDoc = NSView()
     /// View ▸ Show Tabs Vertically (VerticalTabs.swift): which way the tabs
     /// run, the left column that holds them then, and what moves between
     /// the two layouts.
@@ -127,6 +131,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     var tabColumnBadgeFull: NSAttributedString?
     /// The tab the column last scrolled to.
     weak var revealedTab: Tab?
+    /// Where the tab in front was when last scrolled into view in the top
+    /// strip: moved (Move Tab Right, pinned, tabs closed before it), it is
+    /// scrolled to again.
+    var revealedIndex = -1
     let webContainer = NSView()
     private let split = NSSplitView()
     let sidebar = AgentSidebar()
@@ -386,7 +394,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         tabStrip.spacing = 4
         tabStrip.distribution = .fillProportionally
 
-        let tabRow = NSStackView(views: [tabStrip, newTabButton, privateBadge])
+        // The strip goes into its scroller (or the column) in syncTabLayout.
+        buildTabStripScroll()
+        let tabRow = NSStackView(views: [tabStripScroll, newTabButton, privateBadge])
         tabRow.orientation = .horizontal
         tabRow.spacing = 6
         tabRow.edgeInsets = NSEdgeInsets(top: 0, left: 78, bottom: 0, right: 10)
@@ -792,10 +802,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                 b.toolTip = tab.displayTitle + (b.toolTip.map { "\n" + $0 } ?? "")
                 b.setAccessibilityLabel("\(tab.displayTitle), pinned")
                 if tabAxis == .horizontal {
-                    let w = b.widthAnchor.constraint(greaterThanOrEqualToConstant: 36)
-                    // A full strip may squeeze it; never strong enough to widen the window.
-                    w.priority = Self.tabWidthPriority + 1
+                    // Its letter always shows: past that the strip scrolls.
+                    let w = b.widthAnchor.constraint(greaterThanOrEqualToConstant: CGFloat(TabStripScroll.pinnedMinimumWidth))
+                    w.priority = Self.tabMinimumWidthPriority
                     w.isActive = true
+                    // One letter in a compact button, never stretched across the row.
+                    let most = b.widthAnchor.constraint(lessThanOrEqualToConstant: CGFloat(TabStripScroll.pinnedMaximumWidth))
+                    most.priority = Self.tabMinimumWidthPriority
+                    most.isActive = true
                 }
             } else if tabAxis == .vertical {
                 b.toolTip = tab.displayTitle + (b.toolTip.map { "\n" + $0 } ?? "")
@@ -822,11 +836,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             if tab === liftedTab { b.alphaValue = 0.45 }
             tabStrip.addArrangedSubview(b)
             if tabAxis == .horizontal {
-                b.widthAnchor.constraint(lessThanOrEqualToConstant: 220).isActive = true
+                b.widthAnchor.constraint(lessThanOrEqualToConstant: CGFloat(TabStripScroll.maximumWidth)).isActive = true
                 // Titles give way to the window: at the default (750, above
                 // the window's own size, 500) 30 tabs pushed the window to
                 // 5,000 pt wide, off the screen.
                 b.setContentCompressionResistancePriority(Self.tabWidthPriority, for: .horizontal)
+                if !tab.isPinned {
+                    // Down to a readable width, never Safari's sliver: then the strip scrolls.
+                    let w = b.widthAnchor.constraint(greaterThanOrEqualToConstant: CGFloat(TabStripScroll.minimumWidth))
+                    w.priority = Self.tabMinimumWidthPriority
+                    w.isActive = true
+                }
             } else {
                 // Full-width rows, title from the left, as in Chrome's and Edge's side tabs.
                 b.alignment = compact ? .center : .left
@@ -836,7 +856,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         }
         // Only when another tab comes to the front (a title changing in a
         // background tab, or a drag, never scrolls the list away).
-        if tabAxis == .vertical, current !== revealedTab, liftedTab == nil { revealCurrentTabInColumn() }
+        let moved = tabAxis == .horizontal && tabs.firstIndex(where: { $0 === current }) != revealedIndex
+        if current !== revealedTab || moved, liftedTab == nil { revealCurrentTab() }
         // Every tab change (open, close, select, navigate, title) passes here.
         SessionManager.shared.scheduleSave()
         // Search Tabs, if up in a window listing this one, follows.
@@ -1578,7 +1599,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     }
 
     func windowDidResignKey(_ notification: Notification) { suggestions.close(); tabSearch?.close() }
-    func windowDidResize(_ notification: Notification) { suggestions.close() }
+    func windowDidResize(_ notification: Notification) {
+        suggestions.close()
+        // Once per resize, not per frame of a live one (windowDidEndLiveResize).
+        if window?.inLiveResize != true { keepCurrentTabInViewAfterResize() }
+    }
+
+    func windowDidEndLiveResize(_ notification: Notification) { keepCurrentTabInViewAfterResize() }
 
     // MARK: WKNavigationDelegate / WKUIDelegate
 

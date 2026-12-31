@@ -81,7 +81,7 @@ final class VerticalTabsTest {
         guard let item = menuItem(#selector(BrowserWindowController.toggleVerticalTabs(_:))), let action = item.action else {
             check(false, "View ▸ Show Tabs Vertically"); return finish()
         }
-        check(controller.tabAxis == .horizontal && controller.tabColumn.isHidden && controller.tabStrip.superview === controller.tabRow,
+        check(controller.tabAxis == .horizontal && controller.tabColumn.isHidden && controller.tabRow.map(controller.tabStrip.isDescendant(of:)) == true,
               "tabs start across the top")
         // Regression (#95): a window opened with tabs at the top had no left
         // edge for the page, which could lay out 0 pt wide (clicks fell on nothing).
@@ -407,7 +407,7 @@ final class VerticalTabsTest {
         // Collapsed, back to the top and then to the side again: still collapsed.
         NSApp.sendAction(action, to: controller, from: item)
         VerticalTabsSetting.isOn = false
-        check(!controller.validateMenuItem(item) && controller.tabStrip.superview === controller.tabRow
+        check(!controller.validateMenuItem(item) && controller.tabRow.map(controller.tabStrip.isDescendant(of:)) == true
               && controller.tabButtons.compactMap { $0 as? TabButton }.contains { $0.title.count > 2 },
               "with the tabs at the top the item is off and the strip shows titles")
         if let ctx = contextItem(controller.tabRow?.menu) {
@@ -443,7 +443,7 @@ final class VerticalTabsTest {
         _ = controller.validateMenuItem(item)
         check(!VerticalTabsSetting.isOn && item.title == "Show Tabs Vertically", "Show Tabs at the Top turns it off")
         check(controller.tabAxis == .horizontal && controller.tabColumn.isHidden && controller.tabRow?.isHidden == false
-              && controller.tabStrip.superview === controller.tabRow, "the strip is back across the top")
+              && controller.tabRow.map(controller.tabStrip.isDescendant(of:)) == true, "the strip is back across the top")
         let page = rect(controller.webContainer)
         check(page.minX == 0, "the page takes the full width again")
         let rows = controller.tabButtons.map(rect)

@@ -299,7 +299,6 @@ extension BrowserWindowController {
         tabAxis = axis
         guard let tabRow else { return }
         // Leaves its current place (with the constraints that held it there).
-        if tabStrip.superview === tabRow { tabRow.removeArrangedSubview(tabStrip) }
         tabStrip.removeFromSuperview()
         let vertical = axis == .vertical
         if vertical {
@@ -320,7 +319,7 @@ extension BrowserWindowController {
             tabStrip.alignment = .centerY
             tabStrip.distribution = .fillProportionally
             tabStrip.spacing = 4
-            tabRow.insertArrangedSubview(tabStrip, at: 0)
+            placeStripInScroller()
         }
         // The top row goes away; the toolbar moves up beside the window buttons.
         tabRow.isHidden = vertical
@@ -335,11 +334,19 @@ extension BrowserWindowController {
         if vertical { setTabColumnWidth(CGFloat(VerticalTabsSetting.shownWidth), collapsed: VerticalTabsSetting.isCollapsed, render: false) }
         renderTabs()
         window?.contentView?.layoutSubtreeIfNeeded()
-        if vertical { revealCurrentTabInColumn() }
+        revealCurrentTab()
     }
 
-    /// Keeps the tab in front visible in a long column.
-    func revealCurrentTabInColumn() {
+    /// A window made narrower keeps the tab in front in a scrolling strip's view.
+    func keepCurrentTabInViewAfterResize() {
+        // Measured after the new size's layout; nothing moves if it's in view.
+        if tabAxis == .horizontal { revealCurrentTabInStrip() }
+    }
+
+    /// Keeps the tab in front visible in a long column, or in a strip that
+    /// scrolls.
+    func revealCurrentTab() {
+        guard tabAxis == .vertical else { return revealCurrentTabInStrip() }
         guard let b = tabButtons.first(where: { ($0 as? TabButton)?.tab === current }) else { return }
         revealedTab = current
         tabColumnDoc.layoutSubtreeIfNeeded()
@@ -348,10 +355,11 @@ extension BrowserWindowController {
     }
 
     /// While a tab is dragged near the top or bottom edge of a long
-    /// column, the list scrolls that way (a step per event or 0.1 s), so a
-    /// tab can be taken past the rows in view.
-    func autoscrollColumn(atWindowPoint p: NSPoint) {
-        guard tabAxis == .vertical else { return }
+    /// column (or either end of a scrolling strip), the list scrolls that
+    /// way (a step per event or 0.1 s), so a tab can be taken past the
+    /// rows in view.
+    func autoscrollTabs(atWindowPoint p: NSPoint) {
+        guard tabAxis == .vertical else { return autoscrollStrip(atWindowPoint: p) }
         let clip = tabColumnScroll.contentView
         let area = tabAreaInWindow
         guard p.x >= area.minX - 40, p.x <= area.maxX + 40 else { return }
@@ -369,7 +377,8 @@ extension BrowserWindowController {
     /// What a dragged tab is measured against, in window coordinates: the
     /// strip across the top, or the column's visible list.
     var tabAreaInWindow: NSRect {
-        let v: NSView = tabAxis == .vertical ? tabColumnScroll : tabStrip
+        // The part in view: a scrolled strip's hidden tabs aren't a place to drop on.
+        let v: NSView = tabAxis == .vertical ? tabColumnScroll : tabStripScroll
         return v.convert(v.bounds, to: nil)
     }
 
