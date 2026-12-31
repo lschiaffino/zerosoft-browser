@@ -181,6 +181,12 @@ extension BrowserWindowController {
         return true
     }
 
+    /// A tab from another window held near either end of this strip.
+    func autoscrollTabs(atScreenPoint p: NSPoint) {
+        guard let w = window else { return }
+        autoscrollTabs(atWindowPoint: w.convertPoint(fromScreen: p))
+    }
+
     /// A tab dragged near either end of a scrolled strip: it scrolls that way.
     func autoscrollStrip(atWindowPoint p: NSPoint) {
         let area = tabAreaInWindow

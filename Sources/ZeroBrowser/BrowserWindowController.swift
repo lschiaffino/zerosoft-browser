@@ -777,6 +777,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     var dropMarker: NSView?
     /// Test aid (--reorder-test): times the insertion bar was placed.
     var dropMarkerShownForTest = 0
+    /// Runs each time the insertion bar is placed (e2e looks at it mid-drag).
+    var onDropMarkerForTest: (() -> Void)?
     /// Test aid (--reorder-test): called when a dragged tab is lifted or set down.
     var onTabLiftForTest: ((Tab, Bool) -> Void)?
 
