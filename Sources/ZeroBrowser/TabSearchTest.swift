@@ -228,13 +228,14 @@ final class TabSearchTest {
         }
     }
 
-    /// Closing another window's only tab closes that window; the list then forgets it.
+    /// Closing another window's only tab closes that window; the list then offers it under Recently Closed.
     private func lastTab(_ s: TabSearchOverlay, _ b: BrowserWindowController, _ p: BrowserWindowController) {
         guard let golf = row(s, "open:Golf club") else { check(false, "the lone window's tab is listed"); return finish() }
         check(s.closeTab(at: golf), "the X closes another window's only tab")
         after(0.5) { [self] in
             check(lone?.window?.isVisible != true && !(app?.windows.contains { $0 === lone } ?? false), "that window closes")
-            check(!s.rowsForTest.contains { $0.hasSuffix("Golf club") }, "and the list no longer offers its tab (\(s.rowsForTest))")
+            check(!s.rowsForTest.contains("open:Golf club") && s.rowsForTest.contains("closedwindow:1:Golf club"),
+                  "and the list offers it as a closed window, not an open tab (\(s.rowsForTest))")
             check(s.isShown && s.isPickable(s.selectedRowForTest), "the list stays up with a highlighted row")
             do {
                 if let i = row(s, "open:Bank login") { s.setHoverForTest(i, true) }

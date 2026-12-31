@@ -113,6 +113,20 @@ public enum TabSearch {
         return scored.prefix(max(0, limit)).map(\.0)
     }
 
+    /// Ranked `ids` with only the best of each group kept, in order, at most
+    /// `limit` (a closed window's tabs give one row, for the window, at the
+    /// place of its best-matching tab). `group` nil: the id stands alone.
+    public static func firstPerGroup<ID, G: Hashable>(_ ids: [ID], group: (ID) -> G?, limit: Int) -> [ID] {
+        var seen = Set<G>()
+        var out: [ID] = []
+        for id in ids {
+            guard out.count < limit else { break }
+            if let g = group(id) { guard seen.insert(g).inserted else { continue } }
+            out.append(id)
+        }
+        return out
+    }
+
     /// Address bar "Switch to Tab" rows: the open tabs (never the one the
     /// bar belongs to) best matching what was typed, at most `limit`, and
     /// only once `minLength` characters are typed (one letter matches nearly

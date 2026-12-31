@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-31 | Search Tabs lists closed windows (their tabs ranked with the closed tabs, at most 10 windows; nothing at launch or on the load path): flat | 79.4 | 205.7 | n/a | 262 (5-tab runs: 264) | 477 |
 | 2026-12-31 | Reopen Closed Window (a snapshot of the window's tabs when it closes, in memory; nothing at launch or on the load path). A/B against main in the same session: 79.9 / 206.5 MB, startup 265 (5-tab runs: 311): flat | 80.3 | 205.8 | n/a | 288 (5-tab runs: 289) | 535 |
 | 2026-12-30 | Reader says when a long page goes past what it reads (one flag, one fixed note; nothing on the load path). The 4,500-paragraph test page opens in Reader within the 3 s budget and stops at hour 3,365. Against #85: +1.0 / −0.2 MB, startup +2 ms: flat | 79.7 | 205.7 | n/a | 269 (5-tab runs: 266) | 487 |
 | 2026-12-30 | Reader tables keep empty cells and colspan. Nothing on the load path. When Reader opens, an empty visible cell is now one more block, and each cell gets one span read. Extraction of the test article, now with two tables: 7–13 ms. Against #84: −0.4 / +0.8 MB, startup −1 ms: flat | 78.7 | 205.9 | n/a | 267 (5-tab runs: 271) | 457 |

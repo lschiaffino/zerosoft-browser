@@ -22,6 +22,9 @@ final class TabSearchOverlay: NSVisualEffectView, NSSearchFieldDelegate, NSTable
         case header(String)
         case open(Tab, BrowserWindowController)
         case closed(Tab.Closed, BrowserWindowController)
+        /// A closed window (normal windows only), shown by its tab that
+        /// matched (the one in front with no query); Return reopens it whole.
+        case closedWindow(ClosedWindow, Tab.Closed)
 
         /// Identity across rebuilds (nil for headers).
         var key: AnyHashable? {
@@ -29,6 +32,7 @@ final class TabSearchOverlay: NSVisualEffectView, NSSearchFieldDelegate, NSTable
             case .header: return nil
             case .open(let t, _): return AnyHashable(ObjectIdentifier(t))
             case .closed(let c, _): return AnyHashable(c.id)
+            case .closedWindow(let w, _): return AnyHashable(w.id)
             }
         }
     }
@@ -131,7 +135,9 @@ final class TabSearchOverlay: NSVisualEffectView, NSSearchFieldDelegate, NSTable
     /// window is listed (another private window's changes are never looked at).
     @objc private func tabsChanged(_ n: Notification) {
         guard isShown, !refreshQueued else { return }
-        guard let w = n.object as? BrowserWindowController, scope.contains(where: { $0 === w }) else { return }
+        // The closed-window list changed (posted by the app delegate): normal windows only.
+        if n.object as? AppDelegate != nil { guard owner?.isPrivate == false else { return } }
+        else { guard let w = n.object as? BrowserWindowController, scope.contains(where: { $0 === w }) else { return } }
         refreshQueued = true
         let generation = refreshGeneration
         DispatchQueue.main.async { [weak self] in
@@ -207,7 +213,7 @@ final class TabSearchOverlay: NSVisualEffectView, NSSearchFieldDelegate, NSTable
         removeFromSuperview()
         rows = []
         scope = []
-        openItems = []; byID = [:]; closedItems = []; closedByID = [:]
+        openItems = []; byID = [:]; closedItems = []; closedByID = [:]; windowTabByID = [:]
         table.reloadData()
         if restoreFocus, let window {
             if let v = back as? NSView, v.window === window { window.makeFirstResponder(v) }
@@ -225,6 +231,8 @@ final class TabSearchOverlay: NSVisualEffectView, NSSearchFieldDelegate, NSTable
     private var byID: [ObjectIdentifier: Entry] = [:]
     private var closedItems: [TabSearch.Item<UUID>] = []
     private var closedByID: [UUID: (Tab.Closed, Entry)] = [:]
+    /// Each closed window's tabs, by tab id (matched like closed tabs, one row per window).
+    private var windowTabByID: [UUID: (ClosedWindow, Tab.Closed)] = [:]
 
     /// Reads every listed window's tabs and closed tabs.
     private func collect() {
@@ -236,6 +244,7 @@ final class TabSearchOverlay: NSVisualEffectView, NSSearchFieldDelegate, NSTable
         byID = [:]
         closedItems = []
         closedByID = [:]
+        windowTabByID = [:]
         for w in scope {
             for t in w.tabs where !t.closing {
                 let id = ObjectIdentifier(t)
@@ -248,6 +257,17 @@ final class TabSearchOverlay: NSVisualEffectView, NSSearchFieldDelegate, NSTable
                 closedByID[c.id] = (c, Entry(tab: nil, window: w))
                 closedItems.append(.init(id: c.id, title: PageTitle.clean(c.title) ?? c.url?.host ?? "Untitled",
                                          url: c.url, lastActive: c.closedAt))
+            }
+        }
+        // Closed normal windows: never listed in a private window. Only their
+        // tabs are matched, not the tabs closed in them earlier (those come
+        // back with the window, under ⇧⌘T there).
+        guard !owner.isPrivate else { return }
+        for cw in (NSApp.delegate as? AppDelegate)?.closedWindows.entries ?? [] {
+            for c in cw.tabs {
+                windowTabByID[c.id] = (cw, c)
+                closedItems.append(.init(id: c.id, title: PageTitle.clean(c.title) ?? c.url?.host ?? "Untitled",
+                                         url: c.url, lastActive: cw.closedAt))
             }
         }
     }
@@ -270,8 +290,18 @@ final class TabSearchOverlay: NSVisualEffectView, NSSearchFieldDelegate, NSTable
             out.append(.header(empty ? "Open Tabs" : "Open Tabs (\(count))"))
             out += open
         }
-        let closed: [Row] = TabSearch.rank(closedItems, query: query, limit: empty ? Self.maxClosedEmpty : Self.maxClosedMatching)
-            .compactMap { guard let (c, e) = closedByID[$0.id], let w = e.window else { return nil }; return .closed(c, w) }
+        let ranked = TabSearch.rank(closedItems, query: query, limit: closedItems.count).map(\.id)
+        let closed: [Row] = TabSearch.firstPerGroup(ranked, group: { windowTabByID[$0]?.0.id },
+                                                    limit: empty ? Self.maxClosedEmpty : Self.maxClosedMatching)
+            .compactMap { id in
+                if let (cw, c) = windowTabByID[id] {
+                    // No query: the window is shown by the tab that was in front.
+                    let front = cw.tabs.indices.contains(cw.selected) ? cw.tabs[cw.selected] : c
+                    return .closedWindow(cw, empty ? front : c)
+                }
+                guard let (c, e) = closedByID[id], let w = e.window else { return nil }
+                return .closed(c, w)
+            }
         if !closed.isEmpty {
             out.append(.header("Recently Closed"))
             out += closed
@@ -305,6 +335,7 @@ final class TabSearchOverlay: NSVisualEffectView, NSSearchFieldDelegate, NSTable
             case .header(let s): return "header:" + s
             case .open(let t, _): return "open:" + t.displayTitle
             case .closed(let c, _): return "closed:" + (PageTitle.clean(c.title) ?? "")
+            case .closedWindow(let w, let c): return "closedwindow:\(w.tabs.count):" + (PageTitle.clean(c.title) ?? "")
             }
         }
     }
@@ -356,6 +387,9 @@ final class TabSearchOverlay: NSVisualEffectView, NSSearchFieldDelegate, NSTable
             guard windows.contains(where: { $0 === w }) || w === owner, let tab = w.reopenClosedTab(id: c.id) else { NSSound.beep(); return }
             bringForward(w)
             w.window?.makeFirstResponder(tab.liveWebView)
+        case .closedWindow(let cw, _):
+            guard !owner.isPrivate, let w = (NSApp.delegate as? AppDelegate)?.reopenClosedWindow(id: cw.id) else { NSSound.beep(); return }
+            w.window?.makeFirstResponder(w.current?.liveWebView)
         }
     }
 
@@ -476,6 +510,12 @@ final class TabSearchOverlay: NSVisualEffectView, NSSearchFieldDelegate, NSTable
             return Self.twoLine(PageTitle.clean(c.title) ?? c.url?.host ?? "Untitled",
                                 [TabSearch.shownHost(c.url), "Closed"].filter { !$0.isEmpty }.joined(separator: " · "),
                                 symbol: "arrow.uturn.backward")
+        case .closedWindow(let w, let c):
+            let n = w.tabs.count
+            return Self.twoLine(PageTitle.clean(c.title) ?? c.url?.host ?? "Untitled",
+                                [TabSearch.shownHost(c.url), "Closed window, \(n) \(n == 1 ? "tab" : "tabs")"]
+                                    .filter { !$0.isEmpty }.joined(separator: " · "),
+                                symbol: "macwindow.on.rectangle")
         }
     }
 

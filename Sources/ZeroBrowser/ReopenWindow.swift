@@ -10,6 +10,8 @@ struct ClosedWindow {
     let frame: NSRect
     let closedTabs: [Tab.Closed]
     var closedAt = Date()
+    /// Which one Search Tabs reopens.
+    var id = UUID()
 }
 
 extension BrowserWindowController {
@@ -42,16 +44,31 @@ extension AppDelegate: NSMenuItemValidation {
     /// after this window's last closed tab (as in Chrome).
     @objc func reopenClosedWindow(_ sender: Any?) {
         guard let closed = closedWindows.pop() else { NSSound.beep(); return }
+        reopen(closed)
+    }
+
+    /// Search Tabs ▸ Recently Closed: one chosen closed window.
+    @discardableResult func reopenClosedWindow(id: UUID) -> BrowserWindowController? {
+        guard let i = closedWindows.entries.firstIndex(where: { $0.id == id }), let closed = closedWindows.remove(at: i) else { return nil }
+        return reopen(closed)
+    }
+
+    @discardableResult private func reopen(_ closed: ClosedWindow) -> BrowserWindowController {
         let wc = BrowserWindowController(initialURL: nil, reopening: closed)
         if let f = ClosedWindows.frame(closed.frame, screens: NSScreen.screens.map(\.visibleFrame)) {
             wc.window?.setFrame(f, display: false)
         }
         show(wc)
         wc.window?.makeKeyAndOrderFront(nil)
+        return wc
     }
 
     /// Clear History: closed windows go too (their tabs keep their history).
-    func forgetClosedWindows() { closedWindows = ClosedTabStack(limit: ClosedWindows.limit) }
+    func forgetClosedWindows() {
+        closedWindows = ClosedTabStack(limit: ClosedWindows.limit)
+        // A Search Tabs list that is up drops their rows now.
+        NotificationCenter.default.post(name: .browserTabsChanged, object: self)
+    }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(reopenClosedWindow(_:)) { return !closedWindows.isEmpty }
