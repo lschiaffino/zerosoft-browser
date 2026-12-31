@@ -1,4 +1,5 @@
 import AppKit
+import BrowserCore
 import WebKit
 
 /// `ZeroBrowser --selftest out.png [url]`: loads a page, opens the agent,
@@ -10,6 +11,8 @@ final class SelfTest {
     /// `--site-info`: open the address bar's site info popover instead of the agent.
     var siteInfo = false
     private var done = false
+    /// Layout problems seen (PageGeometry); any one fails the run.
+    private var layoutFailures = 0
 
     init(controller: BrowserWindowController, output: URL) {
         self.controller = controller
@@ -27,6 +30,9 @@ final class SelfTest {
         guard !done else { return }
         print("selftest: page loaded")
         controller.onFinishLoad = nil
+        // Before the agent opens: with it open the split view had a width
+        // even when the page had no left edge (#95), which hid the bug.
+        checkPageGeometry("agent closed")
         if siteInfo {
             controller.showSiteInfo(nil)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.capture() }
@@ -152,10 +158,32 @@ final class SelfTest {
             guard let self else { return }
             if let error { print("selftest: capture failed \(error.localizedDescription)"); self.finish(1); return }
             print("selftest: wrote \(self.output.path)")
+            self.checkPageGeometry(self.siteInfo ? "site info open" : self.controller.sidebar.view.isHidden ? "agent closed" : "agent open")
             if let s = self.controller.sidebar.lastSnapshot {
                 print("selftest: snapshot title=\(s.title) elements=\(s.elements.count) hiddenDropped=\(s.hiddenTextDropped) blocker=\(ContentBlocker.shared.ruleList != nil) rules=\(ContentBlocker.shared.ruleCount) err=\(ContentBlocker.shared.lastError ?? "none")")
             }
-            self.finish(0)
+            self.finish(self.layoutFailures == 0 ? 0 : 1)
+        }
+    }
+
+    /// The page starts where it should (the window's left edge, or right of
+    /// the tab column) and the web view fills it.
+    private func checkPageGeometry(_ when: String) {
+        // The live one only: `webView` would wake a sleeping tab (a new, unplaced view).
+        guard let content = controller.window?.contentView, let wv = controller.current?.liveWebView else {
+            print("selftest: layout (\(when)) not checked: no live page"); return
+        }
+        content.layoutSubtreeIfNeeded()
+        let page = controller.webContainer.convert(controller.webContainer.bounds, to: nil)
+        let wvFrame = wv.convert(wv.bounds, to: nil)
+        let column = controller.tabAxis == .vertical ? controller.tabColumn.convert(controller.tabColumn.bounds, to: nil).maxX : 0
+        if let problem = PageGeometry.problem(pageMinX: Double(page.minX), pageWidth: Double(page.width), expectedMinX: Double(column),
+                                              contentWidth: Double(content.bounds.width), webViewMinX: Double(wvFrame.minX),
+                                              webViewWidth: Double(wvFrame.width)) {
+            print("selftest: FAIL layout (\(when)): \(problem)")
+            layoutFailures += 1
+        } else {
+            print("selftest: PASS layout (\(when)): page at x = \(Int(page.minX)), \(Int(page.width)) pt wide")
         }
     }
 
