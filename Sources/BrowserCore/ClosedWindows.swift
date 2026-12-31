@@ -54,3 +54,43 @@ public enum ClosedWindows {
         return fits ? saved : nil
     }
 }
+
+/// History ▸ Recently Closed: what the submenu lists, newest first.
+public enum RecentlyClosed {
+    /// How many items the submenu shows.
+    public static let limit = 15
+
+    public enum Item<Tab, Window> {
+        case tab(Tab)
+        case window(Window)
+    }
+
+    /// The front window's closed tabs and the app's closed windows, mixed in
+    /// the order they closed, newest first (the order ⇧⌘T walks them back; a
+    /// tie keeps the tab first, as ⇧⌘T does). `windowsAllowed` is false in a
+    /// private window: it lists only its own tabs, never a normal window.
+    public static func items<Tab, Window>(tabs: [(Tab, Date)], windows: [(Window, Date)],
+                                          windowsAllowed: Bool = true, limit: Int = limit) -> [Item<Tab, Window>] {
+        var t = tabs.sorted { $0.1 > $1.1 }[...]
+        var w = (windowsAllowed ? windows : []).sorted { $0.1 > $1.1 }[...]
+        var out: [Item<Tab, Window>] = []
+        while out.count < max(0, limit), !(t.isEmpty && w.isEmpty) {
+            if let tab = t.first, w.first.map({ tab.1 >= $0.1 }) ?? true {
+                out.append(.tab(tab.0)); t = t.dropFirst()
+            } else if let win = w.first {
+                out.append(.window(win.0)); w = w.dropFirst()
+            }
+        }
+        return out
+    }
+
+    /// A closed window's item: its front tab, and how many more it holds.
+    public static func windowTitle(front: String, count: Int, maxLength: Int = 50) -> String {
+        let name = front.count > maxLength ? String(front.prefix(maxLength - 1)) + "…" : front
+        switch count {
+        case ...1: return name
+        case 2: return "\(name) and 1 More Tab"
+        default: return "\(name) and \(count - 1) More Tabs"
+        }
+    }
+}
