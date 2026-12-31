@@ -194,4 +194,14 @@ import Testing
         #expect(TabSearch.reselect(previous: "a", at: 1, in: [nil]) == nil)
         #expect(TabSearch.reselect(previous: "a", at: 1, in: [] as [String?]) == nil)
     }
+
+    @Test func announcementReadsTheCounts() {
+        #expect(TabSearch.announcement(open: 3, closed: 1, query: "a") == "3 open tabs, 1 recently closed")
+        #expect(TabSearch.announcement(open: 1, closed: 0, query: "cafe") == "1 open tab")
+        #expect(TabSearch.announcement(open: 0, closed: 2, query: "cafe") == "2 recently closed")
+        #expect(TabSearch.announcement(open: 0, closed: 0, query: "zz") == "No tabs match")
+        #expect(TabSearch.announcement(open: 200, closed: 0, capped: true, query: "e") == "200 or more open tabs")
+        #expect(TabSearch.announcement(open: 5, closed: 1, query: "") == nil, "an empty field says nothing")
+        #expect(TabSearch.announcement(open: 5, closed: 1, query: "   ") == nil, "nor does one with only spaces")
+    }
 }

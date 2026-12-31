@@ -134,8 +134,39 @@ final class TabSearchTest {
         s.field.stringValue = ""
         s.fieldAction()
         check(opens(s).count == all.count, "clearing the field lists every tab again (\(opens(s).count))")
-        type(s, "a")
-        shoot(suffix: "") { [self] in closing(s, b, p) }
+        announcing(s) { [self] in
+            type(s, "a")
+            shoot(suffix: "") { [self] in closing(s, b, p) }
+        }
+    }
+
+    /// VoiceOver hears the count once typing pauses: the last search only,
+    /// never the same count twice, nothing for an empty field.
+    private func announcing(_ s: TabSearchOverlay, then: @escaping () -> Void) {
+        s.announcementsForTest = []
+        type(s, "zzqq")
+        type(s, "cafe")
+        let builds = s.buildsForTest
+        s.fieldAction() // the field's action after the same keystroke
+        check(s.buildsForTest == builds, "the field's action after a keystroke doesn't rebuild the list again")
+        after(TabSearchOverlay.announceDelay + 0.3) { [self] in
+            check(s.announcementsForTest == ["1 open tab"], "typing pauses: VoiceOver hears the last search's count only (\(s.announcementsForTest))")
+            type(s, "cafe ")
+            after(TabSearchOverlay.announceDelay + 0.3) { [self] in
+                check(s.announcementsForTest.count == 1, "the same count isn't read twice (\(s.announcementsForTest))")
+                type(s, "zzqq")
+                after(TabSearchOverlay.announceDelay + 0.3) { [self] in
+                    check(s.announcementsForTest.last == "No tabs match", "nothing found: \"No tabs match\" (\(s.announcementsForTest))")
+                    let n = s.announcementsForTest.count
+                    s.field.stringValue = ""
+                    s.fieldAction() // the ⓧ
+                    after(TabSearchOverlay.announceDelay + 0.3) { [self] in
+                        check(s.announcementsForTest.count == n && s.lastAnnouncement == nil, "an empty field says nothing")
+                        then()
+                    }
+                }
+            }
+        }
     }
 
     private func row(_ s: TabSearchOverlay, _ text: String) -> Int? { s.rowsForTest.firstIndex(of: text) }

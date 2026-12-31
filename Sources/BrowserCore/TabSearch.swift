@@ -179,4 +179,17 @@ public enum TabSearch {
         let pickable = rows.indices.filter { rows[$0] != nil }
         return pickable.first { $0 >= index } ?? pickable.last
     }
+
+    /// What VoiceOver says once typing pauses, as the list's headers show
+    /// it: "3 open tabs, 1 recently closed", "1 open tab", "2 recently
+    /// closed", "No tabs match". `capped`: the open list stopped at its
+    /// limit ("200 or more open tabs"). Nothing for an empty query (the
+    /// whole list is back, which needs no count read out).
+    public static func announcement(open: Int, closed: Int, capped: Bool = false, query: String) -> String? {
+        guard !words(query).isEmpty else { return nil }
+        var parts: [String] = []
+        if open > 0 { parts.append(capped ? "\(open) or more open tabs" : open == 1 ? "1 open tab" : "\(open) open tabs") }
+        if closed > 0 { parts.append("\(closed) recently closed") }
+        return parts.isEmpty ? "No tabs match" : parts.joined(separator: ", ")
+    }
 }
