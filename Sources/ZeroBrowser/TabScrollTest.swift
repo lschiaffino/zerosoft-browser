@@ -10,7 +10,9 @@ import WebKit
 /// (selected, opened in front, after a narrower window), a tab opened in
 /// the background doesn't scroll the strip, a mouse wheel scrolls it, a
 /// drag near either end scrolls it, and with few tabs nothing scrolls
-/// and tabs share the row as before. Writes -overflow.png.
+/// and tabs share the row as before. The ends fade only where tabs are
+/// hidden past them; VoiceOver's scroll-to-visible and keyboard focus
+/// bring a far tab into view. Writes -overflow.png.
 /// Prints PASS/FAIL, exits 0 only if all pass.
 final class TabScrollTest {
     let controller: BrowserWindowController
@@ -81,6 +83,7 @@ final class TabScrollTest {
         check(plus.width > 0 && plus.maxX <= win.maxX && plus.minX >= rect(scroll).maxX - 0.5, "New Tab stays in view, right of the strip (\(plus))")
         check(scroll.stripOrigin == 0 && inView(controller.tabs.first),
               "the first tab, in front, is in view (\(button(controller.tabs.first).map(rect) ?? .zero) in \(rect(scroll)))")
+        check(fade() == [1, 1, 1, 0] && scroll.layer?.mask != nil, "at the start only the right end fades: more tabs that way (\(fade()))")
 
         // A tab opened in the background doesn't move the strip.
         controller.makeTab(selecting: false, restoring: Tab.Closed(index: controller.tabs.count, url: url(30), title: "Tab 30", state: nil))
@@ -92,6 +95,7 @@ final class TabScrollTest {
         layout()
         check(inView(controller.current) && scroll.stripOrigin > 0, "selecting the last tab scrolls it into view (origin \(scroll.stripOrigin))")
         check(abs(scroll.stripOrigin - (scroll.stripContentWidth - scroll.stripVisibleWidth)) < 1, "all the way to the end, not past it")
+        check(fade() == [0, 1, 1, 1], "at the end only the left end fades (\(fade()))")
         // And back to the first.
         controller.select(controller.tabs[0])
         layout()
@@ -146,6 +150,43 @@ final class TabScrollTest {
         check(o2 < o1, "near the left end, back")
         controller.autoscrollTabs(atWindowPoint: NSPoint(x: area.midX, y: area.midY))
         check(scroll.stripOrigin == o2, "in the middle it stays")
+        scroll.scrollStrip(to: 400)
+        check(scroll.stripOrigin == 400 && fade() == [0, 1, 1, 0], "scrolled to the middle, both ends fade (\(fade()))")
+        // A tab just past the right end, brought in front: revealed clear of both fades.
+        if let i = controller.tabButtons.firstIndex(where: { rect($0).minX > rect(scroll).maxX }), i < controller.tabs.count {
+            controller.select(controller.tabs[i])
+            layout()
+            let loc = fadeLocations(), s = rect(scroll), r = button(controller.current).map(rect) ?? .zero
+            let solid = loc.count == 4 ? (s.minX + CGFloat(loc[1]) * s.width, s.minX + CGFloat(loc[2]) * s.width) : (0, 0)
+            check(fade() == [0, 1, 1, 0] && r.minX >= solid.0 - 0.5 && r.maxX <= solid.1 + 0.5,
+                  "a tab revealed mid-strip sits clear of both fades (\(r.minX)-\(r.maxX) in \(solid))")
+        }
+        scroll.scrollStrip(to: 5)
+        let l5 = fadeLocations().count == 4 ? fadeLocations()[1] * Double(scroll.stripVisibleWidth) : -1
+        check(abs(l5 - 5) < 0.01 && fade().first == 0, "5 pt off the start, the left fade is just 5 pt (\(l5))")
+
+        // Reached without the pointer: VoiceOver's AXScrollToVisible and
+        // the keyboard's focus bring a scrolled-out tab into view, without
+        // selecting it.
+        controller.select(controller.tabs[0])
+        layout()
+        let front = controller.current
+        if let far = button(controller.tabs[25]) {
+            check(!inView(far), "a far tab is out of view before")
+            far.accessibilityPerformAction(NSAccessibility.Action(rawValue: "AXScrollToVisible"))
+            check(inView(far) && controller.current === front, "VoiceOver's scroll-to-visible brings it into view, still not selected")
+        }
+        scroll.scrollStrip(to: 0)
+        if let far = button(controller.tabs[22]) {
+            check(!inView(far), "another far tab is out of view")
+            // With Full Keyboard Access the window really focuses it; without
+            // it (the default) a button can't take focus, so call its hook.
+            let fka = NSApp.isFullKeyboardAccessEnabled
+            let took = fka ? controller.window?.makeFirstResponder(far) == true : far.becomeFirstResponder()
+            check(took && inView(far) && controller.current === front,
+                  "focused from the keyboard (\(fka ? "Full Keyboard Access" : "focus hook")), it scrolls into view")
+            controller.window?.makeFirstResponder(nil)
+        }
 
         // A narrower window: the tab in front stays in view once selected again.
         controller.select(controller.tabs[20])
@@ -172,6 +213,7 @@ final class TabScrollTest {
         check(rows.allSatisfy { $0.width <= CGFloat(TabStripScroll.maximumWidth) + 0.5 }
               && rows.filter { $0.width > 100 }.count >= 2, "and they keep their width (\(rows.map(\.width)))")
         check(controller.tabButtons.allSatisfy(inView), "every tab is in view")
+        check(scroll.fadeStopsShown == nil && scroll.layer?.mask == nil, "nothing hidden: no fade, no mask")
         let pinnedWidths = zip(rows, controller.tabs.map(\.isPinned)).filter { $0.1 }.map(\.0.width)
         check(!pinnedWidths.isEmpty && pinnedWidths.allSatisfy { $0 <= CGFloat(TabStripScroll.pinnedMaximumWidth) + 0.5 },
               "a pinned tab stays compact with room to spare (\(pinnedWidths))")
@@ -186,6 +228,10 @@ final class TabScrollTest {
         }
         finish()
     }
+
+    /// The fade now shown, as opacities left to right ([] for none).
+    private func fade() -> [Double] { scroll.fadeStopsShown?.map(\.opacity) ?? [] }
+    private func fadeLocations() -> [Double] { scroll.fadeStopsShown?.map(\.location) ?? [] }
 
     /// Its whole width within the strip's visible part (and on the row).
     private func inView(_ b: NSButton) -> Bool {

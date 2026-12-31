@@ -80,6 +80,9 @@ final class SelfTest {
                     vrep.draw(in: v.convert(v.bounds, to: content))
                 }
             }
+            // The strip's faded ends (a layer mask cacheDisplay doesn't draw).
+            let strip = controller.tabStripScroll
+            if !strip.isHiddenOrHasHiddenAncestor, strip.window != nil { strip.paintFadeForCapture(at: strip.convert(strip.bounds, to: content)) }
             // Find highlights are a native overlay over the web view.
             let overlay = controller.findOverlay
             if overlay.superview != nil { overlay.paintForCapture(at: overlay.convert(overlay.bounds, to: content)) }

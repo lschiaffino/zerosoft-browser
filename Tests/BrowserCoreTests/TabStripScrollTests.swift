@@ -69,4 +69,50 @@ import Testing
         // Everything fits: never.
         #expect(S.autoscrollOrigin(pointerX: 1075, visibleMinX: 80, visibleMaxX: 1080, origin: 0, contentWidth: 900) == nil)
     }
+
+    private func fades(origin: Double, visibleWidth: Double, contentWidth: Double) -> [Double] {
+        let f = S.edgeFades(origin: origin, visibleWidth: visibleWidth, contentWidth: contentWidth)
+        return [f.leading, f.trailing]
+    }
+    private func close(_ a: [Double], _ b: [Double]) -> Bool {
+        a.count == b.count && zip(a, b).allSatisfy { abs($0 - $1) < 1e-9 }
+    }
+
+    @Test func endsFadeOnlyWhereTabsAreHidden() {
+        #expect(S.fadeWidth > 0 && S.fadeWidth <= S.revealMargin, "the tab in front, revealed with its margin, is never faded")
+        // At the start: only the right end fades.
+        #expect(fades(origin: 0, visibleWidth: 1000, contentWidth: 3000) == [0, 20])
+        // In the middle: both.
+        #expect(fades(origin: 800, visibleWidth: 1000, contentWidth: 3000) == [20, 20])
+        // At the end: only the left.
+        #expect(fades(origin: 2000, visibleWidth: 1000, contentWidth: 3000) == [20, 0])
+        // A few points off an end: the fade grows in with them.
+        #expect(fades(origin: 5, visibleWidth: 1000, contentWidth: 3000) == [5, 20])
+        #expect(fades(origin: 1992, visibleWidth: 1000, contentWidth: 3000) == [20, 8])
+        // Everything fits, or nonsense: nothing fades.
+        #expect(fades(origin: 0, visibleWidth: 1000, contentWidth: 900) == [0, 0])
+        #expect(fades(origin: .nan, visibleWidth: 1000, contentWidth: 3000) == [0, 0])
+        #expect(fades(origin: 0, visibleWidth: 0, contentWidth: 3000) == [0, 0])
+        // Past the end (a stale origin): as if at the end.
+        #expect(fades(origin: 5000, visibleWidth: 1000, contentWidth: 3000) == [20, 0])
+        // A very narrow view: a third of it at most per end.
+        #expect(fades(origin: 100, visibleWidth: 30, contentWidth: 3000) == [10, 10])
+    }
+
+    @Test func fadeStopsMakeTheMask() throws {
+        #expect(S.fadeStops(origin: 0, visibleWidth: 1000, contentWidth: 900) == nil, "nothing hidden: no mask at all")
+        let start = try #require(S.fadeStops(origin: 0, visibleWidth: 1000, contentWidth: 3000))
+        #expect(start.map(\.opacity) == [1, 1, 1, 0], "the left end stays solid")
+        #expect(close(start.map(\.location), [0, 0, 0.98, 1]))
+        let mid = try #require(S.fadeStops(origin: 800, visibleWidth: 1000, contentWidth: 3000))
+        #expect(mid.map(\.opacity) == [0, 1, 1, 0])
+        #expect(close(mid.map(\.location), [0, 0.02, 0.98, 1]))
+        let end = try #require(S.fadeStops(origin: 2000, visibleWidth: 1000, contentWidth: 3000))
+        #expect(end.map(\.opacity) == [0, 1, 1, 1], "the right end stays solid")
+        // Locations never go backwards.
+        for o in stride(from: 0.0, through: 2000, by: 7) {
+            guard let s = S.fadeStops(origin: o, visibleWidth: 1000, contentWidth: 3000) else { continue }
+            #expect(zip(s, s.dropFirst()).allSatisfy { $0.location <= $1.location })
+        }
+    }
 }
