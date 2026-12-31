@@ -53,9 +53,9 @@ extension BrowserWindowController {
             guard let e = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp, .keyDown],
                                            until: Date(timeIntervalSinceNow: 0.1), inMode: .eventTracking, dequeue: true) else {
                 if NSEvent.pressedMouseButtons & 1 == 0 { break }
-                // Held still at the edge of a long column: keep scrolling, keep moving.
-                if dragging, !cancelled, !outside, tabAxis == .vertical {
-                    autoscrollColumn(atWindowPoint: lastPointer)
+                // Held still at the edge of a long column or strip: keep scrolling, keep moving.
+                if dragging, !cancelled, !outside {
+                    autoscrollTabs(atWindowPoint: lastPointer)
                     if dragTab(tab, toWindowPoint: lastPointer) { moved = true }
                 }
                 continue
@@ -88,7 +88,7 @@ extension BrowserWindowController {
                                      strip: (Double(strip.minX), Double(strip.minY), Double(strip.maxX), Double(strip.maxY))))
             if away != outside { outside = away; liftTabButton(tab, away) }
             if outside { continue }
-            autoscrollColumn(atWindowPoint: p)
+            autoscrollTabs(atWindowPoint: p)
             if dragTab(tab, toWindowPoint: p) { moved = true }
         }
         liftTabButton(tab, false)
@@ -172,8 +172,10 @@ extension BrowserWindowController {
         let bar = tabAxis == .horizontal ? NSRect(x: CGFloat(at) - 1, y: strip.minY, width: 2, height: strip.height)
             : NSRect(x: strip.minX, y: CGFloat(-at) - 1, width: strip.width, height: 2)
         marker.frame = content.convert(bar, from: nil)
-        // A place scrolled out of a column's view isn't drawn over the toolbar or its foot.
-        marker.isHidden = tabAxis == .vertical && !tabAreaInWindow.insetBy(dx: 0, dy: -2).contains(NSPoint(x: bar.midX, y: bar.midY))
+        // A place scrolled out of view isn't drawn over the toolbar, the
+        // column's foot, or the window buttons and New Tab beside the strip.
+        let shown = tabAxis == .vertical ? tabAreaInWindow.insetBy(dx: 0, dy: -2) : tabAreaInWindow.insetBy(dx: -3, dy: -2)
+        marker.isHidden = !shown.contains(NSPoint(x: bar.midX, y: bar.midY))
     }
 
     /// The dragged tab looks lifted while it would tear off.
@@ -210,7 +212,9 @@ extension BrowserWindowController {
     /// left and right edges in a strip, top and bottom ones in a column),
     /// in window coordinates, in tab order.
     func tabFramesInWindow() -> [(minX: Double, maxX: Double)] {
-        tabStripView.layoutSubtreeIfNeeded()
+        // Across the top the strip's width comes from its scroller (the
+        // row's width or its tabs'), so the layout starts there.
+        (tabAxis == .horizontal ? tabStripScroll : tabStripView).layoutSubtreeIfNeeded()
         return tabButtons.map { b in
             let r = b.convert(b.bounds, to: nil)
             return tabAxis.alongRange(minX: Double(r.minX), minY: Double(r.minY), maxX: Double(r.maxX), maxY: Double(r.maxY))

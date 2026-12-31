@@ -446,8 +446,15 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   at the column's foot, or drag the edge below 110 pt) shrinks it to 52 pt
   with one letter per tab: the title is in the tooltip and VoiceOver label,
   camera and audio marks stay, and Expand Tab Column (or a drag right) opens
-  it at the width it had. One setting for all windows, off by default. Across the top, many tabs now squeeze instead of widening the
-  window.
+  it at the width it had. One setting for all windows, off by default.
+- Many tabs across the top stay readable: a tab never gets narrower than
+  80 pt (a pinned one keeps its letter, 36 to 52 pt). Past that the strip
+  scrolls sideways, as in Firefox, where Safari and Chrome shrink tabs to
+  slivers. New Tab stays in view, the window never widens, and the tab in
+  front is always scrolled into view: when you select it (⌘1…9, Search
+  Tabs), open one in front, or make the window narrower. A tab opened in
+  the background doesn't move the strip. A mouse wheel or a sideways swipe
+  scrolls it, and dragging a tab near either end scrolls it too.
 - Page zoom: ⌘+ (or ⌘=), ⌘−, ⌘0 and View → Zoom In / Zoom Out / Actual
   Size, in Chrome's steps from 50% to 300%. The zoom is remembered per site
   (host without "www.", port kept) and every open tab on that site follows.
@@ -729,6 +736,7 @@ python3 -I scripts/serve-test-pages.py Tests/PinPages 8806   # in another termin
 .build/debug/ZeroBrowser --closedwindow-test out.png http://127.0.0.1:8820/other.html   # serve Tests/PinPages: a closed window reopens with ⌘⇧T in place, same tabs, order, pinned, asleep, front tab, back history and closed tabs; window vs tab by which closed last, and File ▸ Reopen's title; ⌘W on the last tab; merged and private windows not kept; private ⌘⇧T opens nothing; Clear History forgets them; Search Tabs lists a closed window as one row (never in a private window), Return reopens it, and a list that is up drops them on Clear History
 .build/debug/ZeroBrowser --pin-test out.png http://127.0.0.1:8806/other.html   # pin/unpin from the tab menu, block order, new tabs and Duplicate after it, Close Other / to the Right keep pinned, ⌘⇧T, session keep and reorder, no sleep; links from a pinned tab: real clicks to another site open a tab (as the page's link, muted, within the pop-up budget), same site / script clicks / unpinned tabs stay
 .build/debug/ZeroBrowser --reorder-test out.png http://127.0.0.1:8806/other.html   # same server: Move Tab Left/Right and ⌃⇧PageUp/PageDown (greyed out at the edges, no wrapping), drags through the tab's own tracking loop (live move, shown on mouse down, a wobble is a click, Escape puts it back), pinned block kept both ways, restored session keeps the order; Move Tab to New Window: same web view and script state, delegates retargeted (also after sleep), strip/title/session follow, pin and mute kept, greyed out for a lone tab and in private windows; tearing off: 30 pt below the strip still reorders, off-and-back and Escape stay, lifted (dimmed) while away, let go far below opens its own window with the tab under the pointer and fully on screen, a lone tab doesn't tear off; into another window: its strip (not its page) is the drop target, an insertion bar shows the place, the same page lands there in front (script state kept, delegates moved, session follows), a pinned tab joins the pinned block, a window's only tab moves and its window closes, private windows neither send nor take tabs; Move Tab to Window ▸ lists the other normal windows by front tab and count (greyed out in private windows) and moves the live tab there; Merge All Windows pulls every normal window's tabs in (front tab kept, pinned block whole, emptied windows close, private window untouched), greyed out with nothing to merge
+.build/debug/ZeroBrowser --tabscroll-test out.png http://127.0.0.1:8806/other.html   # same server: 30 tabs across the top: none narrower than 80 pt (pinned: its letter, at most 52 pt), the strip scrolls instead of widening the window, New Tab in view, the tab in front scrolled into view (selected, ⌘T, a narrower window), a background tab doesn't scroll it, wheel up/down scrolls it (clamped), a drag near either end scrolls it, few tabs: nothing scrolls; writes -overflow.png
 python3 -I scripts/serve-test-pages.py Tests/PrintPages 8799   # in another terminal
 .build/debug/ZeroBrowser --print-dir /tmp/pdf --print-test out.png http://127.0.0.1:8799/index.html   # ⌘P / Export as PDF…: safe name, clean tab/window title, paginated PDF, print CSS, Print backgrounds off/on, no address printed, greyed out when crashed or under a sheet, window.print(): sheet, prints the page, cooldown, cap of 3
 ```
