@@ -75,6 +75,16 @@ extension BrowserWindowController {
                 if dragging, !cancelled, !outside {
                     autoscrollTabs(atWindowPoint: lastPointer)
                     if dragTab(tab, toWindowPoint: lastPointer) { moved = true }
+                } else if dragging, !cancelled, let t = target {
+                    // Held at an end of another window's strip: that one
+                    // scrolls. Only while it can still take the tab; else
+                    // the target stays as shown, so letting go there beeps
+                    // (never a surprise new window).
+                    let screen = window.convertPoint(toScreen: lastPointer)
+                    if dropTarget(atScreen: screen, for: tab) === t {
+                        t.autoscrollTabs(atScreenPoint: screen)
+                        setTarget(t, at: screen)
+                    }
                 }
                 continue
             }
@@ -99,6 +109,8 @@ extension BrowserWindowController {
             // Over another window's strip: lifted from this one, shown landing there.
             let screen = window.convertPoint(toScreen: p)
             let over = dropTarget(atScreen: screen, for: tab)
+            // Near an end of that window's strip, it scrolls to its hidden tabs.
+            over?.autoscrollTabs(atScreenPoint: screen)
             setTarget(over, at: screen)
             let strip = tabAreaInWindow
             let away = over != nil || (canMoveToNewWindow(tab)
@@ -185,6 +197,7 @@ extension BrowserWindowController {
             dropMarker = v
             return v
         }()
+        defer { onDropMarkerForTest?() }
         marker.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
         // A bar across the strip, or a line across the column.
         let bar = tabAxis == .horizontal ? NSRect(x: CGFloat(at) - 1, y: strip.minY, width: 2, height: strip.height)
@@ -192,8 +205,16 @@ extension BrowserWindowController {
         marker.frame = content.convert(bar, from: nil)
         // A place scrolled out of view isn't drawn over the toolbar, the
         // column's foot, or the window buttons and New Tab beside the strip.
-        let shown = tabAxis == .vertical ? tabAreaInWindow.insetBy(dx: 0, dy: -2) : tabAreaInWindow.insetBy(dx: -3, dy: -2)
-        marker.isHidden = !shown.contains(NSPoint(x: bar.midX, y: bar.midY))
+        // Across the top, the place beside a tab cut at an end is drawn
+        // just inside that end (TabStripScroll.markerX).
+        let area = tabAreaInWindow
+        if tabAxis == .horizontal {
+            let x = TabStripScroll.markerX(Double(bar.midX), visibleMinX: Double(area.minX), visibleMaxX: Double(area.maxX))
+            if let x { marker.frame = content.convert(NSRect(x: CGFloat(x) - 1, y: strip.minY, width: 2, height: strip.height), from: nil) }
+            marker.isHidden = x == nil
+        } else {
+            marker.isHidden = !area.insetBy(dx: 0, dy: -2).contains(NSPoint(x: bar.midX, y: bar.midY))
+        }
     }
 
     /// The dragged tab looks lifted while it would tear off.

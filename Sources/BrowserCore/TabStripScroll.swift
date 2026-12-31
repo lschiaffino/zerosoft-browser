@@ -95,6 +95,20 @@ public enum TabStripScroll {
         return clamp(origin - step, contentWidth: contentWidth, visibleWidth: visibleWidth)
     }
 
+    /// Where the insertion bar is drawn along a scrolled strip, in window
+    /// points: at `x` when it is in view or within `slack` of an end (the
+    /// bar just past the last tab, outside a strip that hugs its tabs);
+    /// just inside the nearer end when the place is hidden by less than a
+    /// tab (`minimumWidth`: beside a tab cut at the edge, where the
+    /// pointer still is); nil when it is farther out (nothing drawn).
+    public static func markerX(_ x: Double, visibleMinX: Double, visibleMaxX: Double,
+                               slack: Double = 3, inset: Double = 1) -> Double? {
+        guard x.isFinite, visibleMaxX - visibleMinX > 2 * inset else { return nil }
+        if x >= visibleMinX - slack && x <= visibleMaxX + slack { return x }
+        if x < visibleMinX { return x > visibleMinX - minimumWidth ? visibleMinX + inset : nil }
+        return x < visibleMaxX + minimumWidth ? visibleMaxX - inset : nil
+    }
+
     /// While a tab is dragged near either end of a scrolled strip: the
     /// next origin (a step toward that end), or nil when the pointer
     /// isn't near an end or the strip can't go further. `pointerX`,

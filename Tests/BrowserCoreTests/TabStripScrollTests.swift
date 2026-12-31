@@ -78,6 +78,23 @@ import Testing
         a.count == b.count && zip(a, b).allSatisfy { abs($0 - $1) < 1e-9 }
     }
 
+    @Test func insertionBarStaysInsideTheStrip() {
+        // Strip seen from x 80 to 1080.
+        #expect(S.markerX(500, visibleMinX: 80, visibleMaxX: 1080) == 500)
+        // Just past an end (the bar after the last tab of a strip that
+        // hugs its tabs): where it is, as before.
+        #expect(S.markerX(1082, visibleMinX: 80, visibleMaxX: 1080) == 1082)
+        #expect(S.markerX(78, visibleMinX: 80, visibleMaxX: 1080) == 78)
+        // Beside a tab cut at an end: just inside it.
+        #expect(S.markerX(1100, visibleMinX: 80, visibleMaxX: 1080) == 1079)
+        #expect(S.markerX(40, visibleMinX: 80, visibleMaxX: 1080) == 81)
+        // A tab or more out of view: not drawn.
+        #expect(S.markerX(1080 + 81, visibleMinX: 80, visibleMaxX: 1080) == nil)
+        #expect(S.markerX(-10, visibleMinX: 80, visibleMaxX: 1080) == nil)
+        #expect(S.markerX(.nan, visibleMinX: 80, visibleMaxX: 1080) == nil)
+        #expect(S.markerX(80, visibleMinX: 80, visibleMaxX: 81) == nil, "no strip to draw in")
+    }
+
     @Test func endsFadeOnlyWhereTabsAreHidden() {
         #expect(S.fadeWidth > 0 && S.fadeWidth <= S.revealMargin, "the tab in front, revealed with its margin, is never faded")
         // At the start: only the right end fades.

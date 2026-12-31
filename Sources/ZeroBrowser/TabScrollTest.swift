@@ -200,7 +200,76 @@ final class TabScrollTest {
         controller.window?.setFrame(NSRect(x: 40, y: 40, width: 1200, height: 760), display: true)
         layout()
         check(scroll.stripOrigin <= scroll.stripContentWidth - scroll.stripVisibleWidth + 0.5, "wider again: never scrolled past the end")
-        after(0.6) { [self] in shoot("-overflow") { [self] in few() } }
+        after(0.6) { [self] in shoot("-overflow") { [self] in intoScrolled() } }
+    }
+
+    /// A tab dragged from another window and held at the right end of this
+    /// long strip: the strip scrolls, the insertion bar stays drawn inside
+    /// its end, and the tab lands among tabs that were hidden.
+    private func intoScrolled() {
+        guard let app = NSApp.delegate as? AppDelegate, let win = controller.window else { check(false, "the app"); return few() }
+        // Headless, other apps' windows sit over ours: this app's topmost window at the point stands in.
+        BrowserWindowController.windowNumberAt = { p in
+            NSApp.orderedWindows.first { $0.isVisible && NSMouseInRect(p, $0.frame, false) }?.windowNumber ?? 0
+        }
+        controller.select(controller.tabs[0])
+        layout()
+        // Under this window's strip and to the left: never over its right end.
+        let w2 = BrowserWindowController(initialURL: url(99))
+        app.show(w2)
+        w2.window?.setFrame(NSRect(x: win.frame.minX, y: win.frame.minY, width: 520, height: 320), display: true)
+        w2.window?.orderFront(nil)
+        after(0.6) { [self] in dragFrom(w2) }
+    }
+
+    private func dragFrom(_ w2: BrowserWindowController) {
+        guard let w2win = w2.window, let win = controller.window, let t = w2.tabs.first,
+              let b = w2.tabButtons.compactMap({ $0 as? TabButton }).first(where: { $0.tab === t }) else {
+            check(false, "the second window's tab"); return few()
+        }
+        w2win.contentView?.layoutSubtreeIfNeeded()
+        layout()
+        let visibleBefore = controller.tabButtons.lastIndex(where: inView) ?? 0
+        check(scroll.stripOrigin == 0, "the long strip starts at its start")
+        // Into this window's strip, near its right end: each move there is a
+        // scroll step. (The loop's held-still tick can't run headless: no
+        // button is really down, so the loop ends at its first idle turn.)
+        let area = rect(scroll)
+        let end = w2win.convertPoint(fromScreen: win.convertPoint(toScreen: NSPoint(x: area.maxX - 6, y: area.midY)))
+        check(w2.dropTarget(atScreen: win.convertPoint(toScreen: NSPoint(x: area.maxX - 6, y: area.midY)), for: t) === controller,
+              "this strip is where the other window's tab would land")
+        let r = b.convert(b.bounds, to: nil)
+        func ev(_ type: NSEvent.EventType, _ p: NSPoint) -> NSEvent? {
+            NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                               windowNumber: w2win.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                               pressure: type == .leftMouseUp ? 0 : 1)
+        }
+        let shown = controller.dropMarkerShownForTest
+        var path = [NSPoint(x: r.midX, y: r.midY - 10)]
+        path += Array(repeating: end, count: 12)
+        for p in path { if let e = ev(.leftMouseDragged, p) { NSApp.postEvent(e, atStart: false) } }
+        // Look at the bar just before letting go: drawn, inside the strip's end.
+        var barSeen = false
+        var midDragOrigin: CGFloat = 0
+        controller.onDropMarkerForTest = { [weak self] in
+            guard let self else { return }
+            midDragOrigin = max(midDragOrigin, self.scroll.stripOrigin)
+            guard let m = self.controller.dropMarker, !m.isHidden else { return }
+            let f = m.convert(m.bounds, to: nil)
+            if f.minX >= area.maxX - CGFloat(TabStripScroll.minimumWidth) - 4 && f.maxX <= area.maxX + 0.5 { barSeen = true }
+        }
+        if let up = ev(.leftMouseUp, end) { NSApp.postEvent(up, atStart: false) }
+        if let down = ev(.leftMouseDown, NSPoint(x: r.midX, y: r.midY)) { b.mouseDown(with: down) }
+        controller.onDropMarkerForTest = nil
+        let o = midDragOrigin
+        check(o >= 100, "held at the right end, the long strip scrolled toward its hidden tabs during the drag (\(o))")
+        check(controller.dropMarkerShownForTest > shown && barSeen, "the insertion bar was drawn by the strip's right end, inside it")
+        let at = controller.tabs.firstIndex { $0 === t }
+        // Without the scroll it lands beside the tab cut at the edge
+        // (visibleBefore + 1 or + 2); 14 pt steps past 100 pt move it further.
+        check(at.map { $0 >= visibleBefore + 3 } == true,
+              "let go there: the tab lands past the tab cut at the edge, among tabs that were out of view (at \(at ?? -1), last in view was \(visibleBefore))")
+        after(0.5) { [self] in shoot("-into") { [self] in few() } }
     }
 
     private func few() {
