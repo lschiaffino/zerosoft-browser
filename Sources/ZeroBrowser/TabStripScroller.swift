@@ -34,14 +34,9 @@ final class TabStripScrollView: NSScrollView {
     /// (`TabStripScroll.fadeStops`), so the row shows there is more to
     /// scroll to without arrows or a scroller. No mask (no offscreen
     /// pass) while everything fits.
-    private let fadeMask: CAGradientLayer = {
-        let g = CAGradientLayer()
-        g.startPoint = CGPoint(x: 0, y: 0.5)
-        g.endPoint = CGPoint(x: 1, y: 0.5)
-        return g
-    }()
+    private let fade = ScrollEdgeFade(vertical: false)
     /// The stops now shown (nil: no fade), for tests and the screenshot.
-    private(set) var fadeStopsShown: [(location: Double, opacity: Double)]?
+    var fadeStopsShown: [(location: Double, opacity: Double)]? { fade.stops }
 
     override func reflectScrolledClipView(_ clip: NSClipView) {
         super.reflectScrolledClipView(clip)
@@ -54,39 +49,50 @@ final class TabStripScrollView: NSScrollView {
     }
 
     func updateFade() {
-        let stops = TabStripScroll.fadeStops(origin: Double(stripOrigin), visibleWidth: Double(stripVisibleWidth),
-                                             contentWidth: Double(stripContentWidth))
-        fadeStopsShown = stops
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
-        guard let stops else {
-            if layer?.mask != nil { layer?.mask = nil }
-            return
-        }
-        wantsLayer = true
-        fadeMask.frame = bounds
-        fadeMask.contentsScale = window?.backingScaleFactor ?? 2
-        fadeMask.colors = stops.map { NSColor.black.withAlphaComponent(CGFloat($0.opacity)).cgColor }
-        fadeMask.locations = stops.map { NSNumber(value: $0.location) }
-        if layer?.mask !== fadeMask { layer?.mask = fadeMask }
+        fade.update(self, origin: stripOrigin, visible: stripVisibleWidth, content: stripContentWidth)
     }
 
     /// `cacheDisplay` ignores layer masks: the screenshot paints the fade
     /// over the strip, as the window's background shows through it.
     func paintFadeForCapture(at r: NSRect) {
-        guard let stops = fadeStopsShown, r.width > 0 else { return }
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            let bg = NSColor.windowBackgroundColor
-            let colors = stops.map { bg.withAlphaComponent(1 - CGFloat($0.opacity)) }
-            var locations = stops.map { CGFloat($0.location) }
-            NSGradient(colors: colors, atLocations: &locations, colorSpace: .sRGB)?.draw(in: r, angle: 0)
-        }
+        fade.paintForCapture(at: r, appearance: effectiveAppearance)
     }
 
     var stripOrigin: CGFloat { contentView.bounds.origin.x }
     var stripContentWidth: CGFloat { documentView?.frame.width ?? 0 }
     var stripVisibleWidth: CGFloat { contentView.bounds.width }
+}
+
+/// The vertical column's list: its top and bottom fade where rows are
+/// scrolled out of view, as the strip's ends do (Firefox fades its
+/// vertical pinned tabs the same way). The scroller stays as it was.
+final class TabColumnScrollView: NSScrollView {
+    private let fade = ScrollEdgeFade(vertical: true)
+    /// The stops now shown, top to bottom (nil: no fade).
+    var fadeStopsShown: [(location: Double, opacity: Double)]? { fade.stops }
+
+    override func reflectScrolledClipView(_ clip: NSClipView) {
+        super.reflectScrolledClipView(clip)
+        updateFade()
+    }
+
+    override func layout() {
+        super.layout()
+        updateFade()
+    }
+
+    func updateFade() {
+        fade.update(self, origin: columnOrigin, visible: columnVisibleHeight, content: columnContentHeight)
+    }
+
+    func paintFadeForCapture(at r: NSRect) {
+        fade.paintForCapture(at: r, appearance: effectiveAppearance)
+    }
+
+    /// How far the list is scrolled down from its top (the content is flipped).
+    var columnOrigin: CGFloat { contentView.bounds.origin.y }
+    var columnContentHeight: CGFloat { documentView?.frame.height ?? 0 }
+    var columnVisibleHeight: CGFloat { contentView.bounds.height }
 }
 
 extension BrowserWindowController {
@@ -177,7 +183,29 @@ extension BrowserWindowController {
     @discardableResult
     func revealFocusedTabButton(_ b: NSView) -> Bool {
         if tabAxis == .horizontal { return revealInStrip(b) }
-        b.scrollToVisible(b.bounds)
+        return revealInColumn(b)
+    }
+
+    /// Scrolls the column just enough to show this row, with
+    /// `TabStripScroll.revealMargin` above and below it (clear of the
+    /// faded ends, and the next row shows it is there). False before the
+    /// column has a height.
+    @discardableResult
+    func revealInColumn(_ b: NSView) -> Bool {
+        let s = tabColumnScroll
+        guard b.isDescendant(of: tabColumnDoc) else { return false }
+        // The column, not just its list: the list's height (a row just
+        // added) is set from above.
+        tabColumn.layoutSubtreeIfNeeded()
+        guard s.columnVisibleHeight > 0 else { return false }
+        let r = b.convert(b.bounds, to: tabColumnDoc)
+        let o = CGFloat(TabStripScroll.originToReveal(tabMinX: Double(r.minY), tabMaxX: Double(r.maxY), origin: Double(s.columnOrigin),
+                                                      visibleWidth: Double(s.columnVisibleHeight),
+                                                      contentWidth: Double(s.columnContentHeight)))
+        guard o != s.columnOrigin else { return true }
+        let clip = s.contentView
+        clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: o))
+        s.reflectScrolledClipView(clip)
         return true
     }
 
