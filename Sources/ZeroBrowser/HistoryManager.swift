@@ -326,6 +326,9 @@ final class HistoryMenu: NSObject, NSMenuDelegate {
         menu.addItem(withTitle: "Back", action: #selector(BrowserWindowController.goBack(_:)), keyEquivalent: "[")
         menu.addItem(withTitle: "Forward", action: #selector(BrowserWindowController.goForward(_:)), keyEquivalent: "]")
         menu.addItem(.separator())
+        // As in Safari; ⇧⌘T does the same when a window closed last.
+        menu.addItem(withTitle: "Reopen Last Closed Window", action: #selector(AppDelegate.reopenClosedWindow(_:)), keyEquivalent: "")
+        menu.addItem(.separator())
         let clear = NSMenuItem(title: "Clear History…", action: #selector(clearHistory(_:)), keyEquivalent: "")
         clear.target = self
         menu.addItem(clear)
@@ -431,6 +434,8 @@ final class HistoryMenu: NSObject, NSMenuDelegate {
     /// What "Clear History" does once confirmed.
     static func clear(since date: Date?, websiteData: Bool, completion: @escaping () -> Void = {}) {
         HistoryManager.shared.clear(since: date)
+        // Closed windows keep each tab's back/forward list: any clear forgets them all.
+        (NSApp.delegate as? AppDelegate)?.forgetClosedWindows()
         guard websiteData else { completion(); return }
         SiteDataManager.clear(since: date, in: websiteDataStore(), completion: completion)
     }

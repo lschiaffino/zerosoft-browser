@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-31 | Reopen Closed Window (a snapshot of the window's tabs when it closes, in memory; nothing at launch or on the load path). A/B against main in the same session: 79.9 / 206.5 MB, startup 265 (5-tab runs: 311): flat | 80.3 | 205.8 | n/a | 288 (5-tab runs: 289) | 535 |
 | 2026-12-30 | Reader says when a long page goes past what it reads (one flag, one fixed note; nothing on the load path). The 4,500-paragraph test page opens in Reader within the 3 s budget and stops at hour 3,365. Against #85: +1.0 / −0.2 MB, startup +2 ms: flat | 79.7 | 205.7 | n/a | 269 (5-tab runs: 266) | 487 |
 | 2026-12-30 | Reader tables keep empty cells and colspan. Nothing on the load path. When Reader opens, an empty visible cell is now one more block, and each cell gets one span read. Extraction of the test article, now with two tables: 7–13 ms. Against #84: −0.4 / +0.8 MB, startup −1 ms: flat | 78.7 | 205.9 | n/a | 267 (5-tab runs: 271) | 457 |
 | 2026-12-30 | Close tabs from Search Tabs, live list. Nothing at launch or on the load path. Each tab strip redraw posts one notification, which nothing observes unless Search Tabs is up. While it is up, a change in a listed window rebuilds the list once per run-loop turn (one pass over the listed tabs, as when it opens). Against #83: −0.2 / −0.3 MB, startup −12 ms: flat | 79.1 | 205.1 | n/a | 268 (5-tab runs: 279) | 495 |

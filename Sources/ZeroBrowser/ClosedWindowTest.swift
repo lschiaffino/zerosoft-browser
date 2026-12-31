@@ -1,0 +1,210 @@
+import AppKit
+import BrowserCore
+import WebKit
+
+/// `ZeroBrowser --closedwindow-test out.png http://127.0.0.1:PORT/other.html`
+/// (serve Tests/PinPages). Closes and reopens windows and checks: a closed
+/// normal window comes back with ⇧⌘T in its place with the same tabs in the
+/// same order, pinned and asleep, the same tab in front, its back history and
+/// its own closed tabs; ⇧⌘T brings back whichever closed last, window or tab,
+/// and File ▸ Reopen says which; closing the last tab with ⌘W makes a window
+/// that reopens with it; a window merged away or a private window is never
+/// kept; a private window's ⇧⌘T never brings back a normal window; History ▸
+/// Reopen Last Closed Window is greyed out with nothing to reopen.
+/// Prints PASS/FAIL per check, exits 0 only if all pass.
+final class ClosedWindowTest {
+    let controller: BrowserWindowController
+    let output: URL
+    let page: URL
+    private var failures = 0
+
+    init(controller: BrowserWindowController, output: URL, page: URL) {
+        self.controller = controller
+        self.output = output
+        self.page = page
+    }
+
+    private var app: AppDelegate! { NSApp.delegate as? AppDelegate }
+    private var stack: Int { app.closedWindows.entries.count }
+
+    private func check(_ ok: Bool, _ name: String) {
+        print("closedwindow-test: \(ok ? "PASS" : "FAIL") \(name)")
+        if !ok { failures += 1 }
+    }
+
+    private func sleeping(_ title: String, _ url: String, in w: BrowserWindowController, pinned: Bool = false) {
+        w.makeTab(selecting: false, restoring: Tab.Closed(index: w.tabs.count, url: URL(string: url), title: title, state: nil, pinned: pinned))
+    }
+
+    private func newWindow(_ mode: BrowsingMode = .normal) -> BrowserWindowController {
+        let w = BrowserWindowController(initialURL: nil, mode: mode)
+        app.show(w)
+        return w
+    }
+
+    /// File ▸ Reopen Closed Tab/Window as `w` validates it.
+    private func reopenItem(_ w: BrowserWindowController) -> (title: String, enabled: Bool) {
+        let item = NSMenuItem(title: "Reopen Closed Tab", action: #selector(BrowserWindowController.reopenClosedTab(_:)), keyEquivalent: "T")
+        let ok = w.validateMenuItem(item)
+        return (item.title, ok)
+    }
+
+    private func historyItemEnabled() -> Bool {
+        app.validateMenuItem(NSMenuItem(title: "Reopen Last Closed Window", action: #selector(AppDelegate.reopenClosedWindow(_:)), keyEquivalent: ""))
+    }
+
+    private var newest: BrowserWindowController? { app.windows.last }
+
+    func run() {
+        setvbuf(stdout, nil, _IOLBF, 0)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 90) { [weak self] in
+            print("closedwindow-test: FAIL timed out"); self?.failures += 1; self?.finish()
+        }
+        check(!historyItemEnabled(), "History ▸ Reopen Last Closed Window is greyed out with nothing closed")
+        check(reopenItem(controller).enabled == false, "⇧⌘T is greyed out with nothing to reopen")
+        controller.open(page, typed: true)
+
+        // B: a live tab with back history, a pinned and a plain sleeping tab, one closed tab.
+        let b = newWindow()
+        b.open(page, typed: true)
+        after(1.5) { [self] in
+            b.open(page.deletingLastPathComponent().appendingPathComponent("links.html"), typed: true)
+            after(1.5) { [self] in buildB(b) }
+        }
+    }
+
+    private func buildB(_ b: BrowserWindowController) {
+        check(b.current?.liveWebView?.canGoBack == true, "setup: the first tab has a page to go back to")
+        sleeping("Alpha docs", "https://docs.alpha.example/guide", in: b, pinned: true)
+        sleeping("Bravo weather", "https://weather.example/bravo", in: b)
+        sleeping("Charlie closed", "https://charlie.example/", in: b)
+        if let charlie = b.tabs.last { b.close(charlie) }
+        if let bravo = b.tabs.first(where: { $0.displayTitle == "Bravo weather" }) { b.select(bravo) }
+        let titles = b.tabs.map(\.displayTitle)
+        let frame = NSRect(x: 80, y: 60, width: 1100, height: 700)
+        b.window?.setFrame(frame, display: false)
+        let liveCount = app.windows.count
+        b.window?.close()
+        after(0.5) { [self] in
+            check(app.windows.count == liveCount - 1 && stack == 1, "a closed normal window is kept to reopen (\(stack))")
+            let item = reopenItem(controller)
+            check(item == ("Reopen Closed Window", true), "File ▸ Reopen says Reopen Closed Window (\(item))")
+            check(historyItemEnabled(), "History ▸ Reopen Last Closed Window is enabled")
+            controller.reopenClosedTab(nil) // ⇧⌘T
+            after(1.0) { [self] in reopened(titles: titles, frame: frame) }
+        }
+    }
+
+    private func reopened(titles: [String], frame: NSRect) {
+        guard let r = newest, r !== controller else { check(false, "⇧⌘T reopens the window"); return finish() }
+        check(stack == 0, "the reopened window leaves the list")
+        check(r.tabs.map(\.displayTitle) == titles, "same tabs in the same order (\(r.tabs.map(\.displayTitle)) vs \(titles))")
+        check(r.current?.displayTitle == "Bravo weather", "the same tab is in front (\(r.current?.displayTitle ?? "none"))")
+        check(r.tabs.first?.isPinned == true, "the pinned tab is still pinned")
+        check(r.tabs.filter { $0 !== r.current }.allSatisfy(\.isSuspended), "the tabs behind come back asleep")
+        check(r.window.map { NSEqualRects($0.frame, frame) } == true, "it comes back where it was (\(r.window?.frame ?? .zero))")
+        check(r.closedTabEntries.map(\.title) == ["Charlie closed"], "its own closed tabs come back with it")
+        check(r.window?.isVisible == true, "the window is on screen")
+        if let first = r.tabs.first(where: { $0.url?.lastPathComponent == "links.html" }) { r.select(first) }
+        after(1.5) { [self] in
+            check(r.current?.liveWebView?.canGoBack == true, "the woken tab still has its back history")
+            r.window?.contentView?.layoutSubtreeIfNeeded()
+            let url = URL(fileURLWithPath: output.deletingPathExtension().path + "-reopened.png")
+            SelfTest.writeWindowPNG(of: r, to: url) { [self] error in
+                print("closedwindow-test: \(error.map { "screenshot failed \($0)" } ?? "wrote \(url.path)")")
+                ordering(r)
+            }
+        }
+    }
+
+    /// A tab closed, then a window: ⇧⌘T brings back the window, then the tab.
+    private func ordering(_ r: BrowserWindowController) {
+        sleeping("Delta news", "https://news.example/delta", in: controller)
+        if let delta = controller.tabs.last { controller.close(delta) }
+        after(0.1) { [self] in
+            r.window?.close()
+            after(0.5) { [self] in
+                check(reopenItem(controller) == ("Reopen Closed Window", true), "the window closed after the tab comes first")
+                controller.reopenClosedTab(nil)
+                after(0.5) { [self] in
+                    check(newest?.tabs.count == 3 && stack == 0, "⇧⌘T brought the window back")
+                    check(reopenItem(controller) == ("Reopen Closed Tab", true), "then File ▸ Reopen says Reopen Closed Tab")
+                    controller.reopenClosedTab(nil)
+                    check(controller.tabs.last?.displayTitle == "Delta news", "and ⇧⌘T brings the tab back in its window")
+                    check(reopenItem(controller).enabled == false, "then nothing is left to reopen")
+                    newest?.window?.close()
+                    after(0.5) { [self] in lastTab() }
+                }
+            }
+        }
+    }
+
+    /// ⌘W on a window's only tab closes it; ⇧⌘T brings it back with that tab.
+    private func lastTab() {
+        app.closedWindows = ClosedTabStack(limit: ClosedWindows.limit)
+        let d = newWindow()
+        d.open(page.deletingLastPathComponent().appendingPathComponent("links.html"), typed: true)
+        after(1.5) { [self] in
+            d.closeTab(nil) // ⌘W
+            after(0.5) { [self] in
+                check(stack == 1 && app.closedWindows.entries.last?.tabs.map(\.title) == ["Links from a pinned tab"],
+                      "⌘W on the last tab keeps its window with that tab (\(app.closedWindows.entries.last?.tabs.map(\.title) ?? []))")
+                check(app.closedWindows.entries.last?.closedTabs.isEmpty == true, "that tab isn't also a closed tab of it")
+                controller.reopenClosedTab(nil)
+                after(1.0) { [self] in
+                    check(newest !== controller && newest?.tabs.map(\.displayTitle) == ["Links from a pinned tab"],
+                          "it reopens with its tab (\(newest?.tabs.map(\.displayTitle) ?? []))")
+                    newest?.window?.close()
+                    app.closedWindows = ClosedTabStack(limit: ClosedWindows.limit)
+                    merged()
+                }
+            }
+        }
+    }
+
+    /// Windows merged into this one and private windows are never kept.
+    private func merged() {
+        let e = newWindow()
+        sleeping("Foxtrot shop", "https://shop.example/foxtrot", in: e)
+        after(0.5) { [self] in
+            controller.mergeAllWindows(nil)
+            after(0.5) { [self] in
+                check(!app.windows.contains { $0 === e } && stack == 0, "a window merged away is not kept (\(stack))")
+                let p = newWindow(.private)
+                sleeping("Secret private thing", "https://secret.example/", in: p)
+                after(0.5) { [self] in
+                    p.window?.close()
+                    after(0.5) { [self] in
+                        check(stack == 0, "a closed private window is never kept")
+                        let f = newWindow()
+                        sleeping("Golf club", "https://golf.example/", in: f)
+                        after(0.3) { [self] in
+                            f.window?.close()
+                            let p2 = newWindow(.private)
+                            after(0.5) { [self] in
+                                check(stack == 1, "setup: a normal window is waiting")
+                                check(reopenItem(p2).enabled == false, "a private window's ⇧⌘T never brings back a normal window")
+                                let before = app.windows.count
+                                p2.reopenClosedTab(nil)
+                                check(app.windows.count == before && stack == 1, "⇧⌘T in a private window opened nothing")
+                                p2.window?.close()
+                                // "since now" removes no real history entry, but closed windows all go.
+                                HistoryMenu.clear(since: Date(), websiteData: false)
+                                check(stack == 0 && !historyItemEnabled(), "Clear History forgets closed windows (their tabs' history)")
+                                finish()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func finish() {
+        print("closedwindow-test: \(failures == 0 ? "ALL PASS" : "\(failures) FAILED")")
+        let code: Int32 = failures == 0 ? 0 : 1
+        DispatchQueue.main.async { exit(code) }
+    }
+
+    private func after(_ s: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + s, execute: f) }
+}
