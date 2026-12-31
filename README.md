@@ -686,7 +686,7 @@ Needs only the Xcode Command Line Tools (Swift 6), macOS 14+.
 swift build
 .build/debug/ZeroBrowser                     # run
 ./scripts/test.sh                            # AgentCore tests (Swift Testing, no Xcode)
-.build/debug/ZeroBrowser --selftest out.png [url]   # load, read snapshot, screenshot, quit
+.build/debug/ZeroBrowser --selftest out.png [url]   # load, check the page fills its place (agent closed and open; exit 1 if not), read snapshot, screenshot, quit
 scripts/bench.sh [runs] [tab counts] [--suspend]   # memory footprint + startup, results in PERF.md
 BENCH_URL=http://127.0.0.1:8765/page.html scripts/bench.sh 3 8 --restore   # restored-session footprint
 .build/debug/ZeroBrowser --tracker-bench out.json bench/tracker-sites.txt --blocking none|starter|all   # NETWORK: loads the public sites in the list in a private window, counts requests to other sites and blocked loads per page (results in PERF.md); none = no rules, the stand-in for a browser without blocking
