@@ -42,6 +42,38 @@ enum VerticalTabsSetting {
             NotificationCenter.default.post(name: widthDidChange, object: nil)
         }
     }
+
+    /// View ▸ Collapse Tab Column (⌃⌘S): the column shrinks to one letter
+    /// per tab; `width` is kept to open at again. Posts `widthDidChange`.
+    static let collapsedKey = "TabColumnCollapsed"
+    private static var collapsedMemory: Bool?
+
+    static var isCollapsed: Bool {
+        get { collapsedMemory ?? (persists ? UserDefaults.standard.bool(forKey: collapsedKey) : false) }
+        set {
+            guard newValue != isCollapsed else { return }
+            collapsedMemory = newValue
+            if persists { UserDefaults.standard.set(newValue, forKey: collapsedKey) }
+            NotificationCenter.default.post(name: widthDidChange, object: nil)
+        }
+    }
+
+    /// The column's width on screen, collapsed or not.
+    static var shownWidth: Double { TabColumnWidth.shown(width: width, collapsed: isCollapsed) }
+
+    /// Both at once (the end of an edge drag, a double-click): every window
+    /// follows once, not through an in-between state.
+    static func setColumn(width w: Double, collapsed c: Bool) {
+        let w = TabColumnWidth.clamped(w)
+        guard w != width || c != isCollapsed else { return }
+        widthMemory = w
+        collapsedMemory = c
+        if persists {
+            UserDefaults.standard.set(w, forKey: widthKey)
+            UserDefaults.standard.set(c, forKey: collapsedKey)
+        }
+        NotificationCenter.default.post(name: widthDidChange, object: nil)
+    }
 }
 
 /// The column's right edge: drag it to make the tabs wider or narrower
@@ -63,10 +95,15 @@ final class TabColumnResizeHandle: NSView {
 
     override func mouseDown(with event: NSEvent) {
         guard let controller, let window else { return }
-        if event.clickCount == 2 { VerticalTabsSetting.width = TabColumnWidth.standard; return }
+        if event.clickCount == 2 {
+            VerticalTabsSetting.setColumn(width: TabColumnWidth.standard, collapsed: false)
+            return
+        }
         let startX = event.locationInWindow.x
-        let start = Double(controller.tabColumnWidthConstraint?.constant ?? CGFloat(TabColumnWidth.standard))
-        var moved = false
+        // The width to open at (kept while collapsed), and whether it starts shut.
+        let start = VerticalTabsSetting.width
+        let startCollapsed = VerticalTabsSetting.isCollapsed
+        var last = (width: start, collapsed: startCollapsed)
         // The page under the pointer would show its own cursor mid-drag.
         NSCursor.resizeLeftRight.push()
         defer { NSCursor.pop() }
@@ -76,25 +113,34 @@ final class TabColumnResizeHandle: NSView {
                 if NSEvent.pressedMouseButtons & 1 == 0 { break }
                 continue
             }
-            let w = TabColumnWidth.dragged(from: start, dx: Double(e.locationInWindow.x - startX))
-            controller.setTabColumnWidth(CGFloat(w))
-            moved = moved || w != start
+            let r = TabColumnWidth.dragged(from: start, startCollapsed: startCollapsed, dx: Double(e.locationInWindow.x - startX))
+            // Only this window follows live (its rows change shape on a snap).
+            controller.setTabColumnWidth(CGFloat(TabColumnWidth.shown(width: r.width, collapsed: r.collapsed)), collapsed: r.collapsed)
+            last = r
             if e.type == .leftMouseUp { break }
         }
         // Saved once, at the end: every window follows then.
-        if moved, let w = controller.tabColumnWidthConstraint?.constant { VerticalTabsSetting.width = Double(w) }
+        VerticalTabsSetting.setColumn(width: last.width, collapsed: last.collapsed)
     }
 
     // VoiceOver: increment / decrement by 20 pt, the new width read out.
     override func accessibilityPerformIncrement() -> Bool { step(20) }
     override func accessibilityPerformDecrement() -> Bool { step(-20) }
     private func step(_ d: Double) -> Bool {
-        VerticalTabsSetting.width += d
+        if VerticalTabsSetting.isCollapsed {
+            // Collapsed: increment opens it (at the width kept); decrement does nothing.
+            guard d > 0 else { return false }
+            VerticalTabsSetting.isCollapsed = false
+        } else if d < 0, VerticalTabsSetting.width <= TabColumnWidth.minimum {
+            VerticalTabsSetting.isCollapsed = true // one step below the minimum: shut
+        } else {
+            VerticalTabsSetting.width += d
+        }
         NSAccessibility.post(element: self, notification: .valueChanged)
         return true
     }
-    override func accessibilityValue() -> Any? { Int(VerticalTabsSetting.width) }
-    override func accessibilityMinValue() -> Any? { Int(TabColumnWidth.minimum) }
+    override func accessibilityValue() -> Any? { Int(VerticalTabsSetting.shownWidth) }
+    override func accessibilityMinValue() -> Any? { Int(TabColumnWidth.collapsed) }
     override func accessibilityMaxValue() -> Any? { Int(TabColumnWidth.maximum) }
 }
 
@@ -129,8 +175,11 @@ extension BrowserWindowController {
         tabColumnScroll.documentView = tabColumnDoc
         tabColumnDoc.translatesAutoresizingMaskIntoConstraints = false
 
-        let newTab = NSButton(title: "New Tab", image: NSImage(systemSymbolName: "plus", accessibilityDescription: nil)!,
-                              target: self, action: #selector(newTab(_:)))
+        let newTab = tabColumnNewTab
+        newTab.title = "New Tab"
+        newTab.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
+        newTab.target = self
+        newTab.action = #selector(newTab(_:))
         newTab.bezelStyle = .recessed
         newTab.isBordered = false
         newTab.imagePosition = .imageLeading
@@ -138,10 +187,31 @@ extension BrowserWindowController {
         newTab.font = .systemFont(ofSize: 12)
         newTab.contentTintColor = .secondaryLabelColor
         newTab.toolTip = "New Tab (⌘T)"
+        newTab.setAccessibilityLabel("New Tab")
+        // A narrow private window's foot: the title gives way, never the fold button.
+        newTab.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        newTab.lineBreakMode = .byTruncatingTail
+        // Collapse / expand, as the arrow atop Chrome's side tabs.
+        let fold = tabColumnCollapseButton
+        fold.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: nil)
+        fold.imagePosition = .imageOnly
+        fold.target = self
+        fold.action = #selector(toggleTabColumnCollapsed(_:))
+        fold.bezelStyle = .recessed
+        fold.isBordered = false
+        fold.contentTintColor = .secondaryLabelColor
+        fold.setContentHuggingPriority(.required, for: .horizontal)
+        fold.setContentCompressionResistancePriority(.required, for: .horizontal)
+        fold.toolTip = "Collapse Tabs (⌃⌘S)"
+        fold.setAccessibilityLabel("Collapse Tabs")
         tabColumnPrivateBadge.setContentHuggingPriority(.required, for: .horizontal)
-        let foot = NSStackView(views: [newTab, NSView(), tabColumnPrivateBadge])
+        let foot = tabColumnFoot
+        foot.setViews([newTab, NSView(), tabColumnPrivateBadge, fold], in: .leading)
         foot.orientation = .horizontal
+        foot.spacing = 6
         foot.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 10)
+        let footHeight = foot.heightAnchor.constraint(equalToConstant: 26)
+        tabColumnFootHeight = footHeight
 
         let edge = NSBox(); edge.boxType = .separator
         tabColumnHandle.controller = self
@@ -158,7 +228,7 @@ extension BrowserWindowController {
             foot.leadingAnchor.constraint(equalTo: tabColumn.leadingAnchor),
             foot.trailingAnchor.constraint(equalTo: edge.leadingAnchor),
             foot.bottomAnchor.constraint(equalTo: tabColumn.bottomAnchor, constant: -6),
-            foot.heightAnchor.constraint(equalToConstant: 26),
+            footHeight,
             edge.topAnchor.constraint(equalTo: tabColumn.topAnchor),
             edge.bottomAnchor.constraint(equalTo: tabColumn.bottomAnchor),
             edge.trailingAnchor.constraint(equalTo: tabColumn.trailingAnchor),
@@ -177,12 +247,48 @@ extension BrowserWindowController {
         ])
     }
 
-    /// Sets the column's width now (during a drag, before it is saved).
-    func setTabColumnWidth(_ w: CGFloat) {
-        let w = CGFloat(TabColumnWidth.clamped(Double(w)))
-        guard let c = tabColumnWidthConstraint, c.constant != w else { return }
+    /// Sets the column's width now (during a drag, before it is saved), and
+    /// whether it is collapsed to letters.
+    func setTabColumnWidth(_ w: CGFloat, collapsed: Bool, render: Bool = true) {
+        let w = collapsed ? CGFloat(TabColumnWidth.collapsed) : CGFloat(TabColumnWidth.clamped(Double(w)))
+        let reshape = collapsed != tabColumnCompact
+        if reshape { applyTabColumnCompact(collapsed, render: render) }
+        guard let c = tabColumnWidthConstraint, c.constant != w || reshape else { return }
         c.constant = w
         window?.contentView?.layoutSubtreeIfNeeded()
+    }
+
+    /// Letters or titles: the rows and the foot change shape (a vertical
+    /// foot of icons when collapsed).
+    func applyTabColumnCompact(_ compact: Bool, render: Bool = true) {
+        tabColumnCompact = compact
+        let foot = tabColumnFoot
+        foot.orientation = compact ? .vertical : .horizontal
+        foot.alignment = compact ? .centerX : .centerY
+        foot.edgeInsets = compact ? NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
+                                  : NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 10)
+        foot.arrangedSubviews.first { !($0 is NSButton) && $0 !== tabColumnPrivateBadge }?.isHidden = compact
+        tabColumnNewTab.imagePosition = compact ? .imageOnly : .imageLeading
+        // New Tab and the fold button, and the eye in a private window.
+        let rows = CGFloat(2 + (tabColumnPrivateBadge.isHidden ? 0 : 1))
+        tabColumnFootHeight?.constant = compact ? rows * 22 + (rows - 1) * foot.spacing : 26
+        if let full = tabColumnBadgeFull {
+            // Collapsed: the badge's eye alone (its tooltip and VoiceOver label still say Private).
+            tabColumnPrivateBadge.attributedStringValue = compact ? full.attributedSubstring(from: NSRange(location: 0, length: 1)) : full
+        }
+        let title = compact ? "Expand Tabs" : "Collapse Tabs"
+        tabColumnCollapseButton.toolTip = "\(title) (⌃⌘S)"
+        tabColumnCollapseButton.setAccessibilityLabel(title)
+        if render, tabAxis == .vertical { renderTabs() }
+    }
+
+    @objc func toggleTabColumnCollapsed(_ sender: Any?) {
+        guard VerticalTabsSetting.isOn else { return }
+        VerticalTabsSetting.isCollapsed.toggle()
+    }
+
+    static func collapseTabColumnMenuTitle() -> String {
+        VerticalTabsSetting.isCollapsed ? "Expand Tab Column" : "Collapse Tab Column"
     }
 
     /// Follows the setting: moves the same tab strip (and its buttons, with
@@ -224,6 +330,9 @@ extension BrowserWindowController {
         tabColumn.isHidden = !vertical
         NSLayoutConstraint.deactivate(vertical ? horizontalOnly : verticalOnly)
         NSLayoutConstraint.activate(vertical ? verticalOnly : horizontalOnly)
+        // Collapsed or changed while the tabs were at the top: the column
+        // follows now (the rows are drawn once, just below).
+        if vertical { setTabColumnWidth(CGFloat(VerticalTabsSetting.shownWidth), collapsed: VerticalTabsSetting.isCollapsed, render: false) }
         renderTabs()
         window?.contentView?.layoutSubtreeIfNeeded()
         if vertical { revealCurrentTabInColumn() }
@@ -268,6 +377,7 @@ extension BrowserWindowController {
     func tabLayoutMenu() -> NSMenu {
         let m = NSMenu()
         m.addItem(withTitle: "Show Tabs Vertically", action: #selector(toggleVerticalTabs(_:)), keyEquivalent: "").target = self
+        m.addItem(withTitle: "Collapse Tab Column", action: #selector(toggleTabColumnCollapsed(_:)), keyEquivalent: "").target = self
         m.addItem(withTitle: "New Tab", action: #selector(newTab(_:)), keyEquivalent: "").target = self
         return m
     }

@@ -55,10 +55,11 @@ public enum TabStripAxis: Equatable, Sendable {
     /// titles are cut short; a column's rows have room for long ones (the
     /// row still truncates what doesn't fit). Pinned tabs keep their one
     /// letter in a strip and show their title in a column.
-    public func label(title: String, host: String?, pinned: Bool) -> String {
+    /// A collapsed column shows every tab as one letter, pinned or not.
+    public func label(title: String, host: String?, pinned: Bool, compact: Bool = false) -> String {
         switch self {
         case .horizontal: return pinned ? TabPinning.label(title: title, host: host) : String(title.prefix(28))
-        case .vertical: return String(title.prefix(120))
+        case .vertical: return compact ? TabPinning.label(title: title, host: host) : String(title.prefix(120))
         }
     }
 }
@@ -82,4 +83,26 @@ public enum TabColumnWidth {
     /// While the edge is dragged: the width it started at, moved by how far
     /// the pointer went (right is wider).
     public static func dragged(from start: Double, dx: Double) -> Double { clamped(start + dx) }
+
+    /// Collapsed (View ▸ Collapse Tab Column, ⌃⌘S): one letter per tab.
+    public static let collapsed = 52.0
+    /// Dragged narrower than this, the column snaps shut (as Finder's
+    /// sidebar does); wider, it opens at least at `minimum`.
+    public static let collapseBelow = 110.0
+
+    /// Where an edge drag leaves the column: from its starting width
+    /// (`collapsed` if it started shut), moved by `dx`. Below
+    /// `collapseBelow` it is collapsed (and keeps `start` as the width to
+    /// open at later); otherwise open at the clamped width.
+    public static func dragged(from start: Double, startCollapsed: Bool, dx: Double) -> (width: Double, collapsed: Bool) {
+        let raw = (startCollapsed ? collapsed : start) + dx
+        guard raw.isFinite else { return (clamped(start), startCollapsed) }
+        if raw < collapseBelow { return (clamped(start), true) }
+        return (clamped(raw), false)
+    }
+
+    /// The column's width on screen.
+    public static func shown(width: Double, collapsed isCollapsed: Bool) -> Double {
+        isCollapsed ? collapsed : clamped(width)
+    }
 }

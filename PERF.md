@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2026-12-31 | Collapse Tab Column (⌃⌘S: off by default; one more defaults read per window, two buttons in the column's foot; collapsed rows are the same buttons with one letter; nothing on the load path). Against #97: −0.3 / −0.1 MB, startup +3 ms, so flat | 73.3 | 200.0 | n/a | 268 (5-tab runs: 265) | 439 |
 | 2026-12-31 | Resizable tab column (one more 5 pt view per window and one defaults read at window creation; nothing on the load path). Against #96: −0.9 / 0.0 MB, startup +1 ms, so flat | 73.6 | 200.1 | n/a | 265 (5-tab runs: 274) | 439 |
 | 2026-12-31 | Search Tabs tells VoiceOver its count (one count of the rows and one announcement 0.4 s after typing pauses; one rebuild per keystroke instead of two). Against #95: +0.5 / −0.4 MB, startup +2 ms, so flat | 74.5 | 200.1 | n/a | 264 (5-tab runs: 265) | 436 |
 | 2026-12-31 | Show Tabs Vertically (off by default; the column is built once per window, hidden; nothing on the load path). Strip tabs now give way to the window (compression 400): before, 30 tabs pushed a window to 5,397 pt wide. Against #94: −6.1 / −5.2 MB, startup −9 ms (a quieter machine; nothing per tab changed), so flat | 74.0 | 200.5 | n/a | 262 (5-tab runs: 265) | 434 |

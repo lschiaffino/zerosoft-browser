@@ -573,6 +573,9 @@ enum MainMenu {
         view.addItem(withTitle: "Show Bookmarks Bar", action: #selector(BrowserWindowController.toggleBookmarksBar(_:)), keyEquivalent: "B")
         // As in Chrome: the tabs in a column on the left (VerticalTabs.swift).
         view.addItem(withTitle: "Show Tabs Vertically", action: #selector(BrowserWindowController.toggleVerticalTabs(_:)), keyEquivalent: "")
+        // ⌃⌘S, Finder's and Mail's Show/Hide Sidebar: the column down to letters.
+        view.addItem(withTitle: "Collapse Tab Column", action: #selector(BrowserWindowController.toggleTabColumnCollapsed(_:)), keyEquivalent: "s")
+            .keyEquivalentModifierMask = [.command, .control]
         view.addItem(.separator())
         view.addItem(withTitle: "Actual Size", action: #selector(BrowserWindowController.actualSize(_:)), keyEquivalent: "0")
         view.addItem(withTitle: "Zoom In", action: #selector(BrowserWindowController.zoomIn(_:)), keyEquivalent: "+")
