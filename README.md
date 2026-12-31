@@ -432,6 +432,16 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   tooltip gives the full name and the real site. ⇧⌘B is handled before the
   page, like ⌘D. Off by default, one setting for all windows (private ones
   too, since bookmarks are kept there).
+- Vertical tabs (View → Show Tabs Vertically, or right-click beside the
+  tabs; back with Show Tabs at the Top), as in Chrome, Edge and Firefox: the
+  tabs move to a column on the left with their full titles, the toolbar moves
+  up beside the window buttons, and a long list scrolls to the tab in front.
+  Everything a tab does works the same there: its menu, pinned tabs first
+  (with a pin), sleeping tabs dimmed, dragging up and down to reorder (the
+  list scrolls at its edges), sideways off the column to tear it off, into
+  another window's column or strip. One setting for all windows, off by
+  default. Across the top, many tabs now squeeze instead of widening the
+  window.
 - Page zoom: ⌘+ (or ⌘=), ⌘−, ⌘0 and View → Zoom In / Zoom Out / Actual
   Size, in Chrome's steps from 50% to 300%. The zoom is remembered per site
   (host without "www.", port kept) and every open tab on that site follows.

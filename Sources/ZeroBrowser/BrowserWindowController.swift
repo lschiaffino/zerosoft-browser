@@ -22,9 +22,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// "Private" at the end of the tab row of a private window.
     private let privateBadge = NSTextField(labelWithString: "")
     /// Test aid (--private-test).
-    var privateBadgeVisibleForTest: Bool { !privateBadge.isHidden && privateBadge.window != nil }
+    var privateBadgeVisibleForTest: Bool {
+        let badge = tabAxis == .vertical ? tabColumnPrivateBadge : privateBadge
+        return !badge.isHidden && badge.window != nil && (tabAxis == .horizontal || !tabColumn.isHidden)
+    }
 
-    private let backButton = BrowserWindowController.iconButton("chevron.left", "Back")
+    let backButton = BrowserWindowController.iconButton("chevron.left", "Back")
     private let forwardButton = BrowserWindowController.iconButton("chevron.right", "Forward")
     private let reloadButton = BrowserWindowController.iconButton("arrow.clockwise", "Reload")
     /// Test aid (--hang-test): the toolbar's reload/stop button as sender.
@@ -44,6 +47,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         if let audioObserverToken { NotificationCenter.default.removeObserver(audioObserverToken) }
         if let bookmarksObserver { NotificationCenter.default.removeObserver(bookmarksObserver) }
         if let zoomObserver { NotificationCenter.default.removeObserver(zoomObserver) }
+        if let tabLayoutObserver { NotificationCenter.default.removeObserver(tabLayoutObserver) }
     }
     /// Test aid (--private-test).
     var downloadsButtonVisibleForTest: Bool { !downloadsButton.isHidden }
@@ -93,7 +97,24 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     let bookmarksBar = BookmarksBarView()
     private var bookmarksBarHeight: NSLayoutConstraint?
     private var bookmarksBarObserver: NSObjectProtocol?
-    private let tabStrip = NSStackView()
+    let tabStrip = NSStackView()
+    /// View ▸ Show Tabs Vertically (VerticalTabs.swift): which way the tabs
+    /// run, the left column that holds them then, and what moves between
+    /// the two layouts.
+    var tabAxis: TabStripAxis = .horizontal
+    let tabColumn = NSView()
+    let tabColumnScroll = NSScrollView()
+    let tabColumnDoc = FlippedView()
+    let tabColumnPrivateBadge = NSTextField(labelWithString: "")
+    var tabRow: NSStackView?
+    var toolbarStack: NSStackView?
+    var tabRowHeight: NSLayoutConstraint?
+    var toolbarTop: NSLayoutConstraint?
+    var horizontalOnly: [NSLayoutConstraint] = []
+    var verticalOnly: [NSLayoutConstraint] = []
+    var tabLayoutObserver: NSObjectProtocol?
+    /// The tab the column last scrolled to.
+    weak var revealedTab: Tab?
     let webContainer = NSView()
     private let split = NSSplitView()
     let sidebar = AgentSidebar()
@@ -343,6 +364,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         privateBadge.setContentHuggingPriority(.required, for: .horizontal)
         privateBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
         privateBadge.isHidden = !isPrivate
+        tabColumnPrivateBadge.attributedStringValue = badge
+        tabColumnPrivateBadge.toolTip = privateBadge.toolTip
+        tabColumnPrivateBadge.setAccessibilityLabel("Private window")
+        tabColumnPrivateBadge.isHidden = !isPrivate
 
         tabStrip.orientation = .horizontal
         tabStrip.spacing = 4
@@ -352,11 +377,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         tabRow.orientation = .horizontal
         tabRow.spacing = 6
         tabRow.edgeInsets = NSEdgeInsets(top: 0, left: 78, bottom: 0, right: 10)
+        tabRow.menu = tabLayoutMenu()
+        self.tabRow = tabRow
 
         let toolbar = NSStackView(views: [backButton, forwardButton, reloadButton, securityButton, addressField, captureButton, audioButton, readerStyleButton, readerButton, zoomButton, bookmarkButton, popupButton, shieldLabel, downloadsButton, agentButton])
         toolbar.orientation = .horizontal
         toolbar.spacing = 8
         toolbar.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
+        toolbarStack = toolbar
+        buildTabColumn()
 
         split.isVertical = true
         split.dividerStyle = .thin
@@ -373,7 +402,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         findBarHeight = findBar.heightAnchor.constraint(equalToConstant: 0)
 
         bookmarksBarHeight = bookmarksBar.heightAnchor.constraint(equalToConstant: 0)
-        for v in [tabRow, toolbar, bookmarksBar, findBar, split] as [NSView] {
+        for v in [tabRow, toolbar, bookmarksBar, tabColumn, findBar, split] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(v)
         }
@@ -381,12 +410,30 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         line.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(line)
 
+        let rowHeight = tabRow.heightAnchor.constraint(equalToConstant: 26)
+        let barTop = toolbar.topAnchor.constraint(equalTo: tabRow.bottomAnchor, constant: 6)
+        tabRowHeight = rowHeight
+        toolbarTop = barTop
+        // The page and the find bar start at the window's left edge, or
+        // right of the tab column.
+        horizontalOnly = [
+            findBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            split.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+        ]
+        verticalOnly = [
+            findBar.leadingAnchor.constraint(equalTo: tabColumn.trailingAnchor),
+            split.leadingAnchor.constraint(equalTo: tabColumn.trailingAnchor),
+        ]
         NSLayoutConstraint.activate([
             tabRow.topAnchor.constraint(equalTo: content.topAnchor, constant: 4),
             tabRow.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             tabRow.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            tabRow.heightAnchor.constraint(equalToConstant: 26),
-            toolbar.topAnchor.constraint(equalTo: tabRow.bottomAnchor, constant: 6),
+            rowHeight,
+            barTop,
+            tabColumn.topAnchor.constraint(equalTo: bookmarksBar.bottomAnchor),
+            tabColumn.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            tabColumn.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            tabColumn.widthAnchor.constraint(equalToConstant: Self.tabColumnWidth),
             toolbar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             toolbar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             toolbar.heightAnchor.constraint(equalToConstant: 30),
@@ -398,16 +445,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             bookmarksBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             bookmarksBarHeight!,
             findBar.topAnchor.constraint(equalTo: bookmarksBar.bottomAnchor),
-            findBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             findBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             findBarHeight!,
             split.topAnchor.constraint(equalTo: findBar.bottomAnchor),
-            split.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             split.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             split.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             sidebar.view.widthAnchor.constraint(greaterThanOrEqualToConstant: 300),
         ])
         syncBookmarksBar()
+        tabLayoutObserver = NotificationCenter.default.addObserver(forName: VerticalTabsSetting.didChange, object: nil, queue: .main) { [weak self] _ in
+            self?.syncTabLayout()
+        }
+        syncTabLayout()
     }
 
     /// Shows or hides the bar to match the setting (every window follows it).
@@ -702,8 +751,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     func renderTabs() {
         tabStrip.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for (i, tab) in tabs.enumerated() {
-            // A pinned tab is compact: one letter, the full title in its tooltip.
-            let label = tab.isPinned ? TabPinning.label(title: tab.displayTitle, host: tab.url?.host) : String(tab.displayTitle.prefix(28))
+            // A pinned tab in the strip is compact: one letter, the full title
+            // in its tooltip. A column has room for every title.
+            let label = tabAxis.label(title: tab.displayTitle, host: tab.url?.host, pinned: tab.isPinned)
             let b = TabButton(title: label, target: self, action: #selector(tabClicked(_:)))
             b.tab = tab
             b.controller = self
@@ -717,9 +767,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             if tab.isPinned {
                 b.toolTip = tab.displayTitle + (b.toolTip.map { "\n" + $0 } ?? "")
                 b.setAccessibilityLabel("\(tab.displayTitle), pinned")
-                let w = b.widthAnchor.constraint(greaterThanOrEqualToConstant: 36)
-                w.priority = .defaultHigh // a full strip may squeeze it
-                w.isActive = true
+                if tabAxis == .horizontal {
+                    let w = b.widthAnchor.constraint(greaterThanOrEqualToConstant: 36)
+                    // A full strip may squeeze it; never strong enough to widen the window.
+                    w.priority = Self.tabWidthPriority + 1
+                    w.isActive = true
+                }
+            } else if tabAxis == .vertical {
+                b.toolTip = tab.displayTitle + (b.toolTip.map { "\n" + $0 } ?? "")
             }
             if tab.isSuspended {
                 // Dimmed title: the tab sleeps and reloads when clicked.
@@ -729,10 +784,30 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             }
             Self.markCapture(b, status: tab.captureStatus)
             Self.markAudio(b, audio: tab.audio)
-            b.widthAnchor.constraint(lessThanOrEqualToConstant: 220).isActive = true
+            if tabAxis == .vertical, tab.isPinned, b.image == nil {
+                // A column row says it's pinned with a pin (a capture or audio mark comes first).
+                b.image = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: nil)?
+                    .withSymbolConfiguration(.init(pointSize: 9, weight: .semibold))
+                b.imagePosition = .imageLeading
+            }
             if tab === liftedTab { b.alphaValue = 0.45 }
             tabStrip.addArrangedSubview(b)
+            if tabAxis == .horizontal {
+                b.widthAnchor.constraint(lessThanOrEqualToConstant: 220).isActive = true
+                // Titles give way to the window: at the default (750, above
+                // the window's own size, 500) 30 tabs pushed the window to
+                // 5,000 pt wide, off the screen.
+                b.setContentCompressionResistancePriority(Self.tabWidthPriority, for: .horizontal)
+            } else {
+                // Full-width rows, title from the left, as in Chrome's and Edge's side tabs.
+                b.alignment = .left
+                b.widthAnchor.constraint(equalTo: tabStrip.widthAnchor).isActive = true
+                b.heightAnchor.constraint(equalToConstant: Self.tabRowHeightInColumn).isActive = true
+            }
         }
+        // Only when another tab comes to the front (a title changing in a
+        // background tab, or a drag, never scrolls the list away).
+        if tabAxis == .vertical, current !== revealedTab, liftedTab == nil { revealCurrentTabInColumn() }
         // Every tab change (open, close, select, navigate, title) passes here.
         SessionManager.shared.scheduleSave()
         // Search Tabs, if up in a window listing this one, follows.

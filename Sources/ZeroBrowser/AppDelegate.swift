@@ -33,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var tabSearchTest: TabSearchTest?
     var closedWindowTest: ClosedWindowTest?
     var reorderTest: ReorderTest?
+    var verticalTabsTest: VerticalTabsTest?
     var privateTest: PrivateTest?
     var siteDataTest: SiteDataTest?
     var settingsTest: SettingsTest?
@@ -47,7 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = CommandLine.arguments
-        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--historywindow-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test", "--sitedata-test", "--settings-test", "--print-test", "--form-test", "--userinfo-test","--audio-test", "--pin-test", "--tabsearch-test", "--closedwindow-test", "--reorder-test", "--blocking-test", "--tracker-bench", "--watchdog-test", "--lookalike-test", "--linktracking-test", "--linkclick-test", "--reader-test"].contains { args.contains($0) }
+        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--historywindow-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test", "--sitedata-test", "--settings-test", "--print-test", "--form-test", "--userinfo-test","--audio-test", "--pin-test", "--tabsearch-test", "--closedwindow-test", "--reorder-test", "--verticaltabs-test", "--blocking-test", "--tracker-bench", "--watchdog-test", "--lookalike-test", "--linktracking-test", "--linkclick-test", "--reader-test"].contains { args.contains($0) }
         // First, before anything reads a setting: tests never see or change
         // the user's real settings.
         if testMode {
@@ -128,6 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         BookmarkManager.shared.configure(testMode: testMode, customFile: bookmarksFile)
         BookmarksBarSetting.persists = !testMode
+        VerticalTabsSetting.persists = !testMode
         SiteDataManager.allowsDefaultStore = !testMode
         let zoomFile = args.firstIndex(of: "--zoom-file").flatMap { $0 + 1 < args.count ? URL(fileURLWithPath: args[$0 + 1]) : nil }
         if let zoomFile, zoomFile.standardizedFileURL.resolvingSymlinksInPath() == ZoomManager.defaultURL.standardizedFileURL.resolvingSymlinksInPath() {
@@ -207,6 +209,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             wc.showWindow(nil)
             reorderTest = ReorderTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.reorderTest?.run() }
+        } else if let i = args.firstIndex(of: "--verticaltabs-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
+            let wc = BrowserWindowController(initialURL: nil)
+            show(wc)
+            verticalTabsTest = VerticalTabsTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.verticalTabsTest?.run() }
         } else if let i = args.firstIndex(of: "--tracker-bench"), i + 2 < args.count {
             guard let list = try? String(contentsOfFile: args[i + 2], encoding: .utf8), let level = TrackerBench.level(args) else {
                 print("tracker-bench: FAIL can't read \(args[i + 2])"); exit(2)
@@ -564,6 +571,8 @@ enum MainMenu {
         let downloads = view.addItem(withTitle: "Show Downloads", action: #selector(BrowserWindowController.showDownloads(_:)), keyEquivalent: "l")
         downloads.keyEquivalentModifierMask = [.command, .option]
         view.addItem(withTitle: "Show Bookmarks Bar", action: #selector(BrowserWindowController.toggleBookmarksBar(_:)), keyEquivalent: "B")
+        // As in Chrome: the tabs in a column on the left (VerticalTabs.swift).
+        view.addItem(withTitle: "Show Tabs Vertically", action: #selector(BrowserWindowController.toggleVerticalTabs(_:)), keyEquivalent: "")
         view.addItem(.separator())
         view.addItem(withTitle: "Actual Size", action: #selector(BrowserWindowController.actualSize(_:)), keyEquivalent: "0")
         view.addItem(withTitle: "Zoom In", action: #selector(BrowserWindowController.zoomIn(_:)), keyEquivalent: "+")

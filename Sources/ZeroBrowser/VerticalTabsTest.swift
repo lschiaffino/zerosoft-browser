@@ -1,0 +1,283 @@
+import AppKit
+import BrowserCore
+import WebKit
+
+/// `ZeroBrowser --verticaltabs-test out.png http://127.0.0.1:PORT/other.html`
+/// (serve Tests/PinPages, any page works). View ▸ Show Tabs Vertically:
+/// the same tabs move to a column on the left (top row gone, toolbar beside
+/// the window buttons, page right of the column), rows in tab order with
+/// full titles (pinned ones too), a click selects, a drag down reorders,
+/// Escape puts back, a sideways drag lifts the tab to tear it off, the
+/// insertion bar runs across the column, a long column scrolls to the tab
+/// in front, a new window follows the setting, the real defaults are never
+/// touched; Show Tabs at the Top brings the strip back as it was.
+/// Writes -vertical.png and -top.png. Prints PASS/FAIL, exits 0 only if all pass.
+final class VerticalTabsTest {
+    let controller: BrowserWindowController
+    let output: URL
+    let page: URL
+    private var failures = 0
+    private var realDefault: Any?
+
+    init(controller: BrowserWindowController, output: URL, page: URL) {
+        self.controller = controller
+        self.output = output
+        self.page = page
+    }
+
+    private func check(_ ok: Bool, _ name: String) {
+        print("verticaltabs-test: \(ok ? "PASS" : "FAIL") \(name)")
+        if !ok { failures += 1 }
+    }
+
+    private func url(_ n: Int) -> URL {
+        var c = URLComponents(url: page, resolvingAgainstBaseURL: false)!
+        c.queryItems = [URLQueryItem(name: "n", value: String(n))]
+        return c.url!
+    }
+
+    private func n(_ t: Tab) -> Int {
+        let q = t.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "n" }?.value }
+        return q.flatMap(Int.init) ?? -1
+    }
+
+    private var order: [Int] { controller.tabs.map(n) }
+    private func tab(_ number: Int) -> Tab? { controller.tabs.first { n($0) == number } }
+    private func button(_ t: Tab) -> TabButton? {
+        controller.tabButtons.compactMap { $0 as? TabButton }.first { $0.tab === t }
+    }
+    private func rect(_ v: NSView) -> NSRect { v.convert(v.bounds, to: nil) }
+
+    private func menuItem(_ action: Selector) -> NSMenuItem? {
+        func find(_ m: NSMenu?) -> NSMenuItem? {
+            for i in m?.items ?? [] {
+                if i.action == action { return i }
+                if let f = find(i.submenu) { return f }
+            }
+            return nil
+        }
+        return find(NSApp.mainMenu)
+    }
+
+    func run() {
+        setvbuf(stdout, nil, _IOLBF, 0)
+        realDefault = UserDefaults.standard.object(forKey: VerticalTabsSetting.key)
+        BrowserWindowController.windowNumberAt = { p in
+            NSApp.orderedWindows.first { $0.isVisible && NSMouseInRect(p, $0.frame, false) }?.windowNumber ?? 0
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in
+            print("verticaltabs-test: FAIL timed out"); self?.failures += 1; self?.finish()
+        }
+        controller.open(url(0), typed: true)
+        for i in 1..<30 {
+            controller.makeTab(selecting: false, restoring: Tab.Closed(index: i, url: url(i), title: "Tab \(i) — a long page title that a strip cuts",
+                                                                     state: nil))
+        }
+        if let t5 = tab(5) { controller.setPinned(t5, true) }
+        after(1.5) { [self] in toVertical() }
+    }
+
+    private func toVertical() {
+        guard let item = menuItem(#selector(BrowserWindowController.toggleVerticalTabs(_:))), let action = item.action else {
+            check(false, "View ▸ Show Tabs Vertically"); return finish()
+        }
+        check(controller.tabAxis == .horizontal && controller.tabColumn.isHidden && controller.tabStrip.superview === controller.tabRow,
+              "tabs start across the top")
+        let startWidth = controller.window?.frame.width ?? 0
+        check(startWidth <= 1280, "30 tabs across the top don't widen the window (\(startWidth))")
+        defer {
+            let w = controller.window?.frame.width ?? 0
+            check(w <= 1280, "nor does the column (\(w))")
+        }
+        _ = controller.validateMenuItem(item)
+        check(item.title == "Show Tabs Vertically" && item.menu?.title == "View", "View ▸ Show Tabs Vertically")
+        let horizontalWidth = controller.tabButtons.first.map { rect($0).width } ?? 0
+        NSApp.sendAction(action, to: controller, from: item)
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        _ = controller.validateMenuItem(item)
+        check(VerticalTabsSetting.isOn && controller.tabAxis == .vertical, "it turns vertical tabs on")
+        check(item.title == "Show Tabs at the Top", "and the item now reads Show Tabs at the Top")
+        check(UserDefaults.standard.object(forKey: VerticalTabsSetting.key).map { "\($0)" } == realDefault.map { "\($0)" },
+              "a test session never writes the real setting")
+        check(!controller.tabColumn.isHidden && controller.tabRow?.isHidden == true && controller.tabStrip.isDescendant(of: controller.tabColumn),
+              "the tabs are in the left column, the top row is gone")
+        check(controller.tabButtons.count == controller.tabs.count, "one row per tab (\(controller.tabButtons.count))")
+        let col = rect(controller.tabColumn)
+        let page = rect(controller.webContainer)
+        check(col.minX == 0 && abs(col.width - BrowserWindowController.tabColumnWidth) < 1 && page.minX >= col.maxX - 0.5,
+              "the column is on the left, the page right of it (column \(col), page \(page))")
+        let back = rect(controller.backButton)
+        let contentHeight = controller.window?.contentView?.bounds.height ?? 0
+        check(back.minX >= 70 && contentHeight - back.maxY < 10, "the toolbar moves up beside the window buttons (\(back))")
+        let rows = controller.tabButtons.map(rect)
+        let inOrder = zip(rows, rows.dropFirst()).allSatisfy { $0.minY > $1.maxY - 0.5 }
+        check(inOrder, "rows run top to bottom in tab order")
+        let w = rows.first?.width ?? 0
+        check(rows.allSatisfy { abs($0.width - w) < 0.5 } && w > BrowserWindowController.tabColumnWidth - 30 && w > horizontalWidth,
+              "rows are full width, wider than strip tabs (\(w) vs \(horizontalWidth))")
+        if let t5 = tab(5), let b = button(t5) {
+            check(b.title == t5.displayTitle && b.image != nil && controller.tabs.first === t5,
+                  "a pinned tab shows its whole title and a pin, first (\(b.title))")
+        }
+        if let t3 = tab(3), let b = button(t3) {
+            check(b.title.count > 28 && b.title == t3.displayTitle, "a long title isn't cut to the strip's 28 characters")
+        }
+        clicking()
+    }
+
+    private func mouse(_ type: NSEvent.EventType, _ p: NSPoint) -> NSEvent? {
+        NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                           windowNumber: controller.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1,
+                           pressure: type == .leftMouseUp ? 0 : 1)
+    }
+
+    private func dragPath(_ t: Tab, _ path: [NSPoint], escape: Bool = false, thenThrough later: [NSPoint] = []) {
+        guard let b = button(t), let w = controller.window else { check(false, "a row for the tab"); return }
+        let r = rect(b)
+        for p in path { if let e = mouse(.leftMouseDragged, p) { NSApp.postEvent(e, atStart: false) } }
+        if escape, let k = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                           windowNumber: w.windowNumber, context: nil, characters: "\u{1b}",
+                                           charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) {
+            NSApp.postEvent(k, atStart: false)
+        }
+        for p in later { if let e = mouse(.leftMouseDragged, p) { NSApp.postEvent(e, atStart: false) } }
+        if let up = mouse(.leftMouseUp, (path + later).last ?? NSPoint(x: r.midX, y: r.midY)) { NSApp.postEvent(up, atStart: false) }
+        if let down = mouse(.leftMouseDown, NSPoint(x: r.midX, y: r.midY)) { b.mouseDown(with: down) }
+    }
+
+    private func mid(_ t: Tab) -> NSPoint { button(t).map { let r = rect($0); return NSPoint(x: r.midX, y: r.midY) } ?? .zero }
+
+    private func clicking() {
+        guard let t2 = tab(2), let t1 = tab(1), let t3 = tab(3), let t4 = tab(4) else { check(false, "tabs 1–4"); return finish() }
+        dragPath(t2, [])
+        check(controller.current === t2, "a click on a row shows its tab")
+        check(order.prefix(5) == [5, 0, 1, 2, 3], "order before dragging (\(order.prefix(6)))")
+        // Tab 1 dragged down past tab 3's middle, in steps.
+        let a = mid(t1), z = mid(t3)
+        let steps = (1...8).map { NSPoint(x: a.x, y: a.y + (z.y - 4 - a.y) * CGFloat($0) / 8) }
+        dragPath(t1, steps)
+        check(Array(order.prefix(5)) == [5, 0, 2, 3, 1], "dragging a row down past its neighbours moves it there (\(order.prefix(6)))")
+        check(controller.current === t1, "the dragged tab is in front")
+        // Escape mid-drag: back in place, later moves ignored.
+        let moves = controller.tabDragMovesForTest
+        let b4 = mid(t4)
+        dragPath(t4, [NSPoint(x: b4.x, y: b4.y + 20), NSPoint(x: b4.x, y: mid(t2).y + 8)], escape: true,
+                 thenThrough: [NSPoint(x: b4.x, y: mid(t2).y + 30)])
+        check(controller.tabDragMovesForTest > moves && Array(order.prefix(6)) == [5, 0, 2, 3, 1, 4],
+              "Escape puts the row back (\(order.prefix(6)))")
+        // An unpinned row dragged to the very top stops under the pinned one.
+        let b0 = mid(t4)
+        dragPath(t4, [NSPoint(x: b0.x, y: b0.y + 10), NSPoint(x: b0.x, y: b0.y + 2000)])
+        check(Array(order.prefix(3)) == [5, 4, 0], "an unpinned row can't go above the pinned block (\(order.prefix(4)))")
+        // Down past the bottom of the window: it reorders, never tears off.
+        let before = (NSApp.delegate as? AppDelegate)?.windows.count ?? 0
+        var lifts: [Bool] = []
+        controller.onTabLiftForTest = { tab, up in if tab === t4 { lifts.append(up) } }
+        let c = mid(t4)
+        dragPath(t4, [NSPoint(x: c.x, y: c.y - 10), NSPoint(x: c.x, y: -400)], escape: true)
+        check(!lifts.contains(true), "dragged down off the window, a row is not lifted (\(lifts))")
+        lifts = []
+        // Sideways far over the page: lifted (it would tear off), Escape keeps it.
+        let d = mid(t4)
+        dragPath(t4, [NSPoint(x: d.x + 10, y: d.y), NSPoint(x: d.x + 400, y: d.y)], escape: true)
+        controller.onTabLiftForTest = nil
+        check(lifts.first == true && lifts.last == false, "dragged sideways over the page, it lifts to tear off, set down after (\(lifts))")
+        check(((NSApp.delegate as? AppDelegate)?.windows.count ?? 0) == before && controller.tabs.contains { $0 === t4 },
+              "Escape keeps it in this window")
+        check(controller.tabButtons.allSatisfy { $0.alphaValue == 1 } && controller.liftedTab == nil, "no row left dimmed")
+        // A small sideways wobble still reorders, it doesn't lift.
+        lifts = []
+        controller.onTabLiftForTest = { tab, up in if tab === t4 { lifts.append(up) } }
+        let e = mid(t4)
+        dragPath(t4, [NSPoint(x: e.x + 10, y: e.y), NSPoint(x: e.x + 60, y: e.y)])
+        controller.onTabLiftForTest = nil
+        check(!lifts.contains(true) && controller.tabs.contains { $0 === t4 }, "a short sideways move stays in the column (\(lifts))")
+        marker()
+    }
+
+    private func marker() {
+        controller.showDropMarker(2)
+        let bar = controller.dropMarker.map { controller.window?.contentView?.convert($0.frame, to: nil) ?? .zero } ?? .zero
+        let r1 = rect(controller.tabButtons[1]), r2 = rect(controller.tabButtons[2])
+        check(controller.dropMarker != nil && bar.height == 2 && bar.width > 150 && bar.midY <= r1.minY + 1 && bar.midY >= r2.maxY - 1,
+              "the insertion bar is a line across the column between rows 2 and 3 (\(bar))")
+        controller.showDropMarker(nil)
+        // Drop onto this column from elsewhere: under the pointer's row.
+        if let w = controller.window, let other = tab(10) {
+            let p = w.convertPoint(toScreen: NSPoint(x: r2.midX, y: r2.midY - 4))
+            let at = controller.insertionIndex(for: other, atScreen: p)
+            check(at == 3, "a tab arriving over the third row's lower half lands after it (\(at))")
+        }
+        scrolling()
+    }
+
+    private func scrolling() {
+        guard let last = controller.tabs.last else { return finish() }
+        let clip = controller.tabColumnScroll.contentView
+        check(controller.tabColumnDoc.frame.height > clip.bounds.height, "30 rows overflow the column (it scrolls)")
+        // A row dragged to the column's bottom edge scrolls the list and goes past the rows in view.
+        clip.scroll(to: .zero)
+        controller.tabColumnScroll.reflectScrolledClipView(clip)
+        if let t6 = tab(6) {
+            let area = controller.tabAreaInWindow
+            let visibleRows = controller.tabButtons.filter { area.contains(NSPoint(x: rect($0).midX, y: rect($0).midY)) }.count
+            let s = mid(t6)
+            dragPath(t6, [NSPoint(x: s.x, y: s.y - 10)] + Array(repeating: NSPoint(x: s.x, y: area.minY + 6), count: 12))
+            let place = controller.tabs.firstIndex { $0 === t6 } ?? 0
+            check(clip.bounds.origin.y > 50 && place >= visibleRows,
+                  "held at the bottom edge, the column scrolls and the row goes past the rows in view (scrolled \(clip.bounds.origin.y), place \(place) of \(visibleRows) in view)")
+        }
+        controller.select(last)
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        if let b = button(last) {
+            let r = b.convert(b.bounds, to: clip)
+            check(clip.bounds.contains(r), "the tab in front is scrolled into view (\(r) in \(clip.bounds))")
+        }
+        // A new window follows the setting.
+        let w2 = BrowserWindowController(initialURL: url(40))
+        check(w2.tabAxis == .vertical && !w2.tabColumn.isHidden && w2.tabButtons.count == 1, "a new window opens with its tabs on the side")
+        w2.tabs.forEach { w2.close($0, remember: false) }
+        if let t2 = tab(2) { controller.select(t2) }
+        after(1.0) { [self] in
+            shoot("-vertical") { [self] in backToTop() }
+        }
+    }
+
+    private func backToTop() {
+        guard let item = menuItem(#selector(BrowserWindowController.toggleVerticalTabs(_:))), let action = item.action else { return finish() }
+        let before = order
+        NSApp.sendAction(action, to: controller, from: item)
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        _ = controller.validateMenuItem(item)
+        check(!VerticalTabsSetting.isOn && item.title == "Show Tabs Vertically", "Show Tabs at the Top turns it off")
+        check(controller.tabAxis == .horizontal && controller.tabColumn.isHidden && controller.tabRow?.isHidden == false
+              && controller.tabStrip.superview === controller.tabRow, "the strip is back across the top")
+        let page = rect(controller.webContainer)
+        check(page.minX == 0, "the page takes the full width again")
+        let rows = controller.tabButtons.map(rect)
+        check(zip(rows, rows.dropFirst()).allSatisfy { $0.maxX <= $1.minX + 0.5 } && order == before,
+              "tabs run left to right, same order")
+        if let t5 = tab(5), let b = button(t5) {
+            check(b.title.count <= 2 && b.title != t5.displayTitle, "the pinned tab is one letter again (\(b.title))")
+        }
+        check(UserDefaults.standard.object(forKey: VerticalTabsSetting.key).map { "\($0)" } == realDefault.map { "\($0)" },
+              "the real setting is still untouched")
+        after(0.5) { [self] in shoot("-top") { [self] in finish() } }
+    }
+
+    private func shoot(_ suffix: String, then: @escaping () -> Void) {
+        let url = URL(fileURLWithPath: output.deletingPathExtension().path + suffix + ".png")
+        SelfTest.writeWindowPNG(of: controller, to: url) { error in
+            if let error { print("verticaltabs-test: screenshot failed \(error)") } else { print("verticaltabs-test: wrote \(url.path)") }
+            then()
+        }
+    }
+
+    private func finish() {
+        print("verticaltabs-test: \(failures == 0 ? "ALL PASS" : "\(failures) FAILED")")
+        let code: Int32 = failures == 0 ? 0 : 1
+        DispatchQueue.main.async { exit(code) }
+    }
+
+    private func after(_ s: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + s, execute: f) }
+}
