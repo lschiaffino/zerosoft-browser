@@ -106,6 +106,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// What the user typed, without the inline completion after it.
     private(set) var typedPrefix = ""
     private var closedTabs = ClosedTabStack<Tab.Closed>()
+    func pushClosedTab(_ entry: Tab.Closed) { closedTabs.push(entry) }
+    /// This window closes because its last tab was closed (⌘W, the page):
+    /// it reopens with that tab.
+    private(set) var closedLastTab = false
     /// How many closed tabs ⌘⇧T can bring back.
     var reopenableLimit: Int { closedTabs.limit }
     /// Search Tabs (⇧⌘A) over this window, made the first time (TabSearchOverlay.swift).
@@ -163,8 +167,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// and only the selected one loads.
     /// `adopting`: a live tab moved here from another normal window (Move
     /// Tab to New Window); its page keeps running.
+    /// `reopening`: a window closed this session (⇧⌘T); its tabs come back
+    /// asleep with their history and only the one in front loads.
     init(initialURL: URL?, initialHTML: String? = nil, restoring: SessionSnapshot.Window? = nil,
-         mode: BrowsingMode = .normal, adopting: Tab? = nil) {
+         mode: BrowsingMode = .normal, adopting: Tab? = nil, reopening: ClosedWindow? = nil) {
         self.mode = mode
         dataStore = mode.keepsWebsiteData ? .default() : .nonPersistent()
         if mode.zoomMemory == .windowCopy { privateZoom = ZoomManager.shared.zoom }
@@ -192,6 +198,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         suggestions.onPick = { [weak self] row in self?.pick(row) }
         if let adopting {
             adopt(adopting)
+        } else if let reopening, !reopening.tabs.isEmpty {
+            reopening.tabs.forEach { makeTab(selecting: false, restoring: $0) }
+            restoreClosedTabs(reopening.closedTabs)
+            select(tabs[ClosedWindows.selected(reopening.selected, count: tabs.count)])
         } else if let restoring, !restoring.tabs.isEmpty {
             for (i, entry) in restoring.tabs.enumerated() {
                 makeTab(selecting: false, restoring: Tab.Closed(index: i, url: URL(string: entry.url), title: entry.title, state: nil,
@@ -774,6 +784,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         tabs.remove(at: i)
         if tabs.isEmpty {
             current = nil
+            closedLastTab = remember
             NotificationCenter.default.post(name: .browserTabsChanged, object: self)
             window?.close()
             return
@@ -793,9 +804,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     }
 
     /// ⌘⇧T: brings back the last closed tab of this window, history included.
+    /// A normal window closed after it comes back first, as in Chrome.
     @objc func reopenClosedTab(_ sender: Any?) {
-        guard let closed = closedTabs.pop() else { NSSound.beep(); return }
-        select(makeTab(selecting: false, at: closed.index, restoring: closed))
+        switch reopenTarget {
+        case .window?: (NSApp.delegate as? AppDelegate)?.reopenClosedWindow(sender)
+        case .tab?:
+            guard let closed = closedTabs.pop() else { return }
+            select(makeTab(selecting: false, at: closed.index, restoring: closed))
+        case nil: NSSound.beep()
+        }
     }
 
     @objc func selectNextTab(_ sender: Any?) { selectTab(offset: 1) }
@@ -2202,6 +2219,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     var onClose: ((BrowserWindowController) -> Void)?
 
     func windowWillClose(_ notification: Notification) {
+        // Captured before its tabs go: Reopen Closed Window brings it back.
+        if let closed = closedWindowSnapshot() { (NSApp.delegate as? AppDelegate)?.closedWindows.push(closed) }
         let session = SessionManager.shared
         // Private windows never count: they are not in the session.
         let isLastWindow = !session.savedWindows().contains { $0 !== self && !$0.tabs.isEmpty }

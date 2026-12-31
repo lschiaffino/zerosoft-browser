@@ -192,6 +192,12 @@ extension BrowserWindowController: NSMenuItemValidation {
             return isReaderShown || (current.map(canShowReader) ?? false)
         }
         if item.action == #selector(closeOtherTabs(_:)) { return tabs.count > 1 }
+        // ⇧⌘T says what it brings back: this window's tab or a closed window.
+        if item.action == #selector(reopenClosedTab(_:)) {
+            let target = reopenTarget
+            item.title = target == .window ? "Reopen Closed Window" : "Reopen Closed Tab"
+            return target != nil
+        }
         if item.action == #selector(stopLoading(_:)) { return canStopLoading }
         if item.action == #selector(moveTabLeft(_:)) { return canMoveCurrentTab(by: -1) }
         if item.action == #selector(moveTabRight(_:)) { return canMoveCurrentTab(by: 1) }
