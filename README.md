@@ -237,6 +237,16 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   period that would remove something now asks first (Return and Escape
   cancel). `defaults write ZeroBrowser historyDays -int 3` sets any whole
   number of days up to 90.
+- Show All History (⌘Y, History menu), as in Safari: a native window with
+  every page kept, newest first under Today, Yesterday and each date, with
+  its address and time. The search field matches as the address bar does
+  (every word, in the title or the address). Return or a double-click opens
+  the selected pages in new tabs of the front window (never replacing what
+  it shows); ⌫ deletes them from history (as in Safari, open tabs and
+  Recently Closed keep their own back lists; Clear History forgets those);
+  right-click for Copy Address.
+  The list follows new visits while it is open and keeps nothing once
+  closed. Clear History… is there too.
 - Downloads: links with `download`, files the browser can't show and
   `Content-Disposition: attachment` responses are saved to ~/Downloads. The
   first download a site starts asks first: a native sheet over that tab only

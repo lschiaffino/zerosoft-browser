@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var keyTest: KeyTest?
     var injectionTest: InjectionTest?
     var historyTest: HistoryTest?
+    var historyWindowTest: HistoryWindowTest?
     var downloadTest: DownloadTest?
     var findTest: FindTest?
     var dialogTest: DialogTest?
@@ -46,7 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = CommandLine.arguments
-        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test", "--sitedata-test", "--settings-test", "--print-test", "--form-test", "--userinfo-test","--audio-test", "--pin-test", "--tabsearch-test", "--closedwindow-test", "--reorder-test", "--blocking-test", "--tracker-bench", "--watchdog-test", "--lookalike-test", "--linktracking-test", "--linkclick-test", "--reader-test"].contains { args.contains($0) }
+        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--historywindow-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test", "--sitedata-test", "--settings-test", "--print-test", "--form-test", "--userinfo-test","--audio-test", "--pin-test", "--tabsearch-test", "--closedwindow-test", "--reorder-test", "--blocking-test", "--tracker-bench", "--watchdog-test", "--lookalike-test", "--linktracking-test", "--linkclick-test", "--reader-test"].contains { args.contains($0) }
         // First, before anything reads a setting: tests never see or change
         // the user's real settings.
         if testMode {
@@ -109,7 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let historyFile = args.firstIndex(of: "--history-file").flatMap { $0 + 1 < args.count ? URL(fileURLWithPath: args[$0 + 1]) : nil }
         // The zoom and history tests start from an empty throwaway history
         // file, never the real one (both clear history).
-        if args.contains("--zoom-test") || args.contains("--history-test"), let historyFile {
+        if args.contains("--zoom-test") || args.contains("--history-test") || args.contains("--historywindow-test"), let historyFile {
             guard historyFile.standardizedFileURL.resolvingSymlinksInPath() != HistoryManager.defaultURL.standardizedFileURL.resolvingSymlinksInPath() else {
                 print("test: refusing to use the real history file"); exit(2)
             }
@@ -326,6 +327,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             wc.showWindow(nil)
             dialogTest = DialogTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.dialogTest?.run() }
+        } else if let i = args.firstIndex(of: "--historywindow-test"), i + 1 < args.count {
+            guard historyFile != nil else { print("historywindow-test: needs --history-file"); exit(2) }
+            let wc = BrowserWindowController(initialURL: nil)
+            windows.append(wc)
+            wc.showWindow(nil)
+            historyWindowTest = HistoryWindowTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.historyWindowTest?.run() }
         } else if let i = args.firstIndex(of: "--history-test"), i + 1 < args.count {
             let wc = BrowserWindowController(initialURL: nil)
             windows.append(wc)
