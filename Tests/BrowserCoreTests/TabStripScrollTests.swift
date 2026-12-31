@@ -132,4 +132,23 @@ import Testing
             #expect(zip(s, s.dropFirst()).allSatisfy { $0.location <= $1.location })
         }
     }
+
+    /// The vertical column uses the same rules down its length: 30 rows of
+    /// 26 pt (+2 spacing, 6 pt padding) in a 500 pt column.
+    @Test func theColumnFadesAndRevealsTheSameWay() throws {
+        let content = 6 + 30 * 26.0 + 29 * 2 + 6, visible = 500.0
+        #expect(fades(origin: 0, visibleWidth: visible, contentWidth: content) == [0, 20], "at the top: only the bottom fades")
+        let end = S.maxOrigin(contentWidth: content, visibleWidth: visible)
+        #expect(fades(origin: end, visibleWidth: visible, contentWidth: content) == [20, 0], "at the bottom: only the top")
+        // Row 20 (from 6 + 20 * 28) brought into view from the top: just far
+        // enough that it ends a margin above the bottom, clear of the fade.
+        let rowTop = 6 + 20 * 28.0, rowBottom = rowTop + 26
+        let o = S.originToReveal(tabMinX: rowTop, tabMaxX: rowBottom, origin: 0, visibleWidth: visible, contentWidth: content)
+        #expect(o == rowBottom + S.revealMargin - visible)
+        let f = S.edgeFades(origin: o, visibleWidth: visible, contentWidth: content)
+        #expect(rowBottom - o <= visible - f.trailing, "the row isn't under the bottom fade")
+        #expect(rowTop - o >= f.leading, "nor under the top one")
+        // Already in view: the column doesn't move.
+        #expect(S.originToReveal(tabMinX: 100, tabMaxX: 126, origin: 0, visibleWidth: visible, contentWidth: content) == 0)
+    }
 }

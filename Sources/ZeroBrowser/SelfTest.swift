@@ -83,6 +83,9 @@ final class SelfTest {
             // The strip's faded ends (a layer mask cacheDisplay doesn't draw).
             let strip = controller.tabStripScroll
             if !strip.isHiddenOrHasHiddenAncestor, strip.window != nil { strip.paintFadeForCapture(at: strip.convert(strip.bounds, to: content)) }
+            // And the column's faded top and bottom (rect in the unflipped content view).
+            let column = controller.tabColumnScroll
+            if !column.isHiddenOrHasHiddenAncestor, column.window != nil { column.paintFadeForCapture(at: column.convert(column.bounds, to: content)) }
             // Find highlights are a native overlay over the web view.
             let overlay = controller.findOverlay
             if overlay.superview != nil { overlay.paintForCapture(at: overlay.convert(overlay.bounds, to: content)) }

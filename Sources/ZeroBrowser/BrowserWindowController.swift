@@ -108,7 +108,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// the two layouts.
     var tabAxis: TabStripAxis = .horizontal
     let tabColumn = NSView()
-    let tabColumnScroll = NSScrollView()
+    let tabColumnScroll = TabColumnScrollView()
     let tabColumnDoc = FlippedView()
     let tabColumnPrivateBadge = NSTextField(labelWithString: "")
     var tabRow: NSStackView?

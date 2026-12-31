@@ -437,6 +437,9 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   tabs; back with Show Tabs at the Top), as in Chrome, Edge and Firefox: the
   tabs move to a column on the left with their full titles, the toolbar moves
   up beside the window buttons, and a long list scrolls to the tab in front.
+  Its top and bottom fade where rows are scrolled out of view (only there),
+  and a row brought into view (selected, or reached with the keyboard or
+  VoiceOver) stays clear of the fade.
   Everything a tab does works the same there: its menu, pinned tabs first
   (with a pin), sleeping tabs dimmed, dragging up and down to reorder (the
   list scrolls at its edges), sideways off the column to tear it off, into

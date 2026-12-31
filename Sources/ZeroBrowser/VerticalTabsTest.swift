@@ -227,6 +227,7 @@ final class VerticalTabsTest {
         guard let last = controller.tabs.last else { return finish() }
         let clip = controller.tabColumnScroll.contentView
         check(controller.tabColumnDoc.frame.height > clip.bounds.height, "30 rows overflow the column (it scrolls)")
+        fading()
         // A row dragged to the column's bottom edge scrolls the list and goes past the rows in view.
         clip.scroll(to: .zero)
         controller.tabColumnScroll.reflectScrolledClipView(clip)
@@ -255,6 +256,110 @@ final class VerticalTabsTest {
         after(1.0) { [self] in
             shoot("-vertical") { [self] in collapsing() }
         }
+    }
+
+    /// The column's top and bottom fade where rows are scrolled out of
+    /// view (and only there), the mask runs the right way up, and a row
+    /// brought into view sits clear of both fades.
+    private func fading() {
+        let s = controller.tabColumnScroll, clip = s.contentView
+        func fade() -> [Double] { s.fadeStopsShown?.map(\.opacity) ?? [] }
+        func scroll(_ y: CGFloat) { clip.scroll(to: NSPoint(x: 0, y: y)); s.reflectScrolledClipView(clip) }
+        let maxY = s.columnContentHeight - s.columnVisibleHeight
+        scroll(0)
+        check(fade() == [1, 1, 1, 0] && s.layer?.mask != nil, "at the top only the bottom fades: more rows below (\(fade()))")
+        // The mask itself, rendered: clear at the bottom, solid at the top.
+        if let (top, bottom) = maskAlpha(s) {
+            check(top > 0.9 && bottom < 0.2, "the mask runs top to bottom: solid top, faded bottom (alpha \(top) / \(bottom))")
+        } else { check(false, "the mask renders") }
+        onScreenOrientation()
+        scroll(maxY)
+        check(fade() == [0, 1, 1, 1], "at the bottom only the top fades (\(fade()))")
+        if let (top, bottom) = maskAlpha(s) {
+            check(top < 0.2 && bottom > 0.9, "scrolled to the end, the top is the faded end (alpha \(top) / \(bottom))")
+        }
+        scroll(maxY / 2)
+        check(fade() == [0, 1, 1, 0], "mid-list, both ends fade (\(fade()))")
+        scroll(5)
+        let loc = s.fadeStopsShown?.map(\.location) ?? []
+        check(loc.count == 4 && abs(loc[1] * Double(s.columnVisibleHeight) - 5) < 0.01, "5 pt from the top, the top fade is just 5 pt (\(loc))")
+        // A row just below the list's end, brought in front: clear of both fades.
+        scroll(0)
+        let area = controller.tabAreaInWindow
+        if let hidden = controller.tabs.first(where: { t in button(t).map { rect($0).maxY < area.minY } ?? false }) {
+            controller.select(hidden)
+            controller.window?.contentView?.layoutSubtreeIfNeeded()
+            let r = button(hidden).map(rect) ?? .zero, a = controller.tabAreaInWindow, f = CGFloat(TabStripScroll.fadeWidth)
+            check(r.minY >= a.minY + f - 0.5 && r.maxY <= a.maxY - f + 0.5,
+                  "a row selected below the fold is scrolled in clear of the fades (\(r.minY)-\(r.maxY) in \(a.minY + f)-\(a.maxY - f))")
+            // Keyboard focus (Full Keyboard Access, VoiceOver) also brings a far row in, with its margin.
+            scroll(0)
+            if let b = button(hidden) {
+                controller.revealFocusedTabButton(b)
+                let r2 = rect(b)
+                check(r2.minY >= a.minY + f - 0.5, "a focused row below the fold is scrolled in clear of the fade (\(r2.minY))")
+            }
+        } else { check(false, "a row below the fold to select") }
+        // Few rows: nothing hidden, no mask.
+        let w2 = BrowserWindowController(initialURL: url(41))
+        w2.window?.contentView?.layoutSubtreeIfNeeded()
+        w2.tabColumnScroll.updateFade()
+        check(w2.tabColumnScroll.fadeStopsShown == nil && w2.tabColumnScroll.layer?.mask == nil, "one row: no fade, no mask")
+        w2.tabs.forEach { w2.close($0, remember: false) }
+        w2.window?.close()
+    }
+
+    /// What the window server shows (an app may always capture its own
+    /// windows): the column painted red, scrolled to the top, is red at
+    /// the top and the window's background at the bottom. Skipped where
+    /// the capture isn't there (no display).
+    private func onScreenOrientation() {
+        typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+        let s = controller.tabColumnScroll
+        guard let w = controller.window, let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else {
+            return print("verticaltabs-test: SKIP on-screen mask check (no capture)")
+        }
+        let capture = unsafeBitCast(sym, to: Capture.self)
+        s.drawsBackground = true
+        s.backgroundColor = .systemRed
+        s.display()
+        w.displayIfNeeded()
+        CATransaction.flush()
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+        defer { s.drawsBackground = false; s.display() }
+        // Screen coordinates, top-left origin.
+        let r = w.convertToScreen(s.convert(s.bounds, to: nil))
+        let screenH = NSScreen.screens.first?.frame.height ?? 0
+        let topLeft = CGRect(x: r.minX, y: screenH - r.maxY, width: r.width, height: r.height)
+        // kCGWindowListOptionIncludingWindow, kCGWindowImageBestResolution
+        guard let img = capture(topLeft, 1 << 3, UInt32(w.windowNumber), 1 << 3)?.takeRetainedValue(), img.height > 20 else {
+            return print("verticaltabs-test: SKIP on-screen mask check (capture empty)")
+        }
+        let rep = NSBitmapImageRep(cgImage: img)
+        func redness(_ y: Int) -> CGFloat {
+            guard let c = rep.colorAt(x: img.width / 2, y: y)?.usingColorSpace(.sRGB) else { return -1 }
+            return c.redComponent - max(c.greenComponent, c.blueComponent)
+        }
+        let top = redness(3), bottom = redness(img.height - 3)
+        check(top > 0.4 && bottom < 0.2, "on screen, scrolled to the top: the top is solid, the bottom faded (red \(top) / \(bottom))")
+    }
+
+    /// The column's mask, rendered: its alpha near the top and the bottom.
+    private func maskAlpha(_ s: NSView) -> (CGFloat, CGFloat)? {
+        guard let mask = s.layer?.mask else { return nil }
+        let w = max(1, Int(mask.bounds.width)), h = max(1, Int(mask.bounds.height))
+        guard h > 20, let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                          space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        // The layer as AppKit composites it: flipped when its superlayer is.
+        if s.layer?.contentsAreFlipped() == true {
+            ctx.translateBy(x: 0, y: CGFloat(h)); ctx.scaleBy(x: 1, y: -1)
+        }
+        mask.render(in: ctx)
+        guard let img = ctx.makeImage() else { return nil }
+        let rep = NSBitmapImageRep(cgImage: img) // row 0 is the top
+        guard let top = rep.colorAt(x: w / 2, y: 1), let bottom = rep.colorAt(x: w / 2, y: h - 2) else { return nil }
+        return (top.alphaComponent, bottom.alphaComponent)
     }
 
     /// Drags the column's edge by `dx` (or double-clicks it).

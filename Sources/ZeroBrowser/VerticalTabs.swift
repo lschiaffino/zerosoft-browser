@@ -349,9 +349,7 @@ extension BrowserWindowController {
         guard tabAxis == .vertical else { return revealCurrentTabInStrip() }
         guard let b = tabButtons.first(where: { ($0 as? TabButton)?.tab === current }) else { return }
         revealedTab = current
-        tabColumnDoc.layoutSubtreeIfNeeded()
-        let r = b.convert(b.bounds, to: tabColumnDoc)
-        tabColumnDoc.scrollToVisible(r.insetBy(dx: 0, dy: -4))
+        revealInColumn(b)
     }
 
     /// While a tab is dragged near the top or bottom edge of a long
