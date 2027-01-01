@@ -46,6 +46,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         if let downloadsObserver { NotificationCenter.default.removeObserver(downloadsObserver) }
         if let audioObserverToken { NotificationCenter.default.removeObserver(audioObserverToken) }
         if let bookmarksObserver { NotificationCenter.default.removeObserver(bookmarksObserver) }
+        for o in sheetObservers { NotificationCenter.default.removeObserver(o) }
         if let zoomObserver { NotificationCenter.default.removeObserver(zoomObserver) }
         if let tabLayoutObserver { NotificationCenter.default.removeObserver(tabLayoutObserver) }
         if let tabWidthObserver { NotificationCenter.default.removeObserver(tabWidthObserver) }
@@ -106,6 +107,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     let bookmarksBar = BookmarksBarView()
     private var bookmarksBarHeight: NSLayoutConstraint?
     private var bookmarksBarObserver: NSObjectProtocol?
+    /// A sheet on this window coming and going: the share button greys out under it.
+    private var sheetObservers: [NSObjectProtocol] = []
     let tabStrip = NSStackView()
     /// This window's tab groups (TabGroupsUI.swift), by id: name and color.
     var tabGroups: [UUID: SessionSnapshot.GroupEntry] = [:]
@@ -338,6 +341,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         bookmarksObserver = NotificationCenter.default.addObserver(forName: BookmarkManager.didChange, object: nil, queue: .main) { [weak self] _ in
             self?.syncBookmarkButton()
             if self?.bookmarksBar.isHidden == false { self?.bookmarksBar.reload() }
+        }
+        // After the sheet is attached / detached (attachedSheet is still the
+        // old value while the notification is posted).
+        sheetObservers = [NSWindow.willBeginSheetNotification, NSWindow.didEndSheetNotification].map {
+            NotificationCenter.default.addObserver(forName: $0, object: window, queue: .main) { [weak self] _ in
+                DispatchQueue.main.async { self?.syncShareButton() }
+            }
         }
         bookmarksBarObserver = NotificationCenter.default.addObserver(forName: BookmarksBarSetting.didChange, object: nil, queue: .main) { [weak self] _ in
             self?.syncBookmarksBar()
@@ -2324,6 +2334,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     func syncCrashPanel() {
         // Always re-placed: selecting a tab puts its web view on top.
         crashPanel.removeFromSuperview()
+        // The share button greys out on a crashed or frozen page (and back).
+        syncShareButton()
         if current?.crashNotice != nil, current?.readerHTML != nil { syncReader() } // the panel, not the article
         guard let tab = current, let reason = tab.crashNotice, let wv = tab.liveWebView else { return }
         crashPanel.show(reason, host: tab.committedURL?.host ?? tab.url?.host ?? "")
