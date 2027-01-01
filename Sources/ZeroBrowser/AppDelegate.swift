@@ -27,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var lookalikeTest: LookalikeTest?
     var readerTest: ReaderTest?
     var fullscreenTest: FullscreenTest?
+    var pipTest: PipTest?
     var linkTrackingTest: LinkTrackingTest?
     var linkClickTest: LinkClickTest?
     var trackerBench: TrackerBench?
@@ -52,7 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = CommandLine.arguments
-        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--historywindow-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test", "--sitedata-test", "--settings-test", "--print-test", "--form-test", "--userinfo-test","--audio-test", "--pin-test", "--tabsearch-test", "--closedwindow-test", "--reorder-test", "--verticaltabs-test", "--tabscroll-test", "--tabgroups-test", "--grouplinks-test", "--blocking-test", "--tracker-bench", "--watchdog-test", "--lookalike-test", "--linktracking-test", "--linkclick-test", "--reader-test", "--fullscreen-test"].contains { args.contains($0) }
+        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--historywindow-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test", "--sitedata-test", "--settings-test", "--print-test", "--form-test", "--userinfo-test","--audio-test", "--pin-test", "--tabsearch-test", "--closedwindow-test", "--reorder-test", "--verticaltabs-test", "--tabscroll-test", "--tabgroups-test", "--grouplinks-test", "--blocking-test", "--tracker-bench", "--watchdog-test", "--lookalike-test", "--linktracking-test", "--linkclick-test", "--reader-test", "--fullscreen-test", "--pip-test"].contains { args.contains($0) }
         // First, before anything reads a setting: tests never see or change
         // the user's real settings.
         if testMode {
@@ -324,6 +325,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             wc.showWindow(nil)
             fullscreenTest = FullscreenTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.fullscreenTest?.run() }
+        } else if let i = args.firstIndex(of: "--pip-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
+            let wc = BrowserWindowController(initialURL: nil)
+            windows.append(wc)
+            wc.showWindow(nil)
+            pipTest = PipTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.pipTest?.run() }
         } else if let i = args.firstIndex(of: "--zoom-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
             let wc = BrowserWindowController(initialURL: nil)
             windows.append(wc)
@@ -614,6 +621,8 @@ enum MainMenu {
         view.addItem(.separator())
         view.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
             .keyEquivalentModifierMask = [.command, .control]
+        // The page's main video in a floating window, or back (PictureInPictureUI.swift).
+        view.addItem(withTitle: "Picture in Picture", action: #selector(BrowserWindowController.togglePictureInPicture(_:)), keyEquivalent: "")
         viewItem.submenu = view
 
         // Back/Forward live here, like Safari.

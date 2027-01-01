@@ -60,7 +60,7 @@ final class Tab: NSObject {
         for id in waiting.keys.sorted() { waiting[id]?() }
     }
 
-    /// Closing a tab: answers what waits and, if the page is looping on
+    /// Closing a tab: closes its Picture in Picture window, answers what waits and, if the page is looping on
     /// dialogs (an answer is waiting, or the throttle is mid-streak: between
     /// an answer and the next request nothing waits), ends its WebContent
     /// process. Observed: a closed page's script keeps running in its
@@ -73,6 +73,9 @@ final class Tab: NSObject {
         flushSuppressedDialogs()
         cancelPendingResubmit()
         guard let wv = liveWebView else { return }
+        // A video in Picture in Picture would keep floating (and playing)
+        // after its tab is gone: WebKit doesn't close it with the web view.
+        wv.closeAllMediaPresentations()
         // A related tab whose process already ended (crashed, stopped) can't share this one.
         func running(_ t: Tab?) -> Bool { t?.liveWebView != nil && t?.crashNotice == nil }
         let related = popups.allObjects.contains(where: running) || (openedByPage && running(opener))
@@ -272,6 +275,8 @@ final class Tab: NSObject {
         // The Fullscreen API (a video player's full screen button). WebKit
         // still requires a click; the browser adds the exit notice.
         config.preferences.isElementFullscreenEnabled = true
+        // Picture in Picture (a player's button, View ▸ Picture in Picture).
+        Tab.allowPictureInPicture(in: config.preferences)
         config.defaultWebpagePreferences.preferredContentMode = .desktop
         config.upgradeKnownHostsToHTTPS = true
         // Find-in-page rectangles: a handler that exists in the find world only.
@@ -605,11 +610,18 @@ final class Tab: NSObject {
         // reload would be lost.
         guard let wv = liveWebView, !lastNavigationWasPost, !reloadOnSelect, crashNotice == nil else { completion?(false); return }
         wv.requestMediaPlaybackState { [weak self] state in
-            guard let self, self.liveWebView === wv, state != .playing, canSleep() else { completion?(false); return }
-            // Typed-but-unsent input would be lost: keep those tabs awake.
-            // Runs in the isolated agent world; a page can only make itself
-            // look "dirty" (stays awake), never force a suspension.
-            wv.evaluateJavaScript(Self.hasUnsavedInputJS, in: nil, in: Tab.agentWorld) { [weak self] result in
+            // A video in Picture in Picture (even paused) would lose its
+            // window: WebKit's flag sees its main video (an embedded
+            // player's too); the page probe below sees the top document's.
+            // tearDown closes it anyway if both miss it.
+            guard let self, self.liveWebView === wv, state != .playing, !Self.isPictureInPictureActive(wv), canSleep() else {
+                completion?(false); return
+            }
+            // Typed-but-unsent input would be lost, and a video in Picture
+            // in Picture (the page's own view of it, in case WebKit's flag
+            // goes away) would lose its window: keep those tabs awake. Runs in the isolated agent world; a page can only
+            // make itself look "dirty" (stays awake), never force a suspension.
+            wv.evaluateJavaScript(Self.keepsAwakeJS, in: nil, in: Tab.agentWorld) { [weak self] result in
                 let dirty = (try? result.get()) as? Bool ?? true
                 guard let self, !dirty, canSleep() else { completion?(false); return }
                 self.tearDown(wv, completion: completion)
@@ -617,8 +629,9 @@ final class Tab: NSObject {
         }
     }
 
-    static let hasUnsavedInputJS = """
+    static let keepsAwakeJS = """
     (() => {
+      if (document.pictureInPictureElement) return true;
       const skip = new Set(['hidden', 'submit', 'button', 'reset', 'image', 'file']);
       for (const e of document.querySelectorAll('input, textarea')) {
         if (e.tagName === 'INPUT' && skip.has(e.type)) continue;
@@ -632,6 +645,8 @@ final class Tab: NSObject {
 
     private func tearDown(_ wv: WKWebView, completion: ((Bool) -> Void)?) {
         guard liveWebView === wv, !wv.isLoading else { completion?(false); return }
+        // Backstop: no floating video outlives the web view it came from.
+        wv.closeAllMediaPresentations()
         savedURL = wv.url ?? committedURL ?? savedURL
         savedTitle = title
         savedState = wv.interactionState

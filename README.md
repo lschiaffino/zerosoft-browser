@@ -536,6 +536,15 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   off screen itself, and the page is whole again once it answers. Not yet: on
   non-Latin keyboard layouts some shortcuts reach the page instead of
   leaving full screen.
+- Picture in Picture: a player's Picture in Picture button floats the video
+  above other windows, as in Safari (WebKit still requires a click). View ▸
+  Picture in Picture does it for players without one: the playing video
+  first, otherwise the largest one on screen, never one whose site turned it
+  off (`disablepictureinpicture`); choose it again to bring the video back.
+  The menu lists the page's videos without handing the page a click. A tab
+  whose video floats is never put to sleep, even paused, and closing the tab
+  or its window closes the floating window. Not yet: the menu sees only the
+  top page's videos (an embedded player's own button works).
 - Page zoom: ⌘+ (or ⌘=), ⌘−, ⌘0 and View → Zoom In / Zoom Out / Actual
   Size, in Chrome's steps from 50% to 300%. The zoom is remembered per site
   (host without "www.", port kept) and every open tab on that site follows.
