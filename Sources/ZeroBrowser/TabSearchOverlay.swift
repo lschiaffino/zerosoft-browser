@@ -256,12 +256,13 @@ final class TabSearchOverlay: NSVisualEffectView, NSSearchFieldDelegate, NSTable
                 byID[id] = Entry(tab: t, window: w)
                 // The tab in front of this window: now; in front of another: just before.
                 let active = t === w.current ? (w === owner ? now : now.addingTimeInterval(-1)) : t.lastActive
-                openItems.append(.init(id: id, title: t.displayTitle, url: t.url, lastActive: active))
+                openItems.append(.init(id: id, title: t.displayTitle, url: t.url, lastActive: active,
+                                       group: Self.groupName(t.groupID.flatMap { w.tabGroups[$0] })))
             }
             for c in w.closedTabEntries {
                 closedByID[c.id] = (c, Entry(tab: nil, window: w))
                 closedItems.append(.init(id: c.id, title: PageTitle.clean(c.title) ?? c.url?.host ?? "Untitled",
-                                         url: c.url, lastActive: c.closedAt))
+                                         url: c.url, lastActive: c.closedAt, group: Self.groupName(c.group?.info)))
             }
         }
         // Closed normal windows: never listed in a private window. Only their
@@ -272,7 +273,7 @@ final class TabSearchOverlay: NSVisualEffectView, NSSearchFieldDelegate, NSTable
             for c in cw.tabs {
                 windowTabByID[c.id] = (cw, c)
                 closedItems.append(.init(id: c.id, title: PageTitle.clean(c.title) ?? c.url?.host ?? "Untitled",
-                                         url: c.url, lastActive: cw.closedAt))
+                                         url: c.url, lastActive: cw.closedAt, group: Self.groupName(c.group?.info)))
             }
         }
     }
@@ -345,6 +346,8 @@ final class TabSearchOverlay: NSVisualEffectView, NSSearchFieldDelegate, NSTable
         }
     }
     var selectedRowForTest: Int { table.selectedRow }
+    /// Test aid: what VoiceOver reads for a row (its title and detail line).
+    func rowLabelForTest(_ i: Int) -> String? { tableView(table, viewFor: nil, row: i)?.accessibilityLabel() }
 
     // MARK: Picking
 
@@ -548,6 +551,7 @@ final class TabSearchOverlay: NSVisualEffectView, NSSearchFieldDelegate, NSTable
             return Self.cell([l], inset: 12)
         case .open(let t, let w):
             var detail = [TabSearch.shownHost(t.url)]
+            detail.append(Self.groupDetail(t.groupID.flatMap { w.tabGroups[$0] }, collapsedShown: true))
             if scope.count > 1, w !== owner, let n = scope.firstIndex(where: { $0 === w }) { detail.append("Window \(n + 1)") }
             if t === w.current, w === owner { detail.append("This tab") }
             if t.isPinned { detail.append("Pinned") }
@@ -559,18 +563,30 @@ final class TabSearchOverlay: NSVisualEffectView, NSSearchFieldDelegate, NSTable
             return cell
         case .closed(let c, _):
             return Self.twoLine(PageTitle.clean(c.title) ?? c.url?.host ?? "Untitled",
-                                [TabSearch.shownHost(c.url), "Closed"].filter { !$0.isEmpty }.joined(separator: " · "),
+                                [TabSearch.shownHost(c.url), Self.groupDetail(c.group?.info), "Closed"]
+                                    .filter { !$0.isEmpty }.joined(separator: " · "),
                                 symbol: "arrow.uturn.backward")
         case .closedWindow(let w, let c):
             let n = w.tabs.count
             return Self.twoLine(PageTitle.clean(c.title) ?? c.url?.host ?? "Untitled",
-                                [TabSearch.shownHost(c.url), "Closed window, \(n) \(n == 1 ? "tab" : "tabs")"]
+                                [TabSearch.shownHost(c.url), Self.groupDetail(c.group?.info), "Closed window, \(n) \(n == 1 ? "tab" : "tabs")"]
                                     .filter { !$0.isEmpty }.joined(separator: " · "),
                                 symbol: "macwindow.on.rectangle")
         }
     }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { TabSearchRowView() }
+
+    /// A tab group as the search matches it, the way its rows say it
+    /// ("Group Work", "Blue group"), "" for none.
+    static func groupName(_ info: SessionSnapshot.GroupEntry?) -> String { groupDetail(info) }
+
+    /// A row's note for its group. `collapsedShown`: an open tab says its
+    /// group is collapsed (a closed tab's group reopens open anyway).
+    static func groupDetail(_ info: SessionSnapshot.GroupEntry?, collapsedShown: Bool = false) -> String {
+        guard let info else { return "" }
+        return TabSearch.groupDetail(name: info.name, color: info.color.menuTitle, collapsed: collapsedShown && info.collapsed)
+    }
 
     /// The X at the row's trailing edge, shown on the highlighted or hovered row
     /// (TabSearchRowView), plus a VoiceOver "Close Tab" action on the row.
