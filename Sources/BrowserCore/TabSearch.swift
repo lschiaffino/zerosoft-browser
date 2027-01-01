@@ -16,11 +16,16 @@ public enum TabSearch {
         /// (folding every title on every keystroke cost 15 ms at 1,000 tabs).
         let foldedTitle: String
         let foldedAddress: String
+        /// The tab group it is in, as the list names it ("Work", "Blue
+        /// group"), "" for none: a group's name finds its tabs, also the
+        /// ones a collapsed group hides.
+        let foldedGroup: String
 
-        public init(id: ID, title: String, url: URL?, lastActive: Date) {
+        public init(id: ID, title: String, url: URL?, lastActive: Date, group: String = "") {
             self.id = id; self.title = title; self.url = url; self.lastActive = lastActive
             foldedTitle = TabSearch.fold(String(title.prefix(TabSearch.maxTitleLength)))
             foldedAddress = TabSearch.address(url)
+            foldedGroup = TabSearch.fold(String(group.prefix(TabSearch.maxTitleLength)))
         }
     }
 
@@ -84,16 +89,20 @@ public enum TabSearch {
     /// Score of a tab for the query words (higher is better), nil if any
     /// word matches neither its title nor its address. The title counts
     /// double: it is what the user remembers.
-    public static func score(words: [String], title: String, address: String) -> Int? {
-        score(words: words, folded: fold(String(title.prefix(maxTitleLength))), address: address)
+    /// `group`: the tab group's name, matched like the address ("work
+    /// notes" finds a "Notes" tab in the Work group).
+    public static func score(words: [String], title: String, address: String, group: String = "") -> Int? {
+        score(words: words, folded: fold(String(title.prefix(maxTitleLength))), address: address,
+              group: fold(String(group.prefix(maxTitleLength))))
     }
 
-    static func score(words: [String], folded t: String, address: String) -> Int? {
+    static func score(words: [String], folded t: String, address: String, group: String = "") -> Int? {
         var total = 0
         for w in words {
             let inTitle = wordScore(w, in: t).map { $0 * 2 }
             let inAddress = wordScore(w, in: address)
-            guard let best = [inTitle, inAddress].compactMap({ $0 }).max() else { return nil }
+            let inGroup = group.isEmpty ? nil : wordScore(w, in: group)
+            guard let best = [inTitle, inAddress, inGroup].compactMap({ $0 }).max() else { return nil }
             total += best
         }
         return total
@@ -107,7 +116,9 @@ public enum TabSearch {
         scored.reserveCapacity(items.count)
         for item in items {
             if ws.isEmpty { scored.append((item, 0)); continue }
-            if let s = score(words: ws, folded: item.foldedTitle, address: item.foldedAddress) { scored.append((item, s)) }
+            if let s = score(words: ws, folded: item.foldedTitle, address: item.foldedAddress, group: item.foldedGroup) {
+                scored.append((item, s))
+            }
         }
         scored.sort { a, b in a.1 != b.1 ? a.1 > b.1 : a.0.lastActive > b.0.lastActive }
         return scored.prefix(max(0, limit)).map(\.0)
@@ -155,6 +166,15 @@ public enum TabSearch {
         }
         guard let ka = key(a) else { return false }
         return ka == key(b)
+    }
+
+    /// A row's note for its tab group: "Group Work", or "Blue group" for
+    /// one without a name; "Work, collapsed" when its tabs are hidden (the
+    /// row still finds and opens it). "" for no group.
+    public static func groupDetail(name: String, color: String, collapsed: Bool = false) -> String {
+        guard !color.isEmpty || !name.isEmpty else { return "" }
+        let base = name.isEmpty ? "\(color) group" : "Group \(name)"
+        return collapsed ? "\(base), collapsed" : base
     }
 
     /// Which windows' tabs a window's search lists. A normal window lists every

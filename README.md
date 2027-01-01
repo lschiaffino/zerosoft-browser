@@ -37,8 +37,10 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   nothing once it closes. Memory only, like ⌘⇧T.
 - Search Tabs (⇧⌘A, Window ▸ Search Tabs…), as in Chrome, but across every
   window: a search field over the page lists your open tabs, most recently
-  used first, then Recently Closed. Type words from a tab's title or
-  address. Case and accents don't matter, every word must match, and the
+  used first, then Recently Closed. Type words from a tab's title,
+  address or tab group ("work" lists the Work group's tabs, also those a
+  collapsed group hides; each row says its group, and picking one shows
+  it). Case and accents don't matter, every word must match, and the
   address's query string and #fragment are never matched. ↑/↓ and Return (or a
   click) switch to the tab and bring its window forward. A closed tab
   reopens in its place with its history. Escape, a click outside or ⇧⌘A

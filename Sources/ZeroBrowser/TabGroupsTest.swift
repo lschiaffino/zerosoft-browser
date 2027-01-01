@@ -414,10 +414,47 @@ final class TabGroupsTest {
                       && back.tabGroups.first?.value.name == "Only" && back.current.map(n) == 11,
                       "Close Group closed its window: it reopens with the whole group in order, the front tab in front (\(back.tabs.map(n)), was \(was))")
                 groupWindow = back
+                searching()
+            }
+        }
+    }
+    /// Search Tabs finds a collapsed group's hidden tabs by the group's
+    /// name, each row says its group, and picking one shows it.
+    private func searching() {
+        guard let g = controller.tabs.first(where: { $0.groupID != nil })?.groupID, let info = controller.tabGroups[g] else {
+            check(false, "a group to search for"); return finish()
+        }
+        controller.setGroupCollapsed(g, true)
+        if let outside = controller.tabs.first(where: { $0.groupID == nil && !$0.isPinned }) { controller.select(outside) }
+        let members = controller.tabs.filter { $0.groupID == g }
+        controller.searchTabs(nil)
+        guard let s = controller.tabSearch, s.isShown else { check(false, "Search Tabs opens"); return finish() }
+        s.field.stringValue = info.name.lowercased()
+        s.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: s.field))
+        let rows = s.rowsForTest
+        let opens = rows.indices.filter { rows[$0].hasPrefix("open:") }
+        let hidden = hiddenMembers(members)
+        check(opens.count == members.count && hidden > 0,
+              "the group's name finds all its \(members.count) tabs, \(hidden) of them hidden by the collapsed group (\(rows))")
+        let label = opens.first.flatMap { s.rowLabelForTest($0) } ?? ""
+        check(label.contains("Group \(info.name), collapsed"), "a row says its group, and that it is collapsed (\(label))")
+        shootSearch { [self] in
+            guard let i = opens.first else { check(false, "a row to pick"); return finish() }
+            s.pick(i)
+            after(0.3) { [self] in
+                let shown = controller.current.flatMap { button($0) }.map { !$0.isHidden } ?? false
+                check(controller.current?.groupID == g && shown, "picking a tab of the collapsed group brings it to the front, shown")
                 moving()
             }
         }
     }
+
+    private func hiddenMembers(_ members: [Tab]) -> Int { members.filter { button($0)?.isHidden == true }.count }
+
+    private func shootSearch(then: @escaping () -> Void) {
+        after(0.3) { [self] in shoot("-search", then: then) }
+    }
+
     /// Move Group to New Window (live tabs, in order, name, color and
     /// collapsed state), greyed out for a group that is all its window
     /// has; then Merge All Windows brings it back as a group.
