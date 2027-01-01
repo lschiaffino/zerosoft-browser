@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2027-01-01 | Background camera/mic/location requests wait for their tab instead of being refused (a dictionary per tab, checked on tab switch and when a sheet ends; nothing on the load path). Measured after the e2e suites: against #119 +0.3 / +1.0 MB, startup −2 ms, so flat | 94.3 | 219.4 | — | 276 | 501 |
 | 2027-01-01 | Location for pages (one UI-delegate SPI answered only when a page asks; nothing at launch or on the load path). Against #118: +0.8 / +0.4 MB, startup +7 ms, so flat | 94.0 | 218.4 | — | 278 | 502 |
 | 2027-01-01 | Questions from a full-screen page leave full screen first (camera/mic, file chooser, print(), download; a few checks only when a page asks, nothing at launch or on the load path). Against #117: +0.2 / −0.4 MB, startup −11 ms, so flat | 93.2 | 218.0 | — | 271 | 549 |
 | 2027-01-01 | Picture in Picture (one preference SPI set per web view; a native flag read per sleep check; the menu's scripts run only when chosen; nothing on the load path). First run right after building: 93.0 / 218.4 MB, startup 282 ms. After the e2e suites the machine was loaded, so A/B back to back against main (#116): main 97.8 / 220.7 MB, startup 503 ms, first load 962; this 94.9 / 219.1 MB, startup 419 ms, first load 841. Flat | 93.0 | 218.4 | — | 282 | 512 |

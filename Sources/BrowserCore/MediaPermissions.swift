@@ -135,6 +135,15 @@ public enum MediaPermissionPolicy {
         case noSite, notSecure, backgroundTab, busy, refusedBefore, tooManyQuestions
     }
 
+    /// Refusals that only mean "not now": the tab is in the background or
+    /// another sheet is up. WebKit keeps a refusal for the page's whole
+    /// life, so the site's button would stay broken until a reload; the
+    /// request waits instead (one per tab) and is asked when the tab can
+    /// show it, as Chrome does. Every other reason is a real refusal.
+    public static func waitsToAsk(_ reason: Reason) -> Bool {
+        reason == .backgroundTab || reason == .busy
+    }
+
     /// - frameScheme / frameSite: the asking frame's origin (`MediaSite.key`).
     /// - topSite: the tab's committed page.
     /// - isFrontTab: the tab is its window's current tab and the window is on screen.

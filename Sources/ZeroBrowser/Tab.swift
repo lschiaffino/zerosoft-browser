@@ -27,6 +27,39 @@ final class Tab: NSObject {
     /// Camera/microphone refusals and questions since the last typed address.
     var media = MediaTabState()
     var location = LocationTabState()
+    /// A camera, microphone or location request that came while this tab was
+    /// in the background or under another sheet: asked when it can be seen
+    /// (`MediaPermissionPolicy.waitsToAsk`), refused if the page goes. One
+    /// per kind ("camera", "location"…), so a location request can't crowd
+    /// out the camera; WebKit's handler is answered exactly once either way.
+    private var waitingQuestions: [String: (generation: Int, retry: () -> Void, deny: () -> Void)] = [:]
+
+    /// Keeps a request for later. False if one of that kind already waits (refuse this one).
+    func waitToAsk(kind: String, retry: @escaping () -> Void, deny: @escaping () -> Void) -> Bool {
+        guard waitingQuestions[kind] == nil else { return false }
+        waitingQuestions[kind] = (pageGeneration, retry, deny)
+        return true
+    }
+
+    /// The tab can show a question now: the waiting ones are decided again
+    /// (the first may ask; the rest wait behind its sheet), or refused if
+    /// their page is gone.
+    func askWaitingQuestion() {
+        let all = waitingQuestions.sorted { $0.key < $1.key }.map(\.value)
+        waitingQuestions = [:]
+        for w in all {
+            if w.generation == pageGeneration, liveWebView != nil { w.retry() } else { w.deny() }
+        }
+    }
+
+    /// The page is leaving (navigation, close, sleep, crash): refused.
+    func refuseWaitingQuestion() {
+        let all = waitingQuestions.values
+        waitingQuestions = [:]
+        all.forEach { $0.deny() }
+    }
+
+    var hasWaitingQuestion: Bool { !waitingQuestions.isEmpty }
     /// Pace of the answers to dialogs that aren't shown (see DialogThrottle).
     var dialogThrottle = DialogThrottle()
     /// Answers to suppressed dialogs still waiting for their delay. Sent at
@@ -75,6 +108,7 @@ final class Tab: NSObject {
             || unresponsive.isUnresponsive
         flushSuppressedDialogs()
         cancelPendingResubmit()
+        refuseWaitingQuestion()
         guard let wv = liveWebView else { return }
         // A video in Picture in Picture would keep floating (and playing)
         // after its tab is gone: WebKit doesn't close it with the web view.
@@ -103,6 +137,10 @@ final class Tab: NSObject {
     /// Normally already flushed (close, window close); this is a backstop,
     /// sent on the main thread whichever thread releases the tab last.
     deinit {
+        // Backstop: WebKit's permission handler is never dropped unanswered.
+        for w in waitingQuestions.values {
+            if Thread.isMainThread { w.deny() } else { DispatchQueue.main.async(execute: w.deny) }
+        }
         if let handler = pendingResubmit {
             if Thread.isMainThread { handler(.cancel) } else { DispatchQueue.main.async { handler(.cancel) } }
         }
@@ -656,6 +694,7 @@ final class Tab: NSObject {
 
     private func tearDown(_ wv: WKWebView, completion: ((Bool) -> Void)?) {
         guard liveWebView === wv, !wv.isLoading else { completion?(false); return }
+        refuseWaitingQuestion() // its page is going to sleep
         // Backstop: no floating video outlives the web view it came from.
         wv.closeAllMediaPresentations()
         savedURL = wv.url ?? committedURL ?? savedURL
