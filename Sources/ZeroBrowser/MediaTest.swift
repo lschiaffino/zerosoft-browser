@@ -169,17 +169,18 @@ final class MediaTest {
                     // The page's tab is now in the background.
                     ask("bg", "audio")
                     noSheet { [self] in
-                        check(decisions.last?.decision == "deny:backgroundTab", "a background tab is refused without a sheet (\(decisions.last?.decision ?? "-"))")
+                        check(decisions.last?.decision == "wait:backgroundTab", "a background tab gets no sheet: its request waits (\(decisions.last?.decision ?? "-"))")
                         controller.close(other, remember: false)
                         if let main { controller.select(main) }
-                        after(0.5) { [self] in
-                            ask("v3", "video")
-                            noSheet { [self] in
-                                check(decisions.last?.decision == "grant:remembered", "the camera grant outlives the typed address (until quit)")
-                                ask("a4", "audio")
-                                waitForSheet { [self] sheet in
-                                    check(sheet != nil, "a dismissed question isn't remembered as a refusal")
-                                    if let sheet { button(sheet, "Don\u{2019}t Allow")?.performClick(nil) }
+                        waitForSheet { [self] sheet in
+                            // The microphone again, right after a3 was dismissed.
+                            check(sheet != nil, "and is asked once its tab is in front (a dismissed question isn't remembered as a refusal)")
+                            if let sheet { button(sheet, "Don\u{2019}t Allow")?.performClick(nil) }
+                            after(0.5) { [self] in
+                                check(decisions.last?.decision == "deny:asked", "the waiting request gets the answer given (\(decisions.last?.decision ?? "-"))")
+                                ask("v3", "video")
+                                noSheet { [self] in
+                                    check(decisions.last?.decision == "grant:remembered", "the camera grant outlives the typed address (until quit)")
                                     after(0.5) { [self] in step6() }
                                 }
                             }

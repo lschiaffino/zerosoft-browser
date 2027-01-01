@@ -845,6 +845,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         }
         // A download question this tab queued while in the background.
         DispatchQueue.main.async { DownloadManager.shared.askNext() }
+        // A camera, microphone or location request it got meanwhile.
+        askWaitingQuestionSoon()
     }
 
     /// Only our own start page shows an empty bar (like Safari). Any other
@@ -2262,7 +2264,22 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     }
 
     /// The window is back from the Dock: a front tab whose process died meanwhile reloads now.
-    func windowDidDeminiaturize(_ notification: Notification) { reloadCurrentIfCrashedWhileAway() }
+    func windowDidDeminiaturize(_ notification: Notification) {
+        reloadCurrentIfCrashedWhileAway()
+        askWaitingQuestionSoon()
+    }
+
+    /// A sheet went away: a question that waited behind it may come up.
+    func windowDidEndSheet(_ notification: Notification) { askWaitingQuestionSoon() }
+
+    /// The tab in front asks its waiting camera/microphone/location request,
+    /// after the current turn (a sheet ending may start the next one).
+    func askWaitingQuestionSoon() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let tab = self.current, tab.hasWaitingQuestion, self.window?.attachedSheet == nil else { return }
+            tab.askWaitingQuestion()
+        }
+    }
 
     func reloadCurrentIfCrashedWhileAway() {
         guard isOnScreen, let tab = current, tab.reloadOnSelect, tab.crashNotice == nil else { return }

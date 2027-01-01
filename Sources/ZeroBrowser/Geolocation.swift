@@ -49,7 +49,25 @@ extension BrowserWindowController {
             consent: exceptions.location, tab: tab.location, questions: tab.media)
         switch decision {
         case .grant: finish(true, "grant:remembered"); return
-        case .deny(let reason): finish(false, "deny:\(reason)"); return
+        case .deny(let reason):
+            // Not now (background tab, another sheet): asked when the tab can show it.
+            // Only one that could be asked then: one refused anyway is refused now.
+            if MediaPermissionPolicy.waitsToAsk(reason), page == nil,
+               case .deny(let later) = LocationPermissionPolicy.decide(
+                   frameScheme: scheme, frameSite: frameSite, topSite: topSite, isFrontTab: true, busy: false,
+                   consent: exceptions.location, tab: tab.location, questions: tab.media) {
+                finish(false, "deny:\(later)"); return
+            }
+            if MediaPermissionPolicy.waitsToAsk(reason), page == nil,
+               tab.waitToAsk(kind: "location", retry: { [weak self, weak webView] in
+                   guard let self, let webView else { return finish(false, "deny:noTab") }
+                   self.handleLocationRequest(in: webView, scheme: scheme, host: host, port: port,
+                                              decisionHandler: decisionHandler)
+               }, deny: { finish(false, "deny:\(reason)") }) {
+                LocationTestHooks.onDecision?("wait:\(reason)", frameSite)
+                return
+            }
+            finish(false, "deny:\(reason)"); return
         case .ask: break
         }
         // From a full-screen page: full screen ends first (#118), then ask again.

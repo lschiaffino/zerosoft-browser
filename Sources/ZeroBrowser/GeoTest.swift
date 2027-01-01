@@ -129,14 +129,91 @@ final class GeoTest {
         }
     }
 
+    /// "Not now" requests wait instead of being refused (WebKit would keep a
+    /// refusal for the page's whole life): one behind another sheet comes up
+    /// when that sheet closes; one from a background tab when the tab is in
+    /// front; one whose page leaves meanwhile is refused.
     private func background() {
-        guard let first = controller.current, let firstWV = first.liveWebView else { return finish() }
+        waitLoad { [self] in
+            guard let first = controller.current, let firstWV = first.liveWebView else { return finish() }
+            // Two embedded frames (the page itself is allowed by now).
+            ask(host: "localhost") { [self] _ in
+                let a = controller.locationAlertForTest
+                check(a != nil, "after typing the address: the frame asks again")
+                ask(host: "::1") { [self] d in
+                    check(d == "wait:busy", "a request while a question is up waits (got \(d))")
+                    if let a { controller.window?.endSheet(a.window, returnCode: .alertFirstButtonReturn) }
+                    waitFor({ [self] in controller.locationAlertForTest?.messageText.contains("[::1]") == true }) { [self] ok in
+                        check(ok, "and comes up once that question is answered")
+                        controller.dismissPageDialog()
+                        after(0.5) { [self] in inBackground(first, firstWV) }
+                    }
+                }
+            }
+        }
+        controller.open(page, typed: true)
+    }
+
+    private func inBackground(_ first: Tab, _ firstWV: WKWebView) {
         controller.newTab(nil)
         after(0.8) { [self] in
-            ask(in: firstWV) { [self] d in
-                check(d == "deny:backgroundTab" && controller.locationAlertForTest == nil, "a background tab is refused without a question (got \(d))")
-                controller.select(first)
-                after(0.5) { [self] in stopAllowing() }
+            ask(host: "::1", in: firstWV) { [self] d in
+                check(d == "wait:backgroundTab" && controller.locationAlertForTest == nil,
+                      "a background tab's request waits, no question over the other tab (got \(d))")
+                ask(host: "::1", in: firstWV) { [self] d in
+                    check(d == "deny:backgroundTab", "one location request waits at a time: the next is refused (got \(d))")
+                    ask(host: "localhost", in: firstWV) { [self] d in
+                        check(d == "deny:refusedBefore", "a frame already refused isn't held: refused at once (got \(d))")
+                        // The camera has its own slot: a location request can't crowd it out.
+                        var media: [String] = []
+                        MediaTestHooks.onDecision = { d, _, _ in media.append(d) }
+                        MediaTestHooks.neverGrant = true
+                        controller.handleMediaRequest(in: firstWV, scheme: "http", host: page.host ?? "", port: page.port ?? 80, kind: .camera) { _ in }
+                        check(media.last == "wait:backgroundTab", "a camera request from the same background tab waits too (got \(media.last ?? "none"))")
+                        controller.select(first)
+                        // Back in front: the camera (first by kind) is asked, location waits behind its sheet.
+                        waitFor({ [self] in controller.pageDialog != nil }) { [self] ok in
+                            check(ok && controller.locationAlertForTest == nil, "back in front, the tab asks its waiting requests, one sheet at a time")
+                            controller.dismissPageDialog()
+                            after(0.8) { [self] in
+                                check(media.last == "deny:dismissed", "the camera question was the one shown (got \(media.last ?? "none"))")
+                                // That was the page's 3rd question: location, decided again, is over the budget.
+                                check(decisions.last == "deny:tooManyQuestions" && controller.pageDialog == nil,
+                                      "the waiting location request is decided again when the sheet ends: the budget still holds (got \(decisions.last ?? "none"))")
+                                MediaTestHooks.onDecision = nil
+                                pageLeaves(first, firstWV)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func pageLeaves(_ first: Tab, _ firstWV: WKWebView) {
+        // A fresh page budget (typed address), then the tab goes to the background.
+        waitLoad { [self] in
+            controller.newTab(nil)
+            after(0.8) { [self] in pageLeavesInBackground(first, firstWV) }
+        }
+        controller.open(page, typed: true)
+    }
+
+    private func pageLeavesInBackground(_ first: Tab, _ firstWV: WKWebView) {
+        do {
+            ask(host: "::1", in: firstWV) { [self] d in
+                check(d == "wait:backgroundTab", "waiting again in the background (got \(d))")
+                var c = URLComponents(url: page, resolvingAgainstBaseURL: false)!
+                c.queryItems = [URLQueryItem(name: "n", value: "1")]
+                firstWV.load(URLRequest(url: c.url!))
+                after(1.0) { [self] in
+                    check(decisions.last == "deny:backgroundTab", "its page leaves: refused (got \(decisions.last ?? "none"))")
+                    controller.select(first)
+                    after(0.8) { [self] in
+                        check(controller.locationAlertForTest == nil, "and nothing is asked when the tab comes back")
+                        stopAllowing()
+                    }
+                }
             }
         }
     }

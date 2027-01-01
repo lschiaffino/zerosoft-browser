@@ -61,6 +61,16 @@ import Testing
         #expect(decide(consent: c, questions: q) == .grant)
     }
 
+    @Test func onlyNotNowRefusalsWait() {
+        // A background tab or another sheet: the request waits to be asked.
+        #expect(MediaPermissionPolicy.waitsToAsk(.backgroundTab))
+        #expect(MediaPermissionPolicy.waitsToAsk(.busy))
+        // Real refusals are answered at once.
+        for r in [MediaPermissionPolicy.Reason.noSite, .notSecure, .refusedBefore, .tooManyQuestions] {
+            #expect(!MediaPermissionPolicy.waitsToAsk(r))
+        }
+    }
+
     @Test func privateWindowsStartWithNoLocationGrant() {
         var normal = SiteExceptions()
         normal.location.allow(frame: "maps.example", top: "maps.example")

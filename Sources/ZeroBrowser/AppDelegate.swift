@@ -49,7 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Back from ⌘H: front tabs whose process died meanwhile reload now.
     func applicationDidUnhide(_ notification: Notification) {
-        windows.forEach { $0.reloadCurrentIfCrashedWhileAway() }
+        windows.forEach { $0.reloadCurrentIfCrashedWhileAway(); $0.askWaitingQuestionSoon() }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {

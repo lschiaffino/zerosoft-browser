@@ -188,6 +188,9 @@ extension BrowserWindowController {
     /// belongs to `tab` (or any tab when nil): the tab is closing, going to
     /// the background, or the window is closing.
     func dismissPageDialog(for tab: Tab? = nil) {
+        // Called with a tab when its page leaves (navigation, commit, crash,
+        // close, move): a question waiting to be asked goes too.
+        tab?.refuseWaitingQuestion()
         guard let state = pageDialog, tab == nil || state.tab === tab || state.tab == nil else { return }
         pageDialog = nil
         window?.endSheet(state.sheet, returnCode: .cancel)

@@ -62,7 +62,25 @@ extension BrowserWindowController {
             consent: exceptions.media, tab: tab.media)
         switch decision {
         case .grant: finish(true, "grant:remembered"); return
-        case .deny(let reason): finish(false, "deny:\(reason)"); return
+        case .deny(let reason):
+            // Not now (background tab, another sheet): asked when the tab can show it.
+            // Only one that could be asked then: one refused anyway is refused now.
+            if MediaPermissionPolicy.waitsToAsk(reason), page == nil,
+               case .deny(let later) = MediaPermissionPolicy.decide(
+                   frameScheme: scheme, frameSite: frameSite, topSite: topSite, kind: kind, isFrontTab: true, busy: false,
+                   consent: exceptions.media, tab: tab.media) {
+                finish(false, "deny:\(later)"); return
+            }
+            if MediaPermissionPolicy.waitsToAsk(reason), page == nil,
+               tab.waitToAsk(kind: kind.label, retry: { [weak self, weak webView] in
+                   guard let self, let webView else { return finish(false, "deny:noTab") }
+                   self.handleMediaRequest(in: webView, scheme: scheme, host: host, port: port, kind: kind,
+                                           decisionHandler: decisionHandler)
+               }, deny: { finish(false, "deny:\(reason)") }) {
+                MediaTestHooks.onDecision?("wait:\(reason)", frameSite, kind.label)
+                return
+            }
+            finish(false, "deny:\(reason)"); return
         case .ask: break
         }
         // A question from a full-screen page: full screen ends first, so it is

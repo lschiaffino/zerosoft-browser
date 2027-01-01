@@ -585,7 +585,10 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   native sheet on its tab: "Allow “meet.example” to use your camera?". An
   embedded frame is named with the page it sits on ("Allow “widget.example”,
   embedded in “news.example”…"), and its answer covers only that pair. Only the
-  tab in front can ask; a background tab is refused without a question. "Don't
+  tab in front can ask. A request from a background tab, or one that comes
+  while another sheet is up, waits and is asked when its tab is in front and
+  free (as in Chrome). It is refused if its page goes away meanwhile.
+  WebKit would otherwise remember the refusal until the page reloads. "Don't
   Allow" is the default (Return) and Allow is disabled for 0.75 s, so a click
   or key the page times can't grant it. Each device is its own answer
   (allowing the camera doesn't allow the microphone). A refusal holds for the
@@ -606,8 +609,9 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   disabled, as for the camera. Allow lasts until you quit (a private window
   keeps its own and starts with none). Don't Allow lasts for the tab until
   you type an address. Location questions share the tab's 3 questions with
-  the camera and microphone. Background tabs and non-secure frames are
-  refused without a question, and a full-screen page leaves full screen
+  the camera and microphone. A background tab's request waits until the tab
+  is in front, as for the camera. Non-secure frames are refused without a
+  question, and a full-screen page leaves full screen
   first. The site info popover says "Location: allowed" and offers Stop
   Allowing Location, which reloads the site's pages (WebKit keeps a page's
   grant while it lives). macOS asks once too, before the first position is
