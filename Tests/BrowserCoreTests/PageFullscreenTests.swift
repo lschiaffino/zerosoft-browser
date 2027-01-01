@@ -30,6 +30,38 @@ import Testing
         #expect(!PageFullscreen.leavesFullscreenFirst(action: nil))
     }
 
+    @Test func noticeComesBackAtTheTopEdge() {
+        let screen = CGRect(x: 0, y: 0, width: 1920, height: 1080), long = PageFullscreen.noticeSeconds + 1
+        func again(_ x: Double, _ y: Double, was: Bool = false, up: Bool = false, since: Double = long) -> Bool {
+            PageFullscreen.showsNoticeAgain(mouse: CGPoint(x: x, y: y), screen: screen, wasAtEdge: was, noticeUp: up, secondsSinceShown: since)
+        }
+        // Arriving at the edge, the notice gone for a while: back.
+        #expect(again(960, 1080))
+        #expect(again(960, 1077))
+        #expect(again(0, 1080) && again(1919, 1080))
+        // Just under the zone, or in the page.
+        #expect(!again(960, 1075))
+        #expect(!again(960, 500))
+        // Resting there: not again and again.
+        #expect(!again(960, 1080, was: true))
+        // Already up, or only just gone.
+        #expect(!again(960, 1080, up: true))
+        #expect(!again(960, 1080, since: PageFullscreen.noticeSeconds))
+    }
+
+    @Test func edgeIsOnTheFullScreenScreenOnly() {
+        // Screen 2 to the right, tops lined up: screen 1's menu bar isn't its edge.
+        let second = CGRect(x: 1920, y: 0, width: 1920, height: 1080)
+        #expect(!PageFullscreen.isAtEdge(CGPoint(x: 900, y: 1080), screen: second))
+        #expect(PageFullscreen.isAtEdge(CGPoint(x: 2500, y: 1079), screen: second))
+        // A screen stacked above: all of it is past this one's top, not its edge.
+        let lower = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        #expect(!PageFullscreen.isAtEdge(CGPoint(x: 900, y: 1500), screen: lower))
+        #expect(!PageFullscreen.isAtEdge(CGPoint(x: 900, y: 1085), screen: lower))
+        // A window on no screen has no edge.
+        #expect(!PageFullscreen.isAtEdge(CGPoint(x: 0, y: 0), screen: .zero))
+    }
+
     @Test func letterShortcuts() {
         // ⌘W
         #expect(MenuShortcut.matches(keyEquivalent: "w", mask: .command, chars: "w", mods: .command))

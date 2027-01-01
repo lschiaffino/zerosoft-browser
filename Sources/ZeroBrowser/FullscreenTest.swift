@@ -11,7 +11,7 @@ import WebKit
 /// leaves first and shows on the browser window; a page that hangs in full
 /// screen loses its window within 2 s and is whole once it answers;
 /// WebKit's window never outlives its tab. Writes out-notice.png (the page
-/// with the notice).
+/// with the notice) and out-notice-again.png (brought back from the edge).
 /// Prints PASS/FAIL per check, exits 0 only if all pass.
 final class FullscreenTest {
     let controller: BrowserWindowController
@@ -38,7 +38,7 @@ final class FullscreenTest {
 
     func run() {
         setvbuf(stdout, nil, _IOLBF, 0)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 90) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in
             print("fullscreen-test: FAIL timed out"); self?.failures += 1; self?.finish()
         }
         waitLoad { [self] in start() }
@@ -95,6 +95,43 @@ final class FullscreenTest {
                         after(PageFullscreen.noticeSeconds + 0.8) { [self] in
                             check(controller.fullscreenNotice.shownText == nil, "the notice fades after \(Int(PageFullscreen.noticeSeconds)) s")
                             check(state == .inFullscreen, "and the page stays full screen")
+                            edge()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The mouse (a stand-in position) reaching the top edge brings the
+    /// notice back; resting there doesn't flash it again; leaving and coming
+    /// back does.
+    private func edge() {
+        guard let fs = wv?.window else { check(false, "full-screen window"); return escape() }
+        let n = controller.fullscreenNotice
+        // The screen's own frame (not the window's the code also reads), so a wrong edge shows.
+        let scr = fs.screen?.frame ?? fs.frame
+        let top = scr.maxY
+        n.mouseLocation = { NSPoint(x: scr.midX, y: top - 300) }
+        check(n.isWatchingEdge, "the top edge is watched while the page is full screen")
+        after(0.6) { [self] in
+            check(n.shownText == nil && n.timesShown == 1, "the mouse in the page doesn't bring the notice back")
+            n.mouseLocation = { NSPoint(x: scr.minX - 200, y: top) }
+        }
+        after(1.2) { [self] in
+            check(n.shownText == nil && n.timesShown == 1, "nor does the same height beside the screen (another screen's menu bar)")
+            n.mouseLocation = { NSPoint(x: scr.midX, y: top - 1) }
+            after(0.6) { [self] in
+                check(n.shownText?.title == "127.0.0.1 is full screen" && n.timesShown == 2, "the mouse at the top edge brings it back (shown \(n.timesShown)×)")
+                shotNotice("-notice-again") {}
+                after(PageFullscreen.noticeSeconds + 1.6) { [self] in
+                    check(n.shownText == nil && n.timesShown == 2, "resting at the edge: it fades and stays away")
+                    n.mouseLocation = { NSPoint(x: scr.midX, y: top - 300) }
+                    after(0.6) { [self] in
+                        n.mouseLocation = { NSPoint(x: scr.midX, y: top) }
+                        after(0.6) { [self] in
+                            check(n.timesShown == 3, "leaving the edge and coming back shows it again")
+                            n.mouseLocation = { NSEvent.mouseLocation }
                             escape()
                         }
                     }
@@ -111,9 +148,17 @@ final class FullscreenTest {
                 check(wv?.window === controller.window, "the page is back in the browser window")
                 check(fullscreenWindows.isEmpty, "no full-screen window is left")
                 check(controller.fullscreenNotice.shownText == nil, "no notice is left")
-                js("JSON.stringify(trySelfExitKeys)") { [self] v in
-                    check(!v.contains("Escape"), "the Esc that leaves never reaches the page, which can't cancel it (saw \(v))")
-                    copyStays()
+                check(!controller.fullscreenNotice.isWatchingEdge, "and the top edge isn't watched any more")
+                let before = controller.fullscreenNotice.timesShown
+                controller.fullscreenNotice.mouseLocation = { [self] in NSPoint(x: 0, y: controller.window?.screen?.frame.maxY ?? 0) }
+                after(0.6) { [self] in
+                    check(controller.fullscreenNotice.timesShown == before && controller.fullscreenNotice.shownText == nil,
+                          "out of full screen, the top edge shows nothing")
+                    controller.fullscreenNotice.mouseLocation = { NSEvent.mouseLocation }
+                    js("JSON.stringify(trySelfExitKeys)") { [self] v in
+                        check(!v.contains("Escape"), "the Esc that leaves never reaches the page, which can't cancel it (saw \(v))")
+                        copyStays()
+                    }
                 }
             }
         }
@@ -250,7 +295,7 @@ final class FullscreenTest {
     }
 
     /// The page as WebKit draws it full screen, with the notice where it sits.
-    private func shotNotice(_ then: @escaping () -> Void) {
+    private func shotNotice(_ suffix: String = "-notice", _ then: @escaping () -> Void) {
         guard let wv, let fs = wv.window, let panel = controller.fullscreenNotice.panelForTest else { return then() }
         wv.takeSnapshot(with: nil) { [self] image, _ in
             defer { then() }
@@ -270,7 +315,7 @@ final class FullscreenTest {
                 rep.draw(in: r)
             }
             out.unlockFocus()
-            let url = URL(fileURLWithPath: output.deletingPathExtension().path + "-notice.png")
+            let url = URL(fileURLWithPath: output.deletingPathExtension().path + suffix + ".png")
             if let tiff = out.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]),
                (try? png.write(to: url)) != nil {
                 print("fullscreen-test: wrote \(url.path)")

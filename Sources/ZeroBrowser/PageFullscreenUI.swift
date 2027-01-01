@@ -5,14 +5,68 @@ import WebKit
 /// The notice over a full-screen page: which site it is and how to leave.
 /// A child window of WebKit's full-screen window (so it follows it to its
 /// Space), that clicks pass through, fading after `PageFullscreen.noticeSeconds`.
+/// It comes back when the mouse reaches the top edge of the screen.
 final class FullscreenNotice {
     private var panel: NSPanel?
     private var hideWork: DispatchWorkItem?
     /// Test aid: what the notice says while it is up, nil when it isn't.
     private(set) var shownText: (title: String, detail: String)?
     var panelForTest: NSPanel? { panel }
+    /// Test aid: where the mouse is (screen coordinates).
+    var mouseLocation: () -> NSPoint = { NSEvent.mouseLocation }
+    /// Test aid: how many times it was shown since `begin`.
+    private(set) var timesShown = 0
+    private weak var window: NSWindow?
+    private var title = ""
+    private var edgeTimer: Timer?
+    private var wasAtEdge = false
+    private var shownAt = Date.distantPast
+    /// Test aid: the top edge is being watched (only while a page is full screen).
+    var isWatchingEdge: Bool { edgeTimer?.isValid == true }
 
-    func show(over window: NSWindow, title: String) {
+    deinit { edgeTimer?.invalidate() }
+
+    /// The screen the full-screen page fills (empty when off screen).
+    private static func screenRect(of window: NSWindow) -> CGRect { window.screen?.frame ?? .zero }
+
+    /// A page went full screen in `window`: show the notice and watch the
+    /// top edge until `end`.
+    func begin(over window: NSWindow, title: String) {
+        end()
+        self.window = window
+        self.title = title
+        timesShown = 0
+        show(announce: true)
+        wasAtEdge = PageFullscreen.isAtEdge(mouseLocation(), screen: Self.screenRect(of: window))
+        // Four looks a second, only while a page is full screen.
+        let t = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in self?.lookAtEdge() }
+        t.tolerance = 0.1
+        RunLoop.main.add(t, forMode: .common)
+        edgeTimer = t
+    }
+
+    /// Full screen ended.
+    func end() {
+        edgeTimer?.invalidate()
+        edgeTimer = nil
+        window = nil
+        hide()
+    }
+
+    private func lookAtEdge() {
+        // WebKit's window gone: nothing left to watch.
+        guard let window else { edgeTimer?.invalidate(); edgeTimer = nil; return }
+        guard window.isVisible else { return }
+        let p = mouseLocation(), screen = Self.screenRect(of: window)
+        if PageFullscreen.showsNoticeAgain(mouse: p, screen: screen, wasAtEdge: wasAtEdge, noticeUp: panel != nil,
+                                           secondsSinceShown: Date().timeIntervalSince(shownAt)) {
+            show(announce: false)
+        }
+        wasAtEdge = PageFullscreen.isAtEdge(p, screen: screen)
+    }
+
+    private func show(announce: Bool) {
+        guard let window else { return }
         hide()
         let titleLabel = NSTextField(labelWithString: title)
         titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
@@ -62,10 +116,14 @@ final class FullscreenNotice {
         window.addChildWindow(p, ordered: .above)
         panel = p
         shownText = (title, PageFullscreen.noticeDetail)
-        // VoiceOver hears it too: the page may look like anything.
-        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
-                             userInfo: [.announcement: "\(title). \(PageFullscreen.noticeDetail).",
-                                        .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        shownAt = Date()
+        timesShown += 1
+        // VoiceOver hears it too (once: the mouse bringing it back is visual).
+        if announce {
+            NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                                 userInfo: [.announcement: "\(title). \(PageFullscreen.noticeDetail).",
+                                            .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        }
         let work = DispatchWorkItem { [weak self] in self?.fadeOut() }
         hideWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + PageFullscreen.noticeSeconds, execute: work)
@@ -81,7 +139,8 @@ final class FullscreenNotice {
         })
     }
 
-    func hide() {
+    /// Takes the notice down (it may come back from the edge until `end`).
+    private func hide() {
         hideWork?.cancel()
         hideWork = nil
         if let p = panel {
@@ -117,13 +176,13 @@ extension BrowserWindowController {
                 return
             }
             // The site the address bar shows (not a provisional URL).
-            fullscreenNotice.show(over: fsWindow, title: PageFullscreen.noticeTitle(pageURL: tab.committedURL ?? wv.url))
+            fullscreenNotice.begin(over: fsWindow, title: PageFullscreen.noticeTitle(pageURL: tab.committedURL ?? wv.url))
         case .enteringFullscreen:
             break
         case .exitingFullscreen:
-            fullscreenNotice.hide()
+            fullscreenNotice.end()
         default:
-            fullscreenNotice.hide()
+            fullscreenNotice.end()
             // WebKit puts the page back where it was, except when the exit
             // ends late (the page was blocked in a dialog or hung): then the
             // web view is left in no window, or in WebKit's hidden one. The
