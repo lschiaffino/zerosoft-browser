@@ -9,7 +9,9 @@ import WebKit
 /// Don't Allow lasts for the tab until you type an address; Allow is kept
 /// and answered without a question; a background tab is refused; an
 /// embedded frame is named with its page; a tab gets 3 questions a page;
-/// Stop Allowing Location forgets it and reloads the page. Grants reach
+/// Stop Allowing Location forgets it and reloads the page; a page that
+/// sends the tab on to another site by itself gets no fresh questions there
+/// (the user's own navigation does). Grants reach
 /// WebKit as denies (`LocationTestHooks.neverGrant`): no Location Services.
 /// Writes out.png (the question on the page). Prints PASS/FAIL, exits 0 only if all pass.
 final class GeoTest {
@@ -247,13 +249,81 @@ final class GeoTest {
                     js("String(window.oldPage)") { [self] v in
                         check(v == "undefined", "and the old page, with its grant, is gone (oldPage \(v))")
                         check(!controller.exceptions.location.isAllowed(onTop: site), "the grant is forgotten")
-                        finish()
+                        hopping()
                     }
                 }
                 controller.stopAllowingLocation(onTop: site)
             }
         }
         js("document.getElementById('f').submit(); 'ok'") { _ in }
+    }
+
+    /// The question budget is the tab's, refilled only by the user: a page
+    /// that spent it and sends the tab on to another site by itself (no
+    /// user gesture) gets no new questions there; the user's own navigation
+    /// to another site does.
+    private func hopping() {
+        waitLoad { [self] in spend(MediaTabState.maxQuestionsPerPage) }
+        controller.open(page, typed: true)
+    }
+
+    private func spend(_ left: Int) {
+        guard left > 0 else {
+            return ask { [self] d in
+                check(d == "deny:tooManyQuestions", "budget spent on the first site (got \(d))")
+                hop()
+            }
+        }
+        ask { [self] _ in
+            check(controller.locationAlertForTest != nil, "question \(MediaTabState.maxQuestionsPerPage - left + 1) of the budget is shown")
+            controller.dismissPageDialog()
+            after(0.5) { [self] in spend(left - 1) }
+        }
+    }
+
+    private var port: Int { page.port ?? 80 }
+
+    private func hop() {
+        // The page's own script clicks a link, with no user gesture
+        // (evaluateJavaScript would hand it one). WebKit reports it as
+        // .linkActivated, which History counts as the user's: not enough here.
+        let other = "http://localhost:\(port)\(page.path)"
+        waitLoad { [self] in
+            check(controller.current?.committedURL?.host == "localhost", "the page sent the tab on to another site by itself (a script a.click())")
+            ask(host: "localhost") { [self] d in
+                check(d == "deny:tooManyQuestions" && controller.locationAlertForTest == nil,
+                      "that site gets no fresh questions: refused without asking (got \(d))")
+                var media: [String] = []
+                MediaTestHooks.onDecision = { d, _, _ in media.append(d) }
+                guard let w = wv else { check(false, "web view"); return finish() }
+                controller.handleMediaRequest(in: w, scheme: "http", host: "localhost", port: port, kind: .camera) { _ in }
+                after(0.3) { [self] in
+                    MediaTestHooks.onDecision = nil
+                    check(media.first == "deny:tooManyQuestions" && controller.pageDialog == nil,
+                          "nor a camera question: the budget is shared (got \(media.first ?? "none"))")
+                    let shot = output.deletingPathExtension().appendingPathExtension("hopped.png")
+                    SelfTest.writeWindowPNG(of: controller, to: shot) { [self] _ in userHop() }
+                }
+            }
+        }
+        let sel = NSSelectorFromString("_evaluateJavaScriptWithoutUserGesture:completionHandler:")
+        guard let w = wv, w.responds(to: sel) else { check(false, "no-gesture script SPI"); return finish() }
+        typealias Eval = @convention(c) (AnyObject, Selector, NSString, @escaping @convention(block) (Any?, Error?) -> Void) -> Void
+        unsafeBitCast(w.method(for: sel), to: Eval.self)(w, sel, "const a = document.createElement('a'); a.href = '\(other)'; document.body.append(a); a.click(); 1" as NSString) { _, _ in }
+    }
+
+    private func userHop() {
+        // The user's own click on a link to a third site (evaluateJavaScript runs with a user gesture).
+        waitLoad { [self] in
+            check(controller.current?.committedURL?.host == "::1", "the user went on to a third site")
+            ask(host: "::1") { [self] _ in
+                let title = controller.locationAlertForTest?.messageText ?? ""
+                check(title.contains("[::1]:\(port)"), "there the site may ask again (got \(title.isEmpty ? "no question" : title))")
+                controller.dismissPageDialog()
+                after(0.5) { [self] in finish() }
+            }
+        }
+        js("const a = document.createElement('a'); a.href = 'http://[::1]:\(port)\(page.path)'; document.body.append(a); a.click(); 'ok'") { _ in }
     }
 
     private func waitFor(_ cond: @escaping () -> Bool, tries: Int = 50, _ then: @escaping (Bool) -> Void) {

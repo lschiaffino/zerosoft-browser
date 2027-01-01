@@ -1951,6 +1951,20 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             let countable = userStarted.contains(navigationAction.navigationType) || typedRequest
                 || tab.nextNavigationCountable || reissued
             tab.nextNavigationCountable = false
+            // Stricter, for the permission question budget: the user's own
+            // click or key press (WebKit's gesture flag; a script's a.click()
+            // or location change has none), a typed address, our Back/Forward,
+            // a click's clean re-issue, or what we flagged for the next load.
+            // A server redirect is part of the navigation in flight and keeps
+            // its standing (a typed https address redirected to http and
+            // retried over https is still the user's).
+            let serverRedirect = WKNavigationAction.instancesRespond(to: NSSelectorFromString("_isRedirect"))
+                && (navigationAction.value(forKey: "_isRedirect") as? Bool) == true
+            let byUser = typedRequest || reissued || tab.nextNavigationByUser
+                || (serverRedirect && tab.visitNavigation?.byUser == true)
+                || (userResend && navigationAction.navigationType == .backForward)
+                || (PopupBlocker.hasGestureFlag && PopupBlocker.isUserInitiated(navigationAction))
+            tab.nextNavigationByUser = false
             tab.navigationInitiator = (source == nil || source!.isMainFrame) ? nil : source!.securityOrigin.host
             // <a download>: becomes a download (consent + quarantine); the
             // page stays. Checked before the https retry, which would
@@ -1977,6 +1991,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                     // Retry over https before anything is sent in the clear.
                     tab.httpsAttempts[host] = request
                     tab.nextNavigationCountable = countable
+                    tab.nextNavigationByUser = byUser
                     var secure = secure
                     // ?fbclid=, ?gclid=, …: out in the same step (LinkTrackingNav).
                     if let cleaned = LinkTracking.clean(secure), !exceptions.blocking.isOff(forPage: secure) {
@@ -2009,7 +2024,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             let allowAsUsual = { [weak tab] in
                 if let tab {
                     tab.lastNavigationWasPost = request.httpMethod?.uppercased() == "POST"
-                    tab.pendingVisit = (countable, tab.lastNavigationWasPost)
+                    tab.pendingVisit = (countable, tab.lastNavigationWasPost, byUser)
                     if request.url?.scheme?.lowercased() != "about" { tab.showsStartPage = false }
                 }
                 decisionHandler(.allow)
@@ -2118,7 +2133,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         // Any other load starting supersedes the typed one.
         if !typed { tab.typedLoad = nil }
         tab.typedAwaitingPolicy = false
-        tab.visitNavigation = (navigation, (pending?.countable ?? false) || typed, pending?.post ?? false, typed)
+        tab.visitNavigation = (navigation, (pending?.countable ?? false) || typed, pending?.post ?? false, typed,
+                               (pending?.byUser ?? false) || typed)
         tab.pendingURL = webView.url
         dismissPageDialog(for: tab) // the page is leaving
         dismissResubmitQuestion(for: tab) // another load started: the question no longer applies
@@ -2157,6 +2173,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             tab.crashRecovery.reset()
             tab.typedLoad = nil
         }
+        // Camera, microphone and location questions: a new site gets a new
+        // count only when the user went there (a page hopping through
+        // throwaway sites keeps its count). A commit we didn't see start is not the user's.
+        tab.media.committed(top: MediaSite.key(webView.url), byUser: visit?.byUser ?? false)
         // Only an address the user typed refills the tab's download-question
         // budget (a page reloading itself can't).
         if visit?.typed == true { DownloadManager.shared.pageChanged(in: webView) }
@@ -2357,6 +2377,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                 exceptions.https.allowHTTP(for: host)
                 tab.httpsAttempts = [:]
                 tab.nextNavigationCountable = true // the user chose to go there
+                // Not a refill of the permission budget: a page can send the
+                // tab to one http host after another, and a plain-http page
+                // can't ask for camera or location anyway.
+                tab.nextNavigationByUser = false
                 tab.flushSuppressedDialogs() // WebKit holds the load behind a waiting dialog
                 // It passed the user-name check before it got here.
                 if URLUserInfo.has(url) { tab.approvedUserInfoURL = url }
@@ -2365,6 +2389,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                 tab.httpPromptGate.declined(host: host)
                 tab.typedLoad = nil
                 tab.nextNavigationCountable = false
+                tab.nextNavigationByUser = false
                 if tab.url == nil { tab.load(nil) } // nothing to go back to: start page
             }
         }
@@ -2429,6 +2454,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                 if !typed { tab.userInfoPromptGate.declined(host: host) }
                 tab.typedLoad = nil
                 tab.nextNavigationCountable = false
+                tab.nextNavigationByUser = false
                 if tab.url == nil { tab.load(nil) } // nothing to go back to: start page
                 if tab === self.current { self.address.reset(to: Self.addressText(for: tab)); self.syncChrome() }
             case .abort where !typed:
@@ -2437,6 +2463,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                 tab.userInfoPromptGate.declined(host: host)
                 tab.typedLoad = nil
                 tab.nextNavigationCountable = false
+                tab.nextNavigationByUser = false
                 if tab.url == nil { tab.load(nil) } // nothing to go back to: start page
                 if tab === self.current { self.address.reset(to: Self.addressText(for: tab)); self.syncChrome() }
             default:
