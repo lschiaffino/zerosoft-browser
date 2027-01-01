@@ -1,0 +1,40 @@
+import Foundation
+import Testing
+@testable import BrowserCore
+
+@Suite struct TabGroupsOpenedTests {
+    typealias G = TabGroups
+    let a = "a", b = "b"
+
+    @Test func aLinkFromTheGroupsLastTabJoinsIt() {
+        // 0 | a: 1 2 | new(3) | 4
+        let groups: [String?] = [nil, a, a, nil, nil]
+        #expect(G.groupForOpened(groups, at: 3, opener: 2) == a, "just past the group, opened from its last tab")
+        #expect(G.groupForOpened(groups, at: 3, opener: 1) == a, "opened from any of its tabs")
+        #expect(G.groupAfterMove(groups, at: 3, own: nil) == nil, "the old rule left it out")
+    }
+
+    @Test func insideOrAtTheFirstEdge() {
+        #expect(G.groupForOpened([a, nil, a], at: 1, opener: 0) == a, "inside its group")
+        #expect(G.groupForOpened([nil, nil, a], at: 1, opener: 2) == a, "just before the group")
+    }
+
+    @Test func theOpenersGroupWinsAtASeam() {
+        // a: 0 | new(1) | b: 2 3 — opened from a's tab: a, never b.
+        let groups: [String?] = [a, nil, b, b]
+        #expect(G.groupForOpened(groups, at: 1, opener: 0) == a)
+        #expect(G.groupForOpened([a, nil, b], at: 1, opener: 2) == b, "and from b's tab: b")
+    }
+
+    @Test func farAwayOrNoGroupKeepsTheUsualRule() {
+        // The opener's last link tab was dragged away: the new tab lands past it.
+        let groups: [String?] = [a, a, nil, nil, nil]
+        #expect(G.groupForOpened(groups, at: 3, opener: 0) == nil, "not next to the opener's group")
+        #expect(G.groupForOpened([nil, b, nil, b], at: 2, opener: 0) == b, "between two of another group's tabs: that one (a run is never split)")
+        #expect(G.groupForOpened([a, nil, nil], at: 1, opener: 2) == nil, "an ungrouped opener next to a group: not joined")
+        #expect(G.groupForOpened([a, nil], at: 1, opener: nil) == nil, "no opener")
+        #expect(G.groupForOpened([a, a], at: 1, opener: 1) == nil, "itself as opener is ignored (its own entry is never its group)")
+        #expect(G.groupForOpened([a, nil], at: 1, opener: 9) == nil, "opener out of range")
+        #expect(G.groupForOpened([a], at: 4, opener: 0) == nil, "out of range")
+    }
+}
