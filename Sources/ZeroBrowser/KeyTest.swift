@@ -231,6 +231,7 @@ final class KeyTest {
         has("Hide Others", "h", [.command, .option])
         has("Show All", "", [.command])
         has("Close Window", "W", [.command])
+        has("Save As…", "s", [.command])
         has("Paste and Match Style", "V", [.command, .option, .shift])
         has("Stop", ".", [.command])
         has("Reload Page From Origin", "r", [.command, .option])

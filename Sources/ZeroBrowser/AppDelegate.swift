@@ -44,6 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var siteDataTest: SiteDataTest?
     var settingsTest: SettingsTest?
     var printTest: PrintTest?
+    var saveTest: SaveTest?
     var formTest: FormTest?
     var userInfoTest: UserInfoTest?
 
@@ -54,7 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = CommandLine.arguments
-        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--historywindow-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test", "--sitedata-test", "--settings-test", "--print-test", "--form-test", "--userinfo-test","--audio-test", "--pin-test", "--tabsearch-test", "--closedwindow-test", "--reorder-test", "--verticaltabs-test", "--tabscroll-test", "--tabgroups-test", "--grouplinks-test", "--blocking-test", "--tracker-bench", "--watchdog-test", "--lookalike-test", "--linktracking-test", "--linkclick-test", "--reader-test", "--fullscreen-test", "--pip-test", "--geo-test"].contains { args.contains($0) }
+        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--historywindow-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test", "--sitedata-test", "--settings-test", "--print-test", "--save-test", "--form-test", "--userinfo-test","--audio-test", "--pin-test", "--tabsearch-test", "--closedwindow-test", "--reorder-test", "--verticaltabs-test", "--tabscroll-test", "--tabgroups-test", "--grouplinks-test", "--blocking-test", "--tracker-bench", "--watchdog-test", "--lookalike-test", "--linktracking-test", "--linkclick-test", "--reader-test", "--fullscreen-test", "--pip-test", "--geo-test"].contains { args.contains($0) }
         // First, before anything reads a setting: tests never see or change
         // the user's real settings.
         if testMode {
@@ -302,6 +303,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             printTest = PrintTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page,
                                   dir: URL(fileURLWithPath: args[d + 1], isDirectory: true))
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.printTest?.run() }
+        } else if let i = args.firstIndex(of: "--save-test"), i + 2 < args.count, let page = URL(string: args[i + 2]),
+                  let d = args.firstIndex(of: "--save-dir"), d + 1 < args.count {
+            let wc = BrowserWindowController(initialURL: nil)
+            windows.append(wc)
+            wc.showWindow(nil)
+            saveTest = SaveTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page,
+                                dir: URL(fileURLWithPath: args[d + 1], isDirectory: true))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.saveTest?.run() }
         } else if let i = args.firstIndex(of: "--form-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
             let wc = BrowserWindowController(initialURL: nil)
             windows.append(wc)
@@ -569,6 +578,8 @@ enum MainMenu {
             .keyEquivalentModifierMask = [.command, .option]
         file.addItem(withTitle: "Reopen Closed Tab", action: #selector(BrowserWindowController.reopenClosedTab(_:)), keyEquivalent: "T")
         file.addItem(.separator())
+        // ⌘S, as in Safari and Chrome: Web Archive or Page Source (PageSaving.swift).
+        file.addItem(withTitle: "Save As…", action: #selector(BrowserWindowController.savePageAs(_:)), keyEquivalent: "s")
         file.addItem(withTitle: "Export as PDF…", action: #selector(BrowserWindowController.exportPDF(_:)), keyEquivalent: "")
         file.addItem(.separator())
         file.addItem(withTitle: "Print…", action: #selector(BrowserWindowController.printPage(_:)), keyEquivalent: "p")
