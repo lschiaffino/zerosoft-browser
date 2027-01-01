@@ -151,6 +151,19 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   again for 2 seconds after the sheet closes, so a page can't loop it. A tab
   whose dialogs you silenced gets none. An ignored request returns to the
   page as if cancelled.
+- Save As… (⌘S, File menu), as in Safari: a save sheet with a Format popup,
+  Web Archive (the page with its images and styles in one file) or Page
+  Source (the bytes the server sent, not the page as its scripts changed it;
+  `.html`, or `.txt` for a text page; greyed out for an image or PDF).
+  Changing the format swaps the extension in the name, keeping what you
+  typed. The name comes from the title, made safe as for PDFs. Every saved
+  file is quarantined as a web download, with no address recorded: a web
+  archive carries the site's scripts, and macOS opens a quarantined one
+  sandboxed (Safari doesn't quarantine its own saves). The page is read by
+  WebKit when you press ⌘S (no script runs in it); if it navigates before
+  you click Save, nothing is written. An older file is replaced only by a
+  complete one. Web pages only: greyed out on the start page, a crashed or
+  frozen tab, or under a sheet.
 - Settings (⌘,): a native window with two panes, General and Privacy, and
   tab sleep under a collapsed Advanced. Every switch applies right away, no
   restart. Test modes read and write a throwaway defaults suite per run, never
@@ -869,6 +882,7 @@ python3 -I scripts/serve-test-pages.py Tests/FullscreenPages 8831   # in another
 .build/debug/ZeroBrowser --grouplinks-test out.png http://127.0.0.1:8830/links.html   # real clicks in a grouped tab: target=_blank and ⌘-clicks join the group (from its last tab, in click order, at the seam with the next group not the neighbour), a pop-up from a tab not in front stays in a collapsed group without opening it, one from the tab in front opens it, a tab on its way to a new window joins none, an ungrouped tab's links stay out, ⌘T from the last group opens outside it; the chip's New Tab in Group (after the group's last tab, in front, address field focused, a collapsed group opens); the chip from the keyboard (takes focus, Space collapses and Return expands with focus kept on the rebuilt chip) and VoiceOver's "tab i of N" counting only shown tabs; writes -strip.png, -newtab.png and -keyboard.png
 python3 -I scripts/serve-test-pages.py Tests/PrintPages 8799   # in another terminal
 .build/debug/ZeroBrowser --print-dir /tmp/pdf --print-test out.png http://127.0.0.1:8799/index.html   # ⌘P / Export as PDF…: safe name, clean tab/window title, paginated PDF, print CSS, Print backgrounds off/on, no address printed, greyed out when crashed or under a sheet, window.print(): sheet, prints the page, cooldown, cap of 3
+.build/debug/ZeroBrowser --save-dir /tmp/save --save-test out.png http://127.0.0.1:8799/index.html   # ⌘S Save As…: safe name, Format popup swaps the extension, web archive of the page, Page Source = server bytes (not DOM), .txt for text, quarantined, old file replaced, nothing written if the page changed, greyed out on start page/crash/sheet
 ```
 
 ## Prompt-injection suite

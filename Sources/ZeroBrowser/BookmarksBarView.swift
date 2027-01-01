@@ -179,7 +179,8 @@ final class BookmarksBarView: NSView {
 
 extension BrowserWindowController: NSMenuItemValidation {
     /// Renames View ▸ Show/Hide Bookmarks Bar, greys out Print… and
-    /// Export as PDF… when there's no page to print (see PagePrinting) and
+    /// Export as PDF… when there's no page to print (see PagePrinting), Save
+    /// As… also on a page that isn't a web page (see PageSaving), and
     /// Close Other Tabs with one tab, and Stop with nothing loading; every
     /// other item stays enabled.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
@@ -211,6 +212,7 @@ extension BrowserWindowController: NSMenuItemValidation {
         if item.action == #selector(moveTabRight(_:)) { return canMoveCurrentTab(by: 1) }
         if item.action == #selector(mergeAllWindows(_:)) { return canMergeAllWindows }
         if item.action == #selector(reloadWithoutBlocking(_:)) { return current.map(canReloadWithoutBlocking) ?? false }
+        if item.action == #selector(savePageAs(_:)) { return savableWebView != nil }
         if item.action == #selector(printPage(_:)) || item.action == #selector(exportPDF(_:)) {
             return printableWebView != nil
         }
