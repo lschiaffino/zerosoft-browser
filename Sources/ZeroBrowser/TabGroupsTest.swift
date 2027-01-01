@@ -9,8 +9,9 @@ import BrowserCore
 /// middle joins it, a drag through one doesn't keep it; Remove from Group
 /// takes a middle tab past the group's end; pinning leaves the group;
 /// names are cleaned; the session keeps groups, names and colors; the
-/// column shows them too; Ungroup and Close Group. Writes -strip.png and
-/// -vertical.png. Prints PASS/FAIL, exits 0 only if all pass.
+/// column shows them too; collapsing from the chip (hidden tabs, ⌃Tab,
+/// Move Tab, drops and a close skip them, saved); Ungroup and Close
+/// Group. Writes -strip.png, -vertical.png and -collapsed.png. Prints PASS/FAIL, exits 0 only if all pass.
 final class TabGroupsTest {
     let controller: BrowserWindowController
     let output: URL
@@ -192,9 +193,149 @@ final class TabGroupsTest {
                   "in the column: the chips, and a bar at each grouped row's left")
             shoot("-vertical") { [self] in
                 VerticalTabsSetting.isOn = false
-                after(0.4) { [self] in ending(g1, g2) }
+                after(0.4) { [self] in collapsing(g1, g2) }
             }
         }
+    }
+
+    private func members(of id: UUID) -> [Tab] { controller.tabs.filter { $0.groupID == id } }
+    private func isHidden(_ t: Tab) -> Bool { button(t)?.isHidden ?? false }
+
+    /// Collapse from the chip (a click, as in Chrome and Firefox): its
+    /// tabs leave the strip but the one in front; ⌃Tab, Move Tab and a
+    /// close skip them; a drop never lands inside; the session keeps it.
+    private func collapsing(_ g1: UUID, _ g2: UUID) {
+        guard let t0 = tab(0), let chip = chips.first(where: { $0.id == g1 }) else {
+            check(false, "the Work stuff chip before collapsing"); return finish()
+        }
+        controller.select(t0)
+        // Three tabs in it (earlier steps took some out), so hiding "the others" means something.
+        for t in [tab(2), tab(3)].compactMap({ $0 }) where t.groupID != g1 { controller.addTab(t, toGroup: g1) }
+        // An unpinned, ungrouped tab just before the group (for ⌃Tab and Move Tab Right).
+        if let t1 = tab(1), let i = controller.tabs.firstIndex(where: { $0 === t1 }), let f = controller.tabs.firstIndex(where: { $0.groupID == g1 }), i > f {
+            controller.placeTabForGroup(from: i, to: f)
+            controller.renderTabs()
+        }
+        let members = members(of: g1)
+        check(members.count >= 3, "three tabs in the group to collapse (\(members.count))")
+        check(controller.groupMenu(for: g1).items.first?.title == "Collapse Group", "the chip's menu starts with Collapse Group")
+        check(chip.isAccessibilityExpanded(), "VoiceOver hears an expanded group")
+        _ = chip.accessibilityPerformPress() // what a click does
+        check(controller.tabGroups[g1]?.collapsed == true && members.allSatisfy(isHidden),
+              "a click on the chip collapses the group: its \(members.count) tabs leave the strip")
+        guard let c = chips.first(where: { $0.id == g1 }), let win = controller.window,
+              let first = controller.tabs.firstIndex(where: { $0.groupID == g1 }),
+              let last = controller.tabs.lastIndex(where: { $0.groupID == g1 }) else {
+            check(false, "the collapsed group's chip and place"); return finish()
+        }
+        check(c.name == "Work stuff · \(members.count)", "the collapsed chip says how many tabs it holds (\(c.name))")
+        check(c.accessibilityLabel()?.hasSuffix(", collapsed") == true && !c.isAccessibilityExpanded(),
+              "VoiceOver hears it collapsed (\(c.accessibilityLabel() ?? "nil"))")
+        check(controller.groupMenu(for: g1).items.first?.title == "Expand Group", "and its menu offers Expand Group")
+        check(controller.tabButtons.count == controller.tabs.count, "hidden tabs keep their buttons (one per tab)")
+        // Drops: past the chip's middle is past the whole group, never inside it.
+        win.contentView?.layoutSubtreeIfNeeded()
+        let frames = controller.tabFramesInWindow()
+        let cr = c.convert(c.bounds, to: nil)
+        check(frames.count == controller.tabs.count
+              && (first...last).allSatisfy { abs(frames[$0].minX - Double(cr.minX)) < 0.5 && abs(frames[$0].maxX - Double(cr.maxX)) < 0.5 },
+              "each hidden tab measures as its chip, for the drag math")
+        let left = controller.insertionIndex(for: members[0], atScreen: win.convertPoint(toScreen: NSPoint(x: cr.minX + 2, y: cr.midY)))
+        let right = controller.insertionIndex(for: members[0], atScreen: win.convertPoint(toScreen: NSPoint(x: cr.maxX - 2, y: cr.midY)))
+        check(left == first && right == last + 1,
+              "a tab dropped on the chip lands before or after the group, never in it (\(left), \(right); group \(first)-\(last))")
+        // ⌃Tab from the tab before the group goes over it.
+        guard first > 0 else { check(false, "a tab before the group"); return finish() }
+        let before = controller.tabs[first - 1]
+        controller.select(before)
+        let afterGroup = controller.tabs.indices.contains(last + 1) ? controller.tabs[last + 1] : controller.tabs.first { !$0.isPinned }
+        controller.selectTab(offset: 1)
+        check(controller.current === afterGroup && members.allSatisfy(isHidden), "⌃Tab skips a collapsed group's tabs (to the tab just past it)")
+        // Move Tab Right over it: the tab lands past the group, in no group.
+        if before.isPinned {
+            check(false, "an unpinned tab before the group (\(order))")
+        } else {
+            controller.select(before)
+            controller.moveCurrentTab(by: 1)
+            let i = controller.tabs.firstIndex { $0 === before } ?? -1
+            let run = controller.tabs.indices.filter { controller.tabs[$0].groupID == g1 }
+            check(before.groupID == nil && i == (run.last ?? -2) + 1 && run.count == members.count && run.last! - run.first! == run.count - 1,
+                  "Move Tab Right passes the whole collapsed group (\(order))")
+        }
+        // A tab of the group brought to the front (Search Tabs, ⌘1…⌘9) shows alone; the group stays collapsed.
+        let m = members[members.count / 2]
+        controller.select(m)
+        check(!isHidden(m) && members.filter { $0 !== m }.allSatisfy(isHidden) && controller.tabGroups[g1]?.collapsed == true,
+              "a collapsed group's tab in front is shown, the others stay hidden")
+        // With its middle tab in front, the measures stay in order along the strip (a press doesn't move it)…
+        win.contentView?.layoutSubtreeIfNeeded()
+        let fr = controller.tabFramesInWindow()
+        check(zip(fr, fr.dropFirst()).allSatisfy { $0.minX <= $1.minX + 0.5 }, "the strip's measures stay in order with a middle tab in front")
+        if let mi = controller.tabs.firstIndex(where: { $0 === m }) {
+            check(TabReorder.dropIndex(dragging: mi, pointerX: (fr[mi].minX + fr[mi].maxX) / 2 + 3, frames: fr, pinned: controller.tabs.map(\.isPinned)) == mi,
+                  "a press on that tab, moved a few points, doesn't reorder it")
+            // …and a drop between the chip and that tab (from another window) goes outside the group.
+            if let mb = button(m) {
+                let r = mb.convert(mb.bounds, to: nil)
+                let gi = controller.tabs.indices.filter { controller.tabs[$0].groupID == g1 }
+                for x in [r.minX + 3, r.maxX - 3] {
+                    let at = controller.insertionIndex(for: members[0], atScreen: win.convertPoint(toScreen: NSPoint(x: x, y: r.midY)))
+                    check(at == gi.first! || at == gi.last! + 1, "a drop next to the group's tab in front lands outside the group (\(at); group \(gi.first!)-\(gi.last!))")
+                }
+            }
+        }
+        shoot("-collapsed") { [self] in collapsedClose(g1, g2, members) }
+    }
+
+    private func collapsedClose(_ g1: UUID, _ g2: UUID, _ members: [Tab]) {
+        guard let t0 = tab(0), let lastMember = members.last, let li = controller.tabs.firstIndex(where: { $0 === lastMember }) else {
+            check(false, "the collapsed group's tabs before the close steps"); return finish()
+        }
+        controller.select(t0)
+        check(members.allSatisfy(isHidden), "another tab in front: it hides again")
+        // The group at the very end, a new tab after it: closing that tab doesn't open the group.
+        let gi = controller.tabs.firstIndex { $0.groupID == g1 } ?? li
+        for _ in 0..<members.count { controller.placeTabForGroup(from: gi, to: controller.tabs.count - 1) }
+        controller.renderTabs()
+        let extra = controller.makeTab(selecting: true, restoring: Tab.Closed(index: controller.tabs.count, url: url(50), title: "Extra", state: nil))
+        check(extra.groupID == nil && members.allSatisfy { $0.groupID == g1 }, "a new tab after a collapsed group isn't in it (\(order))")
+        controller.close(extra, remember: false)
+        check(controller.current?.groupID != g1 && members.allSatisfy(isHidden),
+              "closing the tab after a collapsed group picks a shown tab (\(controller.current.map(n) ?? -1))")
+        // The session keeps it collapsed.
+        let w = controller.sessionWindow()
+        let back = (try? SessionSnapshot(windows: [w]).encoded()).flatMap(SessionSnapshot.decode)?.windows.first
+        check(w.groups?.first { $0.name == "Work stuff" }?.collapsed == true && back?.groups?.first { $0.name == "Work stuff" }?.collapsed == true,
+              "the session keeps the group collapsed")
+        if let back {
+            let rw = BrowserWindowController(initialURL: nil, restoring: back)
+            let hiddenCount = rw.tabButtons.filter(\.isHidden).count
+            check(hiddenCount == members.count, "a restored window shows it collapsed (\(hiddenCount) of \(members.count) hidden)")
+            rw.tabs.forEach { rw.close($0, remember: false) }
+            rw.window?.close()
+        }
+        // Expand Group from the chip's menu.
+        if let it = controller.groupMenu(for: g1).items.first, let a = it.action { NSApp.sendAction(a, to: it.target, from: it) }
+        check(controller.tabGroups[g1]?.collapsed == false && !members.contains(where: isHidden), "Expand Group brings its tabs back")
+        // A link opened in the background from the group's tab in front lands in the group, which opens to show it.
+        controller.setGroupCollapsed(g1, true)
+        let front = members[0]
+        controller.select(front)
+        if let fi = controller.tabs.firstIndex(where: { $0 === front }) {
+            let link = controller.makeTab(selecting: false, at: fi + 1, restoring: Tab.Closed(index: fi + 1, url: url(51), title: "Link", state: nil))
+            controller.renderTabs()
+            check(link.groupID == g1 && controller.tabGroups[g1]?.collapsed == false && !isHidden(link),
+                  "a background tab opened inside a collapsed group opens the group, so it's seen")
+            controller.close(link, remember: false)
+        }
+        // Add Tab to Group ▸ a collapsed group opens it too (as in Chrome).
+        controller.setGroupCollapsed(g1, true)
+        if let t6 = tab(6), t6.groupID == nil {
+            controller.addTab(t6, toGroup: g1)
+            check(t6.groupID == g1 && controller.tabGroups[g1]?.collapsed == false && !isHidden(t6), "Add Tab to Group opens a collapsed group")
+            controller.removeFromGroup(t6)
+        } else { check(false, "tab 6 outside the groups") }
+        after(0.3) { [self] in ending(g1, g2) }
     }
 
     private func ending(_ g1: UUID, _ g2: UUID) {
