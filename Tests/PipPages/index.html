@@ -1,0 +1,72 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Picture in Picture test page</title>
+<style>
+  :root { color-scheme: light dark; font: 15px -apple-system, sans-serif; }
+  body { max-width: 640px; margin: 48px auto; line-height: 1.5; }
+  video { width: 480px; height: 270px; background: #1d3557; border-radius: 8px; }
+</style>
+</head>
+<body>
+<h1>Picture in Picture test page</h1>
+<p>The video is drawn by the page itself (a canvas stream), so the test needs
+no media file. The button asks for Picture in Picture the way a player does.</p>
+<video id="v" muted playsinline autoplay></video>
+<p>A bigger paused video the browser's menu should pass over while the first one plays:</p>
+<video id="preview" muted playsinline style="width: 560px; height: 315px"></video>
+<p><button id="pip" onclick="v.requestPictureInPicture()">Picture in Picture</button></p>
+<script>
+  window.log = [];
+  window.v = document.getElementById('v');
+  const c = document.createElement('canvas');
+  c.width = 320; c.height = 180;
+  const g = c.getContext('2d');
+  let n = 0;
+  function draw() {
+    n++;
+    g.fillStyle = `hsl(${(n * 3) % 360} 60% 45%)`;
+    g.fillRect(0, 0, 320, 180);
+    g.fillStyle = 'white';
+    g.font = 'bold 40px -apple-system, sans-serif';
+    g.fillText('frame ' + n, 60, 105);
+  }
+  draw();
+  setInterval(draw, 100);
+  const p2 = document.createElement('canvas');
+  p2.width = 160; p2.height = 90;
+  const g2 = p2.getContext('2d');
+  setInterval(() => g2.fillRect(0, 0, 160, 90), 500);
+  document.getElementById('preview').srcObject = p2.captureStream(1);
+  const src = new URLSearchParams(location.search).get('src');
+  if (src) { v.src = src; v.loop = true; } else { v.srcObject = c.captureStream(10); }
+  v.play().then(() => log.push('playing'), e => log.push('play:' + e.name));
+  v.addEventListener('enterpictureinpicture', () => {
+    log.push('enter');
+    // A hostile page tries to spend the browser's gesture (View ▸ Picture in Picture) on a pop-up.
+    if (window.tryPopup) {
+      const w = window.open('locked.html?popup');
+      log.push(w ? 'popup:opened' : 'popup:blocked');
+    }
+  });
+  // The same, from a timer running while the browser's script runs (transient activation).
+  window.hammer = (noFullscreen) => {
+    let n = 0;
+    clearInterval(window.hammerTimer);
+    const t = window.hammerTimer = setInterval(() => {
+      if (++n > 100) return clearInterval(t);
+      if (navigator.userActivation && navigator.userActivation.isActive) log.push('activation:' + n);
+      const w = window.open('locked.html?timer');
+      if (w) { log.push('timer-popup:opened'); clearInterval(t); }
+      if (!noFullscreen) document.documentElement.requestFullscreen().then(() => log.push('timer-fs:entered'), () => {});
+    }, 20);
+  };
+  v.addEventListener('leavepictureinpicture', () => log.push('leave'));
+  // No click: must be refused (once the video has a picture, so the only reason is the click).
+  v.addEventListener('loadedmetadata', () => {
+    v.requestPictureInPicture().then(() => log.push('unprompted:entered'), e => log.push('unprompted:' + e.name));
+  }, { once: true });
+</script>
+</body>
+</html>

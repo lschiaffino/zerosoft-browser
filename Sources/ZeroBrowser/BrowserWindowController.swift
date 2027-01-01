@@ -69,6 +69,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     var readerViewStorage: ReaderView?
     /// Test aid (--reader-test): what Reader opened (nil: refused), with its input and time in ms.
     var readerOpenedForTest: ((ReaderArticle?, (ReaderInput, Double)?) -> Void)?
+    /// Test aid (--pip-test): what View ▸ Picture in Picture did.
+    var onPictureInPictureForTest: ((PictureInPicture.Outcome) -> Void)?
     /// "125%" before the star when the page isn't at 100%; click for 100%.
     let zoomButton = NSButton(title: "", target: nil, action: nil)
     private var zoomObserver: NSObjectProtocol?
