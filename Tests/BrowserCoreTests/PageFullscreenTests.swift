@@ -85,6 +85,23 @@ import Testing
         #expect(MenuShortcut.matches(keyEquivalent: "=", mask: .command, chars: "=", mods: .command))
     }
 
+    @Test func questionsWaitTheRightWay() {
+        // The page waits inside alert()/print(): WebKit finishes the exit only
+        // after the answer, so those go up as soon as its window is off screen.
+        #expect(PageFullscreen.wait(for: .dialog) == .offScreen)
+        #expect(PageFullscreen.wait(for: .print) == .offScreen)
+        // The rest don't stop the page: they wait until it is back in the browser window.
+        #expect(PageFullscreen.wait(for: .cameraOrMicrophone) == .backInWindow)
+        #expect(PageFullscreen.wait(for: .fileChooser) == .backInWindow)
+        #expect(PageFullscreen.wait(for: .download) == .backInWindow)
+        #expect(PageFullscreen.Question.allCases.count == 5)
+    }
+
+    @Test func noFullScreenOverAQuestion() {
+        #expect(PageFullscreen.refusesEntering(questionUp: true))
+        #expect(!PageFullscreen.refusesEntering(questionUp: false))
+    }
+
     @Test func noShortcutWithoutModifiersOrKey() {
         // Plain keys (Escape, Space, arrows) belong to the page and to WebKit's own Esc.
         #expect(!MenuShortcut.matches(keyEquivalent: "\u{1b}", mask: [], chars: "\u{1b}", mods: []))

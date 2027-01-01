@@ -38,7 +38,7 @@ final class FullscreenTest {
 
     func run() {
         setvbuf(stdout, nil, _IOLBF, 0)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 180) { [weak self] in
             print("fullscreen-test: FAIL timed out"); self?.failures += 1; self?.finish()
         }
         waitLoad { [self] in start() }
@@ -235,12 +235,143 @@ final class FullscreenTest {
                     check(wv?.window === controller.window && wv?.superview === controller.webContainer, "and is back in the browser window")
                     js("JSON.stringify(log)") { [self] v in
                         check(v.contains("alert:done"), "the page runs again after its alert")
-                        hangLeaves(first)
+                        cameraLeaves(first)
                     }
                     }
                 }
             }
         }
+    }
+
+    /// A question sheet is up on the browser window, out of full screen.
+    private func questionOnBrowserWindow(_ what: String) {
+        check(state == .notInFullscreen, "\(what): full screen ended first")
+        check(fullscreenWindows.isEmpty, "\(what): no full-screen window hides it")
+        check(controller.window?.attachedSheet != nil && controller.window?.attachedSheet?.sheetParent === controller.window,
+              "\(what): the question is a sheet on the browser window, under its address bar")
+    }
+
+    /// getUserMedia from a full-screen page: full screen ends, then the
+    /// camera question (it used to go up hidden behind WebKit's window). While
+    /// it is up, the page can't go full screen over it.
+    private func cameraLeaves(_ first: Tab) {
+        MediaTestHooks.neverGrant = true // never a real camera or a macOS prompt
+        MediaTestHooks.assumeActive = true
+        enter { [self] ok in
+            check(ok, "full screen again")
+            // What WebKit calls for getUserMedia (this Mac has no camera, so
+            // WebKit itself would answer OverconstrainedError without asking).
+            var answer = "pending", answers = 0
+            if let wv { controller.handleMediaRequest(in: wv, scheme: "http", host: page.host ?? "", port: page.port ?? 80, kind: .camera) { d in
+                answer = d == .grant ? "granted" : "denied"; answers += 1
+            } }
+            waitFor({ [self] in controller.pageDialog != nil && state == .notInFullscreen }) { [self] ok in
+                check(ok, "camera request in full screen: the question is shown")
+                questionOnBrowserWindow("camera")
+                let text = controller.pageDialog.map { Self.texts(in: $0.sheet.contentView ?? NSView()) } ?? ""
+                check(text.lowercased().contains("camera"), "it is the camera question")
+                SelfTest.writeWindowPNG(of: controller, to: URL(fileURLWithPath: output.deletingPathExtension().path + "-camera.png")) { _ in }
+                // A click the page could still get (PiP's exit hands it one): it asks for full screen again.
+                wv?.callAsyncJavaScript("await player.requestFullscreen().catch(() => {}); return 'ok'", arguments: [:], in: nil, in: .page) { _ in }
+                after(2.0) { [self] in
+                    check(state == .notInFullscreen && fullscreenWindows.isEmpty, "the page can't go full screen over the question")
+                    check(controller.pageDialog != nil, "and the question is still up")
+                    controller.dismissPageDialog()
+                    after(0.6) { [self] in
+                        check(answer == "denied" && answers == 1, "dismissed: the page is refused, once (got \(answer), \(answers)×)")
+                        rememberedStays(first)
+                    }
+                }
+            }
+        }
+    }
+
+    /// A camera already allowed for the site: no question, so full screen
+    /// stays (a video call asking again must not throw you out).
+    private func rememberedStays(_ first: Tab) {
+        let site = MediaSite.key(scheme: "http", host: page.host ?? "", port: page.port ?? 80)
+        controller.exceptions.media.allow(frame: site, top: MediaSite.key(first.committedURL), kind: .camera)
+        var label = ""
+        MediaTestHooks.onDecision = { l, _, _ in label = l }
+        enter { [self] ok in
+            check(ok, "full screen again")
+            if let wv { controller.handleMediaRequest(in: wv, scheme: "http", host: page.host ?? "", port: page.port ?? 80, kind: .camera) { _ in } }
+            after(1.5) { [self] in
+                check(label == "grant:remembered", "an allowed camera is answered without a question (got \(label))")
+                check(state == .inFullscreen && controller.pageDialog == nil, "and the page stays full screen")
+                MediaTestHooks.onDecision = nil
+                controller.exceptions.media.revoke(onTop: MediaSite.key(first.committedURL))
+                key("\u{1b}", 53, [])
+                waitState(.notInFullscreen) { [self] _ in fileLeaves(first) }
+            }
+        }
+    }
+
+    /// <input type=file> in full screen used to be refused silently; now
+    /// full screen ends and the file chooser opens, naming the site.
+    private func fileLeaves(_ first: Tab) {
+        enter { [self] ok in
+            check(ok, "full screen again")
+            wv?.callAsyncJavaScript("document.getElementById('file').click(); return 'ok'", arguments: [:], in: nil, in: .page) { _ in }
+            waitFor({ [self] in controller.pageDialog?.sheet is NSOpenPanel }) { [self] ok in
+                check(ok, "file chooser in full screen: it opens")
+                questionOnBrowserWindow("file chooser")
+                controller.answerFileChooserForTest([])
+                after(0.6) { [self] in
+                    check(controller.pageDialog == nil && controller.window?.attachedSheet == nil, "answered, the chooser goes")
+                    printLeaves(first)
+                }
+            }
+        }
+    }
+
+    /// window.print() in full screen: the print sheet goes up on the browser
+    /// window once full screen is off screen (the page waits inside print()).
+    private func printLeaves(_ first: Tab) {
+        enter { [self] ok in
+            check(ok, "full screen again")
+            js("setTimeout(() => { print(); log.push('print:done') }, 100); 'ok'") { _ in }
+            waitFor({ [self] in !controller.pagePrintsWaiting.isEmpty }) { [self] ok in
+                check(ok, "print() in full screen: the print sheet is shown")
+                check(fullscreenWindows.isEmpty, "print: no full-screen window hides it")
+                check(controller.window?.attachedSheet?.sheetParent === controller.window, "print: the sheet is on the browser window")
+                if let sheet = controller.window?.attachedSheet { controller.window?.endSheet(sheet, returnCode: .cancel) }
+                waitState(.notInFullscreen) { [self] ok in
+                    check(ok, "cancelled, the page leaves full screen")
+                    after(0.4) { [self] in
+                        check(wv?.superview === controller.webContainer, "and is back in the browser window")
+                        js("JSON.stringify(log)") { [self] v in
+                            check(v.contains("print:done"), "print() returned")
+                            downloadLeaves(first)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A download a full-screen page starts: full screen ends, then the
+    /// download question (it used to wait, unseen, until full screen ended).
+    private func downloadLeaves(_ first: Tab) {
+        enter { [self] ok in
+            check(ok, "full screen again")
+            js("document.getElementById('dl').click(); 'ok'") { _ in }
+            waitFor({ [self] in controller.window?.attachedSheet is NSPanel && state == .notInFullscreen }) { [self] ok in
+                check(ok, "download in full screen: the question is shown")
+                questionOnBrowserWindow("download")
+                let text = (controller.window?.attachedSheet?.contentView).map { Self.texts(in: $0) } ?? ""
+                check(text.contains("Allow downloads on"), "it is the download question")
+                if let sheet = controller.window?.attachedSheet { controller.window?.endSheet(sheet, returnCode: .alertFirstButtonReturn) }
+                after(0.6) { [self] in
+                    check(controller.window?.attachedSheet == nil, "Don\u{2019}t Allow: the question goes")
+                    hangLeaves(first)
+                }
+            }
+        }
+    }
+
+    private static func texts(in view: NSView) -> String {
+        ((view as? NSTextField)?.stringValue ?? "") + " " + view.subviews.map { texts(in: $0) }.joined(separator: " ")
     }
 
     /// The page hangs (6 s) in full screen, then ⌃Tab: WebKit can't leave

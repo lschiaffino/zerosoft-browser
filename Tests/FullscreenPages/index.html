@@ -15,6 +15,7 @@
 <p>The box stands in for a video player. Its button asks for full screen the
 way YouTube's does (the Fullscreen API, after a click).</p>
 <div id="player">Player <button id="fs" onclick="player.requestFullscreen()">Full screen</button></div>
+<p><input type=file id="file"> <a id="dl" href="notes.txt" download>Download notes</a></p>
 <p>On load, the page also tries to go full screen by itself. Browsers refuse that without a click.</p>
 <script>
   window.log = [];

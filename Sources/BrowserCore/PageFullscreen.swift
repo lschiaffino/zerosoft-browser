@@ -54,6 +54,34 @@ public enum PageFullscreen {
         guard let action else { return false }
         return !actionsInside.contains(action)
     }
+
+    /// A question a page asks that the browser answers with a sheet naming
+    /// the site. Asked from a full-screen page, it would be hidden behind
+    /// WebKit's window (or drawn where the page can imitate the browser), so
+    /// full screen ends first, as Firefox does for permission prompts and
+    /// file dialogs.
+    public enum Question: String, CaseIterable, Sendable {
+        case dialog, cameraOrMicrophone, fileChooser, print, download
+    }
+
+    /// How a question from a full-screen page waits for full screen to end:
+    /// `.offScreen` for the ones the page itself waits inside (alert(),
+    /// print(): WebKit can't finish the exit until the page runs again, so
+    /// the question goes up once WebKit's window is off screen);
+    /// `.backInWindow` for the rest (the page keeps running).
+    public enum Wait: Sendable, Equatable { case offScreen, backInWindow }
+
+    public static func wait(for question: Question) -> Wait {
+        switch question {
+        case .dialog, .print: return .offScreen
+        case .cameraOrMicrophone, .fileChooser, .download: return .backInWindow
+        }
+    }
+
+    /// A page going full screen while a question is up on its window (a
+    /// sheet, the page's own dialog) is sent back out: full screen would
+    /// cover the question, which then can't be seen or answered.
+    public static func refusesEntering(questionUp: Bool) -> Bool { questionUp }
 }
 
 /// Modifier keys a shortcut needs, independent of AppKit.

@@ -71,6 +71,25 @@ extension BrowserWindowController {
     @objc(_webView:printFrame:pdfFirstPageSize:completionHandler:)
     func pageAskedToPrint(_ webView: WKWebView, printFrame frame: AnyObject?, pdfFirstPageSize size: CGSize,
                           completionHandler: @escaping () -> Void) {
+        // From a full-screen page: full screen goes off screen first, so the
+        // sheet isn't hidden behind it while the page waits in print().
+        // Only when the sheet would be shown (its gate first): a refused
+        // print(), from a silenced page or an embedded ad, keeps full screen.
+        if let tab = tabs.first(where: { $0.liveWebView === webView }), tab.isFullscreen, !tab.printLeftFullscreen, let window,
+           tab.printGate.allows(isFrontTab: tab === current && window.isVisible && !window.isMiniaturized && !NSApp.isHidden,
+                                busy: window.attachedSheet != nil || pageDialog != nil,
+                                silenced: tab.dialogGate.silenced, now: ProcessInfo.processInfo.systemUptime) {
+            tab.printLeftFullscreen = true
+            let asked = tab.committedURL
+            // The page waits in print(), so WebKit is still "exiting" when the
+            // sheet goes up: the flag lets this second pass through.
+            tab.leaveFullscreen(before: .print) { [weak self, weak webView, weak tab] in
+                defer { tab?.printLeftFullscreen = false }
+                guard let self, let webView, tab?.committedURL == asked else { return completionHandler() }
+                self.pageAskedToPrint(webView, printFrame: frame, pdfFirstPageSize: size, completionHandler: completionHandler)
+            }
+            return
+        }
         let now = ProcessInfo.processInfo.systemUptime
         guard let tab = tabs.first(where: { $0.liveWebView === webView }), let window,
               tab.printGate.allows(isFrontTab: tab === current && window.isVisible && !window.isMiniaturized && !NSApp.isHidden,

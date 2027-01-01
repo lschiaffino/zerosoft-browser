@@ -39,6 +39,7 @@ extension BrowserWindowController {
     /// The decision for one request from a frame of origin scheme://host:port
     /// in `webView`. `decisionHandler` is called exactly once.
     func handleMediaRequest(in webView: WKWebView, scheme: String, host: String, port: Int, kind: MediaRequestKind,
+                            fullscreenLeftOn page: URL?? = nil,
                             decisionHandler: @escaping (WKPermissionDecision) -> Void) {
         let frameSite = MediaSite.key(scheme: scheme, host: host, port: port)
         let finish: (Bool, String) -> Void = { grant, label in
@@ -46,6 +47,12 @@ extension BrowserWindowController {
             decisionHandler(grant && !MediaTestHooks.neverGrant ? .grant : .deny)
         }
         guard let window, let tab = tabs.first(where: { $0.liveWebView === webView }) else { finish(false, "deny:noTab"); return }
+        // Asked before full screen ended: the page must be the same one now
+        // (one that navigated meanwhile would be named instead), and on screen.
+        if let page {
+            guard tab.committedURL == page else { finish(false, "deny:navigated"); return }
+            guard !tab.isFullscreen else { finish(false, "deny:fullscreen"); return }
+        }
         let topSite = MediaSite.key(tab.committedURL)
         tab.media.enter(top: topSite)
         let decision = MediaPermissionPolicy.decide(
@@ -57,6 +64,19 @@ extension BrowserWindowController {
         case .grant: finish(true, "grant:remembered"); return
         case .deny(let reason): finish(false, "deny:\(reason)"); return
         case .ask: break
+        }
+        // A question from a full-screen page: full screen ends first, so it is
+        // seen on the browser window that names the site (Firefox does the
+        // same). Only when there is a question: a remembered answer keeps
+        // full screen. Decided again after, as the tab may have changed.
+        if tab.isFullscreen, page == nil {
+            let asked = tab.committedURL
+            tab.leaveFullscreen(before: .cameraOrMicrophone) { [weak self, weak webView] in
+                guard let self, let webView else { return finish(false, "deny:noTab") }
+                self.handleMediaRequest(in: webView, scheme: scheme, host: host, port: port, kind: kind,
+                                        fullscreenLeftOn: .some(asked), decisionHandler: decisionHandler)
+            }
+            return
         }
         tab.media.didAsk()
 

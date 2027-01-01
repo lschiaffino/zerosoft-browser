@@ -162,6 +162,12 @@ extension BrowserWindowController {
         }
         switch wv.fullscreenState {
         case .inFullscreen:
+            // Never over a question on this window (a permission sheet, the
+            // page's dialog, a file chooser): it would hide it.
+            if PageFullscreen.refusesEntering(questionUp: window?.attachedSheet != nil || pageDialog != nil) {
+                tab.exitFullscreen {}
+                return
+            }
             guard let fsWindow = wv.window, fsWindow !== window else {
                 // Never full screen without the notice: wait for WebKit's
                 // window a moment, else leave full screen.
