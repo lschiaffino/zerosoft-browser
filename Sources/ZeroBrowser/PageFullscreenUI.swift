@@ -21,6 +21,13 @@ final class FullscreenNotice {
     private var edgeTimer: Timer?
     private var wasAtEdge = false
     private var shownAt = Date.distantPast
+    /// Test aid: the top edge is being watched (only while a page is full screen).
+    var isWatchingEdge: Bool { edgeTimer?.isValid == true }
+
+    deinit { edgeTimer?.invalidate() }
+
+    /// The screen the full-screen page fills (empty when off screen).
+    private static func screenRect(of window: NSWindow) -> CGRect { window.screen?.frame ?? .zero }
 
     /// A page went full screen in `window`: show the notice and watch the
     /// top edge until `end`.
@@ -30,7 +37,7 @@ final class FullscreenNotice {
         self.title = title
         timesShown = 0
         show(announce: true)
-        wasAtEdge = PageFullscreen.isAtEdge(mouseY: mouseLocation().y, screenTop: window.frame.maxY)
+        wasAtEdge = PageFullscreen.isAtEdge(mouseLocation(), screen: Self.screenRect(of: window))
         // Four looks a second, only while a page is full screen.
         let t = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in self?.lookAtEdge() }
         t.tolerance = 0.1
@@ -47,13 +54,15 @@ final class FullscreenNotice {
     }
 
     private func lookAtEdge() {
-        guard let window, window.isVisible else { return }
-        let y = mouseLocation().y, top = window.frame.maxY
-        if PageFullscreen.showsNoticeAgain(mouseY: y, screenTop: top, wasAtEdge: wasAtEdge, noticeUp: panel != nil,
+        // WebKit's window gone: nothing left to watch.
+        guard let window else { edgeTimer?.invalidate(); edgeTimer = nil; return }
+        guard window.isVisible else { return }
+        let p = mouseLocation(), screen = Self.screenRect(of: window)
+        if PageFullscreen.showsNoticeAgain(mouse: p, screen: screen, wasAtEdge: wasAtEdge, noticeUp: panel != nil,
                                            secondsSinceShown: Date().timeIntervalSince(shownAt)) {
             show(announce: false)
         }
-        wasAtEdge = PageFullscreen.isAtEdge(mouseY: y, screenTop: top)
+        wasAtEdge = PageFullscreen.isAtEdge(p, screen: screen)
     }
 
     private func show(announce: Bool) {

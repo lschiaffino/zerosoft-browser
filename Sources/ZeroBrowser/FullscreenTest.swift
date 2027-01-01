@@ -109,19 +109,26 @@ final class FullscreenTest {
     private func edge() {
         guard let fs = wv?.window else { check(false, "full-screen window"); return escape() }
         let n = controller.fullscreenNotice
-        let top = fs.frame.maxY
-        n.mouseLocation = { NSPoint(x: fs.frame.midX, y: top - 300) }
+        // The screen's own frame (not the window's the code also reads), so a wrong edge shows.
+        let scr = fs.screen?.frame ?? fs.frame
+        let top = scr.maxY
+        n.mouseLocation = { NSPoint(x: scr.midX, y: top - 300) }
+        check(n.isWatchingEdge, "the top edge is watched while the page is full screen")
         after(0.6) { [self] in
             check(n.shownText == nil && n.timesShown == 1, "the mouse in the page doesn't bring the notice back")
-            n.mouseLocation = { NSPoint(x: fs.frame.midX, y: top - 1) }
+            n.mouseLocation = { NSPoint(x: scr.minX - 200, y: top) }
+        }
+        after(1.2) { [self] in
+            check(n.shownText == nil && n.timesShown == 1, "nor does the same height beside the screen (another screen's menu bar)")
+            n.mouseLocation = { NSPoint(x: scr.midX, y: top - 1) }
             after(0.6) { [self] in
                 check(n.shownText?.title == "127.0.0.1 is full screen" && n.timesShown == 2, "the mouse at the top edge brings it back (shown \(n.timesShown)×)")
                 shotNotice("-notice-again") {}
                 after(PageFullscreen.noticeSeconds + 1.6) { [self] in
                     check(n.shownText == nil && n.timesShown == 2, "resting at the edge: it fades and stays away")
-                    n.mouseLocation = { NSPoint(x: fs.frame.midX, y: top - 300) }
+                    n.mouseLocation = { NSPoint(x: scr.midX, y: top - 300) }
                     after(0.6) { [self] in
-                        n.mouseLocation = { NSPoint(x: fs.frame.midX, y: top) }
+                        n.mouseLocation = { NSPoint(x: scr.midX, y: top) }
                         after(0.6) { [self] in
                             check(n.timesShown == 3, "leaving the edge and coming back shows it again")
                             n.mouseLocation = { NSEvent.mouseLocation }
@@ -141,6 +148,7 @@ final class FullscreenTest {
                 check(wv?.window === controller.window, "the page is back in the browser window")
                 check(fullscreenWindows.isEmpty, "no full-screen window is left")
                 check(controller.fullscreenNotice.shownText == nil, "no notice is left")
+                check(!controller.fullscreenNotice.isWatchingEdge, "and the top edge isn't watched any more")
                 let before = controller.fullscreenNotice.timesShown
                 controller.fullscreenNotice.mouseLocation = { [self] in NSPoint(x: 0, y: controller.window?.screen?.frame.maxY ?? 0) }
                 after(0.6) { [self] in

@@ -28,13 +28,17 @@ public enum PageFullscreen {
     /// The mouse just reached the top edge (it wasn't there on the last
     /// look, so resting there doesn't flash the notice over and over), the
     /// notice isn't up, and it went away at least a second ago.
-    public static func showsNoticeAgain(mouseY: Double, screenTop: Double, wasAtEdge: Bool, noticeUp: Bool,
+    public static func showsNoticeAgain(mouse: CGPoint, screen: CGRect, wasAtEdge: Bool, noticeUp: Bool,
                                         secondsSinceShown: Double) -> Bool {
-        let atEdge = mouseY >= screenTop - edgeZone
-        return atEdge && !wasAtEdge && !noticeUp && secondsSinceShown >= noticeSeconds + 1
+        isAtEdge(mouse, screen: screen) && !wasAtEdge && !noticeUp && secondsSinceShown >= noticeSeconds + 1
     }
 
-    public static func isAtEdge(mouseY: Double, screenTop: Double) -> Bool { mouseY >= screenTop - edgeZone }
+    /// In the top `edgeZone` points of the full-screen page's own screen
+    /// (not the menu bar of a screen beside it, not a screen above it).
+    public static func isAtEdge(_ mouse: CGPoint, screen: CGRect) -> Bool {
+        guard !screen.isEmpty else { return false }
+        return mouse.x >= screen.minX && mouse.x < screen.maxX && mouse.y >= screen.maxY - edgeZone && mouse.y <= screen.maxY
+    }
 
     /// Menu actions that stay inside the full-screen page (typing and the
     /// clipboard work there as anywhere). Every other browser shortcut
