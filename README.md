@@ -164,6 +164,19 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   you click Save, nothing is written. An older file is replaced only by a
   complete one. Web pages only: greyed out on the start page, a crashed or
   frozen tab, or under a sheet.
+- Share… (File menu, and the share button by the star), as in Safari: the
+  system's share menu (Messages, Mail, AirDrop, Notes, Reminders). Only the
+  page's address goes, never text the page supplies, and it goes without
+  the tracking IDs link tracking protection removes (also ones a script
+  put in the address after it loaded) and without a `user:password@` part.
+  A redirect-looking address is never unwrapped: the site shared is the
+  site on screen.
+  Safari cleans shared links only in Private Browsing unless its Advanced
+  Tracking protection is on everywhere; Chrome never. The button's tool tip
+  says when the link is cleaned. While a new page loads, the page still on
+  screen is shared. Web pages only: the button is hidden on the start page,
+  and Share… is greyed out there, on a crashed or frozen tab or under a
+  sheet.
 - Settings (⌘,): a native window with two panes, General and Privacy, and
   tab sleep under a collapsed Advanced. Every switch applies right away, no
   restart. Test modes read and write a throwaway defaults suite per run, never
@@ -883,6 +896,7 @@ python3 -I scripts/serve-test-pages.py Tests/FullscreenPages 8831   # in another
 python3 -I scripts/serve-test-pages.py Tests/PrintPages 8799   # in another terminal
 .build/debug/ZeroBrowser --print-dir /tmp/pdf --print-test out.png http://127.0.0.1:8799/index.html   # ⌘P / Export as PDF…: safe name, clean tab/window title, paginated PDF, print CSS, Print backgrounds off/on, no address printed, greyed out when crashed or under a sheet, window.print(): sheet, prints the page, cooldown, cap of 3
 .build/debug/ZeroBrowser --save-dir /tmp/save --save-test out.png http://127.0.0.1:8799/index.html   # ⌘S Save As…: safe name, Format popup swaps the extension, web archive of the page, Page Source = server bytes (not DOM), .txt for text, quarantined, old file replaced, nothing written if the page changed, greyed out on start page/crash/sheet
+.build/debug/ZeroBrowser --share-test out.png http://127.0.0.1:8793/index.html   # File ▸ Share…: greyed out/hidden on the start page and under a sheet, hands over only the address, fbclid/gclid added by replaceState left out (other parameters kept), the page on screen during a load, the real share popover opens
 ```
 
 ## Prompt-injection suite
