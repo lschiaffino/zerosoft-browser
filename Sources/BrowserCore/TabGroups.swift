@@ -153,6 +153,17 @@ public enum TabGroups {
         name.isEmpty ? "\(count)" : "\(name) · \(count)"
     }
 
+    /// Move Group to New Window with the tab in front in it: the tab to
+    /// show here first, never one of the group's (it would wake, then
+    /// leave). The tab just after the group, else just before it, else
+    /// any other; shown ones (not in a collapsed group) first. `hidden`:
+    /// as if no tab were in front. Nil if the group is all there is.
+    public static func frontAfterGroupLeaves<G: Hashable>(_ groups: [G?], group: G, hidden: [Bool]) -> Int? {
+        guard let first = groups.firstIndex(of: group), let last = groups.lastIndex(of: group) else { return nil }
+        let order = ([last + 1, first - 1] + Array(groups.indices)).filter { groups.indices.contains($0) && groups[$0] != group }
+        return successor(candidates: order, hidden: hidden)
+    }
+
     // MARK: Reopened tabs
 
     /// Where a reopened tab goes, back in the group it was closed from

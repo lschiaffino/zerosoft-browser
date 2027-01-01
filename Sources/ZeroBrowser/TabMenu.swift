@@ -439,11 +439,22 @@ extension BrowserWindowController {
         let front = current
         var merged = 0
         for other in app.windows where other !== self {
+            // Its groups come along, each as a new group here (names,
+            // colors and collapsed state kept; a new id, so two windows'
+            // groups never mix).
+            var groups: [UUID: Tab.ClosedGroup] = [:]
+            for (id, info) in other.tabGroups { groups[id] = Tab.ClosedGroup(id: UUID(), info: info) }
+            let front = other.current
+            // The tab that follows its tab in front, for putting that one back in its place.
+            let next = front.flatMap { f in other.tabs.firstIndex { $0 === f } }.flatMap { i in
+                other.tabs[(i + 1)...].first { $0.isPinned == front?.isPinned && other.canMove($0, to: self) }
+            }
             // Its tab in front goes last: while it is there, no other tab
             // is shown in its place (showing one would wake it, if asleep).
-            let order = other.tabs.filter { $0 !== other.current } + other.tabs.filter { $0 === other.current }
+            let order = other.tabs.filter { $0 !== front } + other.tabs.filter { $0 === front }
             for tab in order where other.canMove(tab, to: self) {
-                if other.move(tab, to: self, select: false) { merged += 1 }
+                let at = tab === front ? next.flatMap { n in tabs.firstIndex { $0 === n } } : nil
+                if other.move(tab, to: self, at: at, select: false, group: tab.groupID.flatMap { groups[$0] }) { merged += 1 }
             }
         }
         if let front, current !== front, tabs.contains(where: { $0 === front }) { select(front) }

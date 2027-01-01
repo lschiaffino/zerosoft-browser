@@ -179,6 +179,37 @@ extension BrowserWindowController {
         setGroupCollapsed(id, !info.collapsed)
     }
 
+    /// Move Group to New Window, as in Chrome and Firefox: its tabs move
+    /// live (pages keep running, as Move Tab to New Window), in order, with
+    /// the group's name, color and collapsed state. Not when the group is
+    /// all the window has (Firefox greys it out too), nor from a private
+    /// window (its tabs share its own store).
+    func canMoveGroupToNewWindow(_ id: UUID) -> Bool {
+        let members = tabs.filter { $0.groupID == id }
+        return !members.isEmpty && members.count < tabs.count && members.allSatisfy(canMoveToNewWindow)
+    }
+
+    @discardableResult
+    func moveGroupToNewWindow(_ id: UUID) -> BrowserWindowController? {
+        guard let info = tabGroups[id], canMoveGroupToNewWindow(id) else { NSSound.beep(); return nil }
+        let members = tabs.filter { $0.groupID == id }
+        let front = members.first { $0 === current } ?? members[0]
+        // The tab in front here leaves with the group: first show the one
+        // next to the group (never a member, which would wake and then leave).
+        if members.contains(where: { $0 === current }),
+           let pick = TabGroups.frontAfterGroupLeaves(tabs.map(\.groupID), group: id, hidden: hiddenTabs(noFront: true)) {
+            select(tabs[pick])
+        }
+        // A new id: the group here is gone, the one there is its own.
+        let group = Tab.ClosedGroup(id: UUID(), info: info)
+        guard let wc = moveToNewWindow(members[0]) else { return nil }
+        wc.takeGroup(members[0], group)
+        for t in members.dropFirst() { move(t, to: wc, select: false, group: group) }
+        wc.select(front)
+        wc.renderTabs()
+        return wc
+    }
+
     /// Ungroup: the tabs stay where they are, in no group.
     func ungroup(_ id: UUID) {
         for t in tabs where t.groupID == id { t.groupID = nil }
@@ -253,6 +284,8 @@ extension BrowserWindowController {
             item.state = tabGroups[id]?.color == c ? .on : .off
         }
         menu.addItem(.separator())
+        add("Move Group to New Window", #selector(groupMenuMoveToNewWindow(_:)))
+        menu.items.last?.isEnabled = canMoveGroupToNewWindow(id)
         add("Ungroup", #selector(groupMenuUngroup(_:)))
         add("Close Group", #selector(groupMenuClose(_:)))
         return menu
@@ -295,6 +328,11 @@ extension BrowserWindowController {
     @objc func groupMenuColor(_ sender: NSMenuItem) {
         guard let c = sender.representedObject as? TabGroupChoice, let color = c.color else { return }
         setGroupColor(c.group, color)
+    }
+
+    @objc func groupMenuMoveToNewWindow(_ sender: NSMenuItem) {
+        guard let c = sender.representedObject as? TabGroupChoice else { return }
+        moveGroupToNewWindow(c.group)
     }
 
     @objc func groupMenuUngroup(_ sender: NSMenuItem) {
