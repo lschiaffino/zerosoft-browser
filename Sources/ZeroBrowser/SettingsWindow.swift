@@ -195,7 +195,7 @@ final class GeneralSettingsPane: NSViewController {
         advanced = SettingsLayout.grid([
             ("New tabs:", SettingsLayout.stack(switchToNewTabs, note: "For links you ⌘-click or middle-click, and Open in New Tab from a link's or image's menu. Hold ⇧ as you click to get the other way.")),
             ("Tab sleep:", SettingsLayout.stack(sleep, note: "When a background tab sleeps, it frees its memory and reloads when you go back to it. When the Mac runs low on memory, tabs sleep sooner.")),
-            ("Developers:", SettingsLayout.stack(webInspector, note: "Inspect a page from Safari ▸ Develop ▸ this Mac. While on, any Web Inspector on this Mac can read and change the pages you open here. Never in private windows.")),
+            ("Developers:", SettingsLayout.stack(webInspector, note: "With Safari's \u{201C}Show features for web developers\u{201D} on, inspect a page from Safari ▸ Develop ▸ your Mac's name. While on, any Web Inspector on this Mac can read and change the pages you open here. Never in private windows.")),
         ])
         advanced.isHidden = true
         advancedToggle = NSButton(title: "", target: self, action: #selector(toggleAdvanced(_:)))

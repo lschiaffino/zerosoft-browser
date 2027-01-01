@@ -158,7 +158,8 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
 - Web Inspector for web developers (Settings ▸ General ▸ Advanced ▸ Allow Web
   Inspector, off by default), like Safari's "Show features for web
   developers": the pages of normal windows can then be inspected from
-  Safari ▸ Develop ▸ this Mac (`WKWebView.isInspectable`). It applies at
+  Safari ▸ Develop ▸ your Mac's name (with Safari's "Show features for web
+  developers" on) (`WKWebView.isInspectable`). It applies at
   once to open tabs, new tabs and tabs waking from sleep, and off again at
   once. Private windows are never inspectable. While on, any Web Inspector
   on this Mac can read and change the pages you open here, which the
