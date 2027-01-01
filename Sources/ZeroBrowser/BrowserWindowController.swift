@@ -684,7 +684,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// `tornOffAt`: a tab dragged off the strip and let go at this screen
     /// point; the new window opens there with its strip under the pointer.
     @discardableResult
-    func moveToNewWindow(_ tab: Tab, tornOffAt pointer: NSPoint? = nil) -> BrowserWindowController? {
+    /// `select: false`: the caller selects a tab there itself, once it has
+    /// moved the rest (Move Group to New Window: a sheet the selected tab
+    /// brings up would stop the other moves).
+    func moveToNewWindow(_ tab: Tab, tornOffAt pointer: NSPoint? = nil, select: Bool = true) -> BrowserWindowController? {
         // The app keeps every window: without it the moved tab would be lost.
         guard let app = NSApp.delegate as? AppDelegate, canMoveToNewWindow(tab) else { NSSound.beep(); return nil }
         // Measured before the tab leaves (where the first tab sits in this window).
@@ -711,7 +714,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             }
         }
         app.show(wc)
-        wc.select(tab)
+        if select { wc.select(tab) }
         return wc
     }
 

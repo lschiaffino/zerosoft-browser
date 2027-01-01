@@ -186,7 +186,8 @@ extension BrowserWindowController {
     /// window (its tabs share its own store).
     func canMoveGroupToNewWindow(_ id: UUID) -> Bool {
         let members = tabs.filter { $0.groupID == id }
-        return !members.isEmpty && members.count < tabs.count && members.allSatisfy(canMoveToNewWindow)
+        // A tab left behind that isn't closing (a pop-up its page closes would leave an empty window).
+        return !members.isEmpty && tabs.contains { $0.groupID != id && !$0.closing } && members.allSatisfy(canMoveToNewWindow)
     }
 
     @discardableResult
@@ -199,10 +200,14 @@ extension BrowserWindowController {
         if members.contains(where: { $0 === current }),
            let pick = TabGroups.frontAfterGroupLeaves(tabs.map(\.groupID), group: id, hidden: hiddenTabs(noFront: true)) {
             select(tabs[pick])
+            // Its page's question came up as a sheet: nothing moves (none of the group is split off).
+            guard window?.attachedSheet == nil else { NSSound.beep(); return nil }
         }
         // A new id: the group here is gone, the one there is its own.
         let group = Tab.ClosedGroup(id: UUID(), info: info)
-        guard let wc = moveToNewWindow(members[0]) else { return nil }
+        // Nothing is selected there until all have moved: a tab's sheet
+        // there (an HTTP or sign-in question) would stop the other moves.
+        guard let wc = moveToNewWindow(members[0], select: false) else { return nil }
         wc.takeGroup(members[0], group)
         for t in members.dropFirst() { move(t, to: wc, select: false, group: group) }
         wc.select(front)

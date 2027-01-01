@@ -438,7 +438,8 @@ final class TabGroupsTest {
         check(wc.tabs.map(n) == moved && ids.count == 1 && wc.tabs.allSatisfy { $0.groupID != nil }
               && there?.name == info.name && there?.color == info.color && there?.collapsed == info.collapsed,
               "the group's tabs move in order, with its name, color and collapsed state (\(wc.tabs.map(n)))")
-        check(wc.tabs.map { $0.liveWebView.map(ObjectIdentifier.init) } == pages, "their pages keep running (the same web views)")
+        check(pages[1] != nil && wc.tabs.map { $0.liveWebView.map(ObjectIdentifier.init) } == pages,
+              "their pages keep running (the same web views, the front one live)")
         check(controller.tabs.count == count - members.count && controller.tabGroups[g] == nil
               && controller.current.map { t in !members.contains { $0 === t } } == true && wc.current === members[1],
               "the group left this window; a tab outside it is in front here, its front tab there (\(order))")
