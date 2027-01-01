@@ -41,7 +41,6 @@ extension BrowserWindowController {
             guard !tab.isFullscreen else { finish(false, "deny:fullscreen"); return }
         }
         let topSite = MediaSite.key(tab.committedURL)
-        tab.media.enter(top: topSite)
         let decision = LocationPermissionPolicy.decide(
             frameScheme: scheme, frameSite: frameSite, topSite: topSite,
             isFrontTab: tab === current && window.isVisible && !window.isMiniaturized,

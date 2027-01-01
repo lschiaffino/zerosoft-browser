@@ -91,14 +91,51 @@ import Testing
         #expect(decide(consent: c, tab: t) == .grant, "a grant still works after the budget is used up")
         // Same site: the count stays. Another site in the same tab: a new count.
         var u = MediaTabState()
-        u.enter(top: "a.test")
+        u.committed(top: "a.test", byUser: true)
         for _ in 0..<MediaTabState.maxQuestionsPerPage { u.didAsk() }
-        u.enter(top: "a.test")
-        #expect(u.questionsThisPage == MediaTabState.maxQuestionsPerPage)
+        u.committed(top: "a.test", byUser: true)
+        #expect(u.questionsThisPage == MediaTabState.maxQuestionsPerPage, "a click within the site doesn't refill it")
         u.refuse(frame: "a.test", top: "a.test", kind: .camera)
-        u.enter(top: "call.test")
+        u.committed(top: "call.test", byUser: true)
         #expect(u.questionsThisPage == 0)
         #expect(u.wasRefused(frame: "a.test", top: "a.test", kind: .camera), "refusals survive a site change")
+    }
+
+    @Test func aPageCantRefillTheBudgetBySendingTheTabOn() {
+        var t = MediaTabState()
+        t.committed(top: "a1.evil", byUser: true)
+        for _ in 0..<MediaTabState.maxQuestionsPerPage { t.didAsk() }
+        // Script, meta refresh, redirect chain: each hop a new site, no user.
+        for hop in ["a2.evil", "a3.evil", "a1.evil", "a4.evil"] {
+            t.committed(top: hop, byUser: false)
+            #expect(t.questionsThisPage == MediaTabState.maxQuestionsPerPage, "\(hop) keeps the count")
+            #expect(decide(frame: hop, top: hop, tab: t) == .deny(.tooManyQuestions))
+        }
+        // Spread over hops: one question, hop, one, hop… still 3 in all.
+        var s = MediaTabState()
+        s.committed(top: "b0.evil", byUser: true)
+        for i in 1...MediaTabState.maxQuestionsPerPage {
+            s.didAsk()
+            s.committed(top: "b\(i).evil", byUser: false)
+        }
+        #expect(decide(frame: "b3.evil", top: "b3.evil", tab: s) == .deny(.tooManyQuestions))
+        // The user's own click to another site: a new count there.
+        t.committed(top: "call.test", byUser: true)
+        #expect(t.questionsThisPage == 0)
+        #expect(decide(frame: "call.test", top: "call.test", tab: t) == .ask)
+        // A user navigation back to a site the page had hopped through counts as new too.
+        var r = MediaTabState()
+        r.committed(top: "x.test", byUser: false)
+        r.didAsk()
+        r.committed(top: "y.test", byUser: true)
+        #expect(r.questionsThisPage == 0)
+    }
+
+    @Test func theFirstPageOfATabStartsAtZero() {
+        var t = MediaTabState()
+        t.committed(top: "opened.test", byUser: false) // a tab a page opened, a restored tab
+        #expect(t.questionsThisPage == 0)
+        #expect(decide(frame: "opened.test", top: "opened.test", tab: t) == .ask)
     }
 
     @Test func revokeOnTop() {

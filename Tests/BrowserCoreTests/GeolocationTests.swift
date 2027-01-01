@@ -52,7 +52,7 @@ import Testing
 
     @Test func sharesTheTabsQuestionBudgetWithTheCamera() {
         var q = MediaTabState()
-        q.enter(top: "maps.example")
+        q.committed(top: "maps.example", byUser: true)
         for _ in 0..<MediaTabState.maxQuestionsPerPage { q.didAsk() }
         #expect(decide(questions: q) == .deny(.tooManyQuestions))
         // A remembered grant still works once the budget is spent.

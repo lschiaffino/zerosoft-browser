@@ -599,7 +599,12 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   browser has been the active app for 0.75 s with no click or key press, so a
   sheet that came up behind another app, or under a page that keeps you
   clicking, is never armed when your click lands. A tab's 3 questions are
-  counted per site. macOS asks too: until the browser ships as a signed .app
+  counted per site, and only you refill them: a new site gets 3 more when
+  you went there (a real click or key press, an address typed, Back or
+  Forward), not when the page sent the tab on by itself (script, meta
+  refresh, a script's link click), so a chain of throwaway sites gets 3 in
+  all. Chrome's dismissal embargo is per origin, so fresh origins get fresh
+  prompts there. macOS asks too: until the browser ships as a signed .app
   with a bundle id, macOS files that answer under whatever launched it (e.g.
   Terminal) or this exact build.
 - Location (a map's "use my location"). Before this, WebKit refused every

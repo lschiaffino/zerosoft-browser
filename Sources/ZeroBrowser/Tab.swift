@@ -491,11 +491,19 @@ final class Tab: NSObject {
     /// whether it counts as a history visit (started by the user, not a
     /// script/meta-refresh/reload loop a page can run on its own) and
     /// whether it was a POST.
-    var pendingVisit: (countable: Bool, post: Bool)?
+    /// `byUser`: stricter than countable, the user's own gesture (WebKit's
+    /// user-gesture flag, not a script's `a.click()`), an address typed, our
+    /// Back/Forward. Only such a commit refills the tab's permission
+    /// question budget on a new site (`MediaTabState.committed`).
+    var pendingVisit: (countable: Bool, post: Bool, byUser: Bool)?
     /// `pendingVisit` and the typed mark, bound to the WKNavigation that
     /// carries them when it starts (redirects keep the same navigation; a
     /// cancelled older load can't wipe a newer one's state).
-    var visitNavigation: (navigation: WKNavigation, countable: Bool, post: Bool, typed: Bool)?
+    var visitNavigation: (navigation: WKNavigation, countable: Bool, post: Bool, typed: Bool, byUser: Bool)?
+    /// The next main-frame navigation is the user's (`pendingVisit.byUser`)
+    /// though WebKit doesn't flag it: our https retry of a user's
+    /// navigation. Used up by that decision.
+    var nextNavigationByUser = false
     /// The page on screen is the result of a POST (set at commit, unlike
     /// `lastNavigationWasPost`, which flips when the next navigation starts).
     var committedWasPost = false

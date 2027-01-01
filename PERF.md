@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2027-01-01 | The tab's permission question budget is refilled only by the user's own navigation (one Bool bound to each main-frame navigation, one compare per commit). Against main (#120) measured earlier this session: 94.4 → 94.4 / 219.2 → 217.8 MB, startup 381 → 278 ms (spread), so flat. A read of 98.6 / 228.4 right after the e2e suites was machine drift (main read 94.4 before them) | 94.4 | 217.8 | — | 278 | 564 |
 | 2027-01-01 | Background camera/mic/location requests wait for their tab instead of being refused (a dictionary per tab, checked on tab switch and when a sheet ends; nothing on the load path). Measured after the e2e suites: against #119 +0.3 / +1.0 MB, startup −2 ms, so flat | 94.3 | 219.4 | — | 276 | 501 |
 | 2027-01-01 | Location for pages (one UI-delegate SPI answered only when a page asks; nothing at launch or on the load path). Against #118: +0.8 / +0.4 MB, startup +7 ms, so flat | 94.0 | 218.4 | — | 278 | 502 |
 | 2027-01-01 | Questions from a full-screen page leave full screen first (camera/mic, file chooser, print(), download; a few checks only when a page asks, nothing at launch or on the load path). Against #117: +0.2 / −0.4 MB, startup −11 ms, so flat | 93.2 | 218.0 | — | 271 | 549 |

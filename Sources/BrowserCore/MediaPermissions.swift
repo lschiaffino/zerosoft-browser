@@ -95,8 +95,11 @@ public struct MediaConsent: Sendable {
 }
 
 /// One tab's refusals and question count, reset when you type an address.
-/// The count is per top site too: questions spent on one site don't
-/// silence a call site you click through to later in the same tab.
+/// The count is per top site too, but only the user refills it: questions
+/// spent on one site don't silence a call site you click through to later
+/// in the same tab, while a page that sends the tab on to another site by
+/// itself (script, meta refresh, redirect chain) keeps its count, so a
+/// chain of throwaway sites gets `maxQuestionsPerPage` questions in all.
 public struct MediaTabState: Sendable {
     public static let maxQuestionsPerPage = 3
     public private(set) var questionsThisPage = 0
@@ -105,9 +108,14 @@ public struct MediaTabState: Sendable {
 
     public init() {}
 
-    /// Call before deciding: a new top site starts a new count (refusals stay).
-    public mutating func enter(top: String) {
-        if top != countedSite { countedSite = top; questionsThisPage = 0 }
+    /// A page committed in the tab. `byUser`: the user started the
+    /// navigation (a real click or key press, an address typed, the
+    /// browser's Back/Forward). A new top site starts a new count only then
+    /// (refusals stay either way).
+    public mutating func committed(top: String, byUser: Bool) {
+        guard top != countedSite else { return }
+        countedSite = top
+        if byUser { questionsThisPage = 0 }
     }
 
     public mutating func didAsk() { questionsThisPage += 1 }
