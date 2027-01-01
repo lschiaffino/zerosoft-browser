@@ -97,6 +97,13 @@ public enum TabGroups {
         return groupAfterMove(groups, at: at, own: nil)
     }
 
+    /// Where New Tab in Group puts its tab: right after the group's last
+    /// tab (Chrome and Firefox), an index in the final order. Nil if the
+    /// group has no tabs.
+    public static func newTabPlace<G: Hashable>(_ groups: [G?], group: G) -> Int? {
+        groups.lastIndex(of: group).map { $0 + 1 }
+    }
+
     // MARK: Collapsed groups
 
     /// Which tabs a collapsed group hides: all of its tabs but the one in

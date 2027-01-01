@@ -138,6 +138,22 @@ extension BrowserWindowController {
         renderTabs()
     }
 
+    /// New Tab in Group (Chrome's "New tab in group", Firefox's "New Tab in
+    /// Group"): a new tab at the group's end, in front, with the address
+    /// field ready to type in, as ⌘T. A collapsed group opens.
+    @discardableResult
+    func newTab(inGroup id: UUID) -> Tab? {
+        guard tabGroups[id] != nil, let at = TabGroups.newTabPlace(tabs.map(\.groupID), group: id) else { return nil }
+        // Opened the way Expand Group does, so VoiceOver hears it too.
+        setGroupCollapsed(id, false)
+        let tab = makeTab(selecting: false, at: at)
+        tab.groupID = id
+        select(tab)
+        tab.load(nil)
+        focusAddressBar(nil)
+        return tab
+    }
+
     /// Remove from Group: the tab leaves it, moved past the group's end
     /// when it was in the middle (so the group stays one run).
     func removeFromGroup(_ tab: Tab) {
@@ -275,7 +291,8 @@ extension BrowserWindowController {
         return out
     }
 
-    /// The chip's menu: Rename Group…, the colors, Ungroup, Close Group.
+    /// The chip's menu: Collapse / Expand, New Tab in Group, Rename Group…,
+    /// the colors, Move Group to New Window, Ungroup, Close Group.
     func groupMenu(for id: UUID) -> NSMenu {
         let menu = NSMenu(title: "Tab Group")
         menu.autoenablesItems = false
@@ -286,6 +303,7 @@ extension BrowserWindowController {
             item.representedObject = box
         }
         add(tabGroups[id]?.collapsed == true ? "Expand Group" : "Collapse Group", #selector(groupMenuToggleCollapsed(_:)))
+        add("New Tab in Group", #selector(groupMenuNewTab(_:)))
         add("Rename Group…", #selector(groupMenuRename(_:)))
         menu.addItem(.separator())
         for c in TabGroupColor.allCases {
@@ -330,6 +348,11 @@ extension BrowserWindowController {
     @objc func groupMenuToggleCollapsed(_ sender: NSMenuItem) {
         guard let c = sender.representedObject as? TabGroupChoice else { return }
         toggleGroupCollapsed(c.group)
+    }
+
+    @objc func groupMenuNewTab(_ sender: NSMenuItem) {
+        guard let c = sender.representedObject as? TabGroupChoice else { return }
+        newTab(inGroup: c.group)
     }
 
     @objc func groupMenuRename(_ sender: NSMenuItem) {
