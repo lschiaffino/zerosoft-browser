@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2027-01-01 | Questions from a full-screen page leave full screen first (camera/mic, file chooser, print(), download; a few checks only when a page asks, nothing at launch or on the load path). Against #117: +0.2 / −0.4 MB, startup −11 ms, so flat | 93.2 | 218.0 | — | 271 | 549 |
 | 2027-01-01 | Picture in Picture (one preference SPI set per web view; a native flag read per sleep check; the menu's scripts run only when chosen; nothing on the load path). First run right after building: 93.0 / 218.4 MB, startup 282 ms. After the e2e suites the machine was loaded, so A/B back to back against main (#116): main 97.8 / 220.7 MB, startup 503 ms, first load 962; this 94.9 / 219.1 MB, startup 419 ms, first load 841. Flat | 93.0 | 218.4 | — | 282 | 512 |
 | 2027-01-01 | Allow Web Inspector (one defaults read and one `isInspectable` set per web view made; nothing on the load path; off by default) | 94.7 | 219.1 | — | 279 | 562 |
 | 2027-01-01 | Full screen notice comes back at the top edge (a 0.25 s timer only while a page is full screen; none in the bench) | 94.6 | 220.3 | — | 303 | 561 |

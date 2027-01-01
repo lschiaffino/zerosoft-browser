@@ -148,6 +148,13 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
             }
             item.pendingHandler = completionHandler
             show(item)
+            // From a full-screen page (its web view is in WebKit's window, not
+            // a browser window): full screen ends first, then the question.
+            if let wv = item.webView, let (_, tab) = BrowserWindowController.owner(ofFullscreenWindow: wv.window),
+               tab.liveWebView === wv {
+                tab.leaveFullscreen(before: .download) { [weak self] in self?.askNext() }
+                return
+            }
             askNext()
         }
     }

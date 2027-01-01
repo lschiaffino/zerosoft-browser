@@ -18,6 +18,8 @@ final class Tab: NSObject {
     /// WebKit didn't leave full screen in time (a hung page) and its window
     /// was taken off screen: nothing waits on it again until it does leave.
     private var fullscreenAbandoned = false
+    /// A print() from full screen is on its way to the sheet (`pageAskedToPrint`).
+    var printLeftFullscreen = false
     /// JavaScript dialogs: per-page count and sites the user silenced.
     var dialogGate = PageDialogGate()
     /// `window.print()` from this tab's pages (`PagePrintGate`).
@@ -346,6 +348,14 @@ final class Tab: NSObject {
             if !done, self?.isFullscreen == true { self?.fullscreenAbandoned = true }
             once()
         }
+    }
+
+    /// A page question (`PageFullscreen.Question`) from this tab: leaves
+    /// full screen first, waiting as that question needs, then runs `ask`.
+    /// Right away when the page isn't full screen.
+    func leaveFullscreen(before question: PageFullscreen.Question, _ ask: @escaping () -> Void) {
+        guard isFullscreen else { return ask() }
+        exitFullscreen(offScreenOnly: PageFullscreen.wait(for: question) == .offScreen, then: ask)
     }
 
     private static func poll(every s: Double, tries: Int = 40, until cond: @escaping () -> Bool, then: @escaping () -> Void) {

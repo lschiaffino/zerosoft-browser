@@ -47,7 +47,7 @@ extension BrowserWindowController {
         // A dialog from a full-screen page: full screen ends first, as in
         // Chrome, so the sheet is seen on the browser window that names the site.
         if tab.isFullscreen, !fullscreenExited {
-            tab.exitFullscreen(offScreenOnly: true) { [weak self, weak webView] in
+            tab.leaveFullscreen(before: .dialog) { [weak self, weak webView] in
                 guard let self, let webView else { return completion(false, nil) }
                 self.presentPageDialog(message: message, defaultText: defaultText, buttons: buttons, frame: frame, in: webView,
                                        fullscreenExited: true, completion: completion)
@@ -101,10 +101,29 @@ extension BrowserWindowController {
     /// tab in front may open one; WebKit already requires a click for it.
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        presentOpenPanel(parameters, frame: frame, in: webView, completionHandler: completionHandler)
+    }
+
+    private func presentOpenPanel(_ parameters: WKOpenPanelParameters, frame: WKFrameInfo, in webView: WKWebView,
+                                  fullscreenLeftOn page: URL?? = nil, completionHandler: @escaping ([URL]?) -> Void) {
         guard let window, let tab = tabs.first(where: { $0.liveWebView === webView }), tab === current,
               window.attachedSheet == nil, pageDialog == nil else { completionHandler(nil); return }
-        // The open panel would come up behind WebKit's full-screen window.
-        guard !tab.isFullscreen else { completionHandler(nil); return }
+        // Asked before full screen ended: still the same page (one that
+        // navigated meanwhile would be named as the asker instead).
+        if let page, tab.committedURL != page { completionHandler(nil); return }
+        // The open panel would come up behind WebKit's full-screen window:
+        // full screen ends first (a file dialog over a full-screen page also
+        // hides which site asks: Firefox CVE-2023-4051).
+        if tab.isFullscreen {
+            // Still full screen after the wait (a hung page): refused.
+            guard page == nil else { completionHandler(nil); return }
+            let asked = tab.committedURL
+            tab.leaveFullscreen(before: .fileChooser) { [weak self, weak webView] in
+                guard let self, let webView else { return completionHandler(nil) }
+                self.presentOpenPanel(parameters, frame: frame, in: webView, fullscreenLeftOn: .some(asked), completionHandler: completionHandler)
+            }
+            return
+        }
         let site = tab.committedURL?.host?.lowercased() ?? ""
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = parameters.allowsMultipleSelection
