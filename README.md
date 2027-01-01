@@ -506,6 +506,25 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   Tabs), open one in front, or make the window narrower. A tab opened in
   the background doesn't move the strip. A mouse wheel or a sideways swipe
   scrolls it, and dragging a tab near either end scrolls it too.
+- Full screen video: a player's full screen button (YouTube, Vimeo, any
+  page using the Fullscreen API) fills the screen, as in Safari and Chrome.
+  WebKit still requires a click: a page can't go full screen by itself. A
+  notice at the top names the site ("news.example is full screen", the top
+  page's site as the address bar shows it, never a user name before the
+  host; "This page" for data: and file: pages) and says "Press Esc to exit
+  full screen"; VoiceOver reads it too. It fades after 4 s and clicks go
+  through it. Esc always leaves: WebKit takes it before the page, which
+  can't cancel it. Typing and the clipboard (⌘C, ⌘V) stay in full screen;
+  browser shortcuts (⌘W, ⌘T, ⌘L, ⌘1–⌘9, ⌃Tab, ⌃⌘F…) leave first and then
+  do what they say, as in Chrome, and a shortcut that is disabled for the
+  tab does nothing. A page's alert(), confirm() or prompt() leaves full
+  screen first and shows on the browser window under the address bar; a
+  file chooser isn't opened from full screen. A page that hangs in full
+  screen can't keep the screen: after 2 s the browser takes WebKit's window
+  off screen itself, and the page is whole again once it answers. Not yet:
+  the notice doesn't come back later (Chrome shows it again when the mouse
+  reaches the top edge), and on non-Latin keyboard layouts some shortcuts
+  reach the page instead of leaving full screen.
 - Page zoom: ⌘+ (or ⌘=), ⌘−, ⌘0 and View → Zoom In / Zoom Out / Actual
   Size, in Chrome's steps from 50% to 300%. The zoom is remembered per site
   (host without "www.", port kept) and every open tab on that site follows.
@@ -790,6 +809,8 @@ python3 -I scripts/serve-test-pages.py Tests/PinPages 8806   # in another termin
 .build/debug/ZeroBrowser --tabscroll-test out.png http://127.0.0.1:8806/other.html   # same server: 30 tabs across the top: none narrower than 80 pt (pinned: its letter, at most 52 pt), the strip scrolls instead of widening the window, New Tab in view, the tab in front scrolled into view (selected, ⌘T, a narrower window), a background tab doesn't scroll it, wheel up/down scrolls it (clamped), a drag near either end scrolls it, few tabs: nothing scrolls; writes -overflow.png
 .build/debug/ZeroBrowser --tabgroups-test out.png http://127.0.0.1:8806/other.html   # same server: Add Tab to New Group (the name sheet: Cancel leaves a dot, Save names it), a new color per group, the chip before the group's tabs and not counted as a tab, Add Tab to Group moves to the group's end, into a group's middle joins it, through one leaves none, Remove from Group, pinning leaves, names cleaned, colors, VoiceOver labels, the session round trip, the column, collapsing (hidden tabs, the count on the chip, ⌃Tab, Move Tab, drops, a close, a background tab and Add Tab to Group opening it, saved), Ungroup, Close Group; writes -strip.png, -vertical.png and -collapsed.png
 python3 -I scripts/serve-test-pages.py Tests/GroupLinkPages 8830   # in another terminal
+python3 -I scripts/serve-test-pages.py Tests/FullscreenPages 8831   # in another terminal
+.build/debug/ZeroBrowser --fullscreen-test out.png http://127.0.0.1:8831/index.html   # full screen: no click no full screen; the notice names the site, fades, lets clicks through; Esc leaves (the page can't cancel it); ⌘C stays and copies; ⌘T, ⌃Tab, ⌘W leave first; alert() leaves first and shows on the browser window; a hung page's window goes off screen within 2 s; writes out-notice.png
 .build/debug/ZeroBrowser --grouplinks-test out.png http://127.0.0.1:8830/links.html   # real clicks in a grouped tab: target=_blank and ⌘-clicks join the group (from its last tab, in click order, at the seam with the next group not the neighbour), a pop-up from a tab not in front stays in a collapsed group without opening it, one from the tab in front opens it, a tab on its way to a new window joins none, an ungrouped tab's links stay out, ⌘T from the last group opens outside it; the chip's New Tab in Group (after the group's last tab, in front, address field focused, a collapsed group opens); the chip from the keyboard (takes focus, Space collapses and Return expands with focus kept on the rebuilt chip) and VoiceOver's "tab i of N" counting only shown tabs; writes -strip.png, -newtab.png and -keyboard.png
 python3 -I scripts/serve-test-pages.py Tests/PrintPages 8799   # in another terminal
 .build/debug/ZeroBrowser --print-dir /tmp/pdf --print-test out.png http://127.0.0.1:8799/index.html   # ⌘P / Export as PDF…: safe name, clean tab/window title, paginated PDF, print CSS, Print backgrounds off/on, no address printed, greyed out when crashed or under a sheet, window.print(): sheet, prints the page, cooldown, cap of 3

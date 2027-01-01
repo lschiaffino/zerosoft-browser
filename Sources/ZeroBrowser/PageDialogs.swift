@@ -37,11 +37,21 @@ extension BrowserWindowController {
     /// origin ("bank.test says", "An embedded page on ads.test says"); the
     /// page's text is plain, capped and cleaned (`PageDialogText`).
     private func presentPageDialog(message: String, defaultText: String?, buttons: Int, frame: WKFrameInfo, in webView: WKWebView,
-                                   completion: @escaping (Bool, String?) -> Void) {
+                                   fullscreenExited: Bool = false, completion: @escaping (Bool, String?) -> Void) {
         guard let window, let tab = tabs.first(where: { $0.liveWebView === webView }) else {
             // A web view no longer in a tab (closed, window gone) still gets
             // its answer, slowly, so a loop in it can't spin.
             DispatchQueue.main.asyncAfter(deadline: .now() + DialogThrottle.maxDelay) { completion(false, nil) }
+            return
+        }
+        // A dialog from a full-screen page: full screen ends first, as in
+        // Chrome, so the sheet is seen on the browser window that names the site.
+        if tab.isFullscreen, !fullscreenExited {
+            tab.exitFullscreen(offScreenOnly: true) { [weak self, weak webView] in
+                guard let self, let webView else { return completion(false, nil) }
+                self.presentPageDialog(message: message, defaultText: defaultText, buttons: buttons, frame: frame, in: webView,
+                                       fullscreenExited: true, completion: completion)
+            }
             return
         }
         let site = tab.committedURL?.host?.lowercased() ?? ""
@@ -93,6 +103,8 @@ extension BrowserWindowController {
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
         guard let window, let tab = tabs.first(where: { $0.liveWebView === webView }), tab === current,
               window.attachedSheet == nil, pageDialog == nil else { completionHandler(nil); return }
+        // The open panel would come up behind WebKit's full-screen window.
+        guard !tab.isFullscreen else { completionHandler(nil); return }
         let site = tab.committedURL?.host?.lowercased() ?? ""
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = parameters.allowsMultipleSelection

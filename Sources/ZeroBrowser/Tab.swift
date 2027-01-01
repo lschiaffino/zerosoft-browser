@@ -11,6 +11,13 @@ final class Tab: NSObject {
     static let agentWorld = WKContentWorld.world(name: "zerosoft-agent")
 
     var onChange: (() -> Void)?
+    /// The page entered, left or is moving in or out of full screen.
+    var onFullscreenChange: (() -> Void)?
+    /// Callers of `exitFullscreen` waiting for the page to be back in its window.
+    private var fullscreenWaiters: [() -> Void] = []
+    /// WebKit didn't leave full screen in time (a hung page) and its window
+    /// was taken off screen: nothing waits on it again until it does leave.
+    private var fullscreenAbandoned = false
     /// JavaScript dialogs: per-page count and sites the user silenced.
     var dialogGate = PageDialogGate()
     /// `window.print()` from this tab's pages (`PagePrintGate`).
@@ -262,6 +269,9 @@ final class Tab: NSObject {
         config.websiteDataStore = dataStore
         config.preferences.javaScriptCanOpenWindowsAutomatically = PopupBlocker.letsWebKitAsk
         config.preferences.isFraudulentWebsiteWarningEnabled = true
+        // The Fullscreen API (a video player's full screen button). WebKit
+        // still requires a click; the browser adds the exit notice.
+        config.preferences.isElementFullscreenEnabled = true
         config.defaultWebpagePreferences.preferredContentMode = .desktop
         config.upgradeKnownHostsToHTTPS = true
         // Find-in-page rectangles: a handler that exists in the find world only.
@@ -282,6 +292,7 @@ final class Tab: NSObject {
             wv.observe(\.hasOnlySecureContent) { [weak self] _, _ in DispatchQueue.main.async { self?.onChange?() } },
             wv.observe(\.cameraCaptureState) { [weak self] _, _ in DispatchQueue.main.async { self?.onChange?() } },
             wv.observe(\.microphoneCaptureState) { [weak self] _, _ in DispatchQueue.main.async { self?.onChange?() } },
+            wv.observe(\.fullscreenState) { [weak self] _, _ in DispatchQueue.main.async { self?.fullscreenStateChanged() } },
         ]
         audioObserver = PageAudioObserver(wv) { [weak self] in
             self?.onChange?()
@@ -292,6 +303,52 @@ final class Tab: NSObject {
         if isMuted { PageAudio.setMuted(true, in: wv, pausedByUser: capturePausedByUser) }
         configure(wv)
         return wv
+    }
+
+    /// The page is full screen, or entering or leaving it (its web view is
+    /// in WebKit's full-screen window, not in the browser window).
+    var isFullscreen: Bool { (liveWebView?.fullscreenState ?? .notInFullscreen) != .notInFullscreen }
+
+    /// Leaves page full screen, then runs `then` once the web view is back in
+    /// the browser window (right away if it isn't full screen). After 2 s it
+    /// runs anyway, so nothing waits forever on WebKit.
+    /// `offScreenOnly`: run as soon as WebKit's full-screen window is off
+    /// screen. For a page blocked in alert()/confirm()/prompt(): WebKit puts
+    /// the web view back only once the page runs again, after the dialog.
+    func exitFullscreen(offScreenOnly: Bool = false, then: @escaping () -> Void) {
+        guard let wv = liveWebView, isFullscreen, !fullscreenAbandoned else { return then() }
+        var done = false
+        let once = { if !done { done = true; then() } }
+        fullscreenWaiters.append(once)
+        let fsWindow = wv.window
+        wv.closeAllMediaPresentations {}
+        if offScreenOnly { Self.poll(every: 0.05, until: { [weak wv] in wv?.window !== fsWindow || fsWindow?.isVisible != true }, then: once) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self, weak wv] in
+            // A hung page never answers WebKit's exit: its full-screen window
+            // must not stay on screen, unnamed, after its tab moved on.
+            if !done, let fsWindow, fsWindow.isVisible, wv?.window === fsWindow {
+                fsWindow.childWindows?.forEach { $0.orderOut(nil) }
+                fsWindow.orderOut(nil)
+            }
+            if !done, self?.isFullscreen == true { self?.fullscreenAbandoned = true }
+            once()
+        }
+    }
+
+    private static func poll(every s: Double, tries: Int = 40, until cond: @escaping () -> Bool, then: @escaping () -> Void) {
+        if cond() { return then() }
+        guard tries > 0 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + s) { poll(every: s, tries: tries - 1, until: cond, then: then) }
+    }
+
+    private func fullscreenStateChanged() {
+        if !isFullscreen {
+            fullscreenAbandoned = false
+            let waiters = fullscreenWaiters
+            fullscreenWaiters = []
+            waiters.forEach { $0() }
+        }
+        onFullscreenChange?()
     }
 
     /// The web view, resuming the tab first if it is suspended.
