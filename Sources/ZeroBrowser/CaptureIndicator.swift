@@ -82,6 +82,8 @@ extension BrowserWindowController {
             // Every live tab on the site, capturing or not: WebKit keeps its
             // own grants per page and hands a repeat getUserMedia from them
             // without asking us; stopping capture is what resets them.
+            // Allow This Time grants too, asleep tabs included.
+            for t in wc.tabs where MediaSite.key(t.committedURL) == top { t.pageMedia.revoke(onTop: top) }
             for t in wc.tabs where t.liveWebView != nil && MediaSite.key(t.committedURL) == top {
                 t.setCapture(camera: CaptureState.none, microphone: CaptureState.none)
             }

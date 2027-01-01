@@ -58,16 +58,18 @@ extension BrowserWindowController {
             frameScheme: scheme, frameSite: frameSite, topSite: topSite, kind: kind,
             isFrontTab: tab === current && window.isVisible && !window.isMiniaturized,
             busy: window.attachedSheet != nil || pageDialog != nil,
-            consent: exceptions.media, tab: tab.media)
+            consent: exceptions.media, tab: tab.media, thisPage: tab.pageMedia)
         switch decision {
-        case .grant: finish(true, "grant:remembered"); return
+        case .grant:
+            let once = !exceptions.media.isAllowed(frame: frameSite, top: topSite, kind: kind)
+            finish(true, once ? "grant:thisPage" : "grant:remembered"); return
         case .deny(let reason):
             // Not now (background tab, another sheet): asked when the tab can show it.
             // Only one that could be asked then: one refused anyway is refused now.
             if MediaPermissionPolicy.waitsToAsk(reason), page == nil,
                case .deny(let later) = MediaPermissionPolicy.decide(
                    frameScheme: scheme, frameSite: frameSite, topSite: topSite, kind: kind, isFrontTab: true, busy: false,
-                   consent: exceptions.media, tab: tab.media) {
+                   consent: exceptions.media, tab: tab.media, thisPage: tab.pageMedia) {
                 finish(false, "deny:\(later)"); return
             }
             if MediaPermissionPolicy.waitsToAsk(reason), page == nil,
@@ -100,56 +102,71 @@ extension BrowserWindowController {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = MediaPermissionPolicy.title(frameSite: frameSite, topSite: topSite, kind: kind)
-        let lasts = exceptions.isPrivate ? "until you close this private window" : "until you quit"
         alert.informativeText = "The site can \(kind.devices.contains(.camera) ? "see" : "hear") you while it has this page open. "
-            + "Allow lasts \(lasts); Don\u{2019}t Allow lasts for this tab until you type an address."
+            + MediaPermissionPolicy.lasts(isPrivate: exceptions.isPrivate)
         // "Don't Allow" is the default: a Return or a click the page times to
-        // land as the sheet appears can't grant it. Allow starts disabled.
-        let deny = alert.addButton(withTitle: "Don\u{2019}t Allow")
-        let allow = alert.addButton(withTitle: "Allow")
-        let arming = MediaAllowArming(button: allow, window: window)
+        // land as the sheet appears can't grant it. Both Allows start disabled.
+        let buttons = Self.addPermissionButtons(to: alert)
+        let arming = MediaAllowArming(buttons: Array(buttons.dropFirst()), window: window)
         let store = exceptions
         let state = PageDialogState(tab: tab, sheet: alert.window)
+        let generation = tab.pageGeneration
         pageDialog = state
         alert.beginSheetModal(for: window) { [weak self, weak tab] response in
             arming.stop()
             if let self, self.pageDialog === state { self.pageDialog = nil }
-            switch response {
-            case .alertSecondButtonReturn:
+            switch MediaPermissionPolicy.Answer.forResponse(response.rawValue) {
+            case .allow:
                 store.media.allow(frame: frameSite, top: topSite, kind: kind)
                 finish(true, "grant:asked")
-            case .alertFirstButtonReturn:
+            case .allowThisTime:
+                // Kept for this page only; a page that changed under the sheet gets nothing.
+                guard let tab, tab.pageGeneration == generation else { return finish(false, "deny:navigated") }
+                tab.pageMedia.allow(frame: frameSite, top: topSite, kind: kind)
+                finish(true, "grant:once")
+            case .dontAllow:
                 tab?.media.refuse(frame: frameSite, top: topSite, kind: kind)
                 finish(false, "deny:asked")
-            default:
+            case nil:
                 // Dismissed by a tab switch, close or navigation: refused this
                 // time, nothing remembered.
                 finish(false, "deny:dismissed")
             }
         }
-        // NSAlert assigns key equivalents while laying out: set ours after.
-        deny.keyEquivalent = "\r"
-        allow.keyEquivalent = ""
+        Self.setPermissionKeys(buttons)
+    }
+
+    /// Don't Allow, Allow This Time, Allow (`MediaPermissionPolicy.Answer`).
+    static func addPermissionButtons(to alert: NSAlert) -> [NSButton] {
+        MediaPermissionPolicy.Answer.inAlertOrder.map { alert.addButton(withTitle: $0.title) }
+    }
+
+    /// Return is Don't Allow; neither Allow has a key. NSAlert assigns key
+    /// equivalents while laying out, so this runs after the sheet is up.
+    static func setPermissionKeys(_ buttons: [NSButton]) {
+        for (i, b) in buttons.enumerated() { b.keyEquivalent = i == 0 ? "\r" : "" }
     }
 
     static let mediaAllowDelay: TimeInterval = 0.75
 }
 
-/// Keeps a sheet's Allow button disabled until the browser has been the
+/// Keeps a sheet's Allow buttons disabled until the browser has been the
 /// active app, with no click or key press, for `mediaAllowDelay`. A sheet
 /// that came up behind another app, or under a page that keeps you clicking
 /// the same spot, is never armed when the click lands.
 final class MediaAllowArming {
-    private weak var button: NSButton?
+    private let buttons: [Weak]
     private var timer: Timer?
     private var monitor: Any?
     private var calmSince: Date?
 
-    init(button: NSButton, window: NSWindow) {
-        self.button = button
-        button.isEnabled = false
+    private struct Weak { weak var button: NSButton? }
+
+    init(buttons: [NSButton], window: NSWindow) {
+        self.buttons = buttons.map { Weak(button: $0) }
+        buttons.forEach { $0.isEnabled = false }
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] e in
-            if let self, self.button?.isEnabled == false { self.calmSince = nil }
+            self?.calmSince = nil
             return e
         }
         let t = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in self?.tick() }
@@ -159,12 +176,16 @@ final class MediaAllowArming {
     }
 
     private func tick() {
-        guard let button, !button.isEnabled else { return stop() }
+        let live = buttons.compactMap(\.button)
+        guard !live.isEmpty else { return stop() }
         // Test sessions have no active app; MediaTestHooks.assumeActive stands in.
         guard NSApp.isActive || MediaTestHooks.assumeActive else { calmSince = nil; return }
         let since = calmSince ?? Date()
         calmSince = since
-        if Date().timeIntervalSince(since) >= BrowserWindowController.mediaAllowDelay { button.isEnabled = true; stop() }
+        if Date().timeIntervalSince(since) >= BrowserWindowController.mediaAllowDelay {
+            live.forEach { $0.isEnabled = true }
+            stop()
+        }
     }
 
     func stop() {

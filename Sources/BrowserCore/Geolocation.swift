@@ -61,8 +61,10 @@ public enum LocationPermissionPolicy {
     /// - isFrontTab: the tab is its window's current tab and the window is on screen.
     /// - busy: the window already shows a sheet or dialog.
     /// - questions: the tab's question count (`MediaTabState`, shared with camera and microphone).
+    /// - thisPage: grants from Allow This Time for the tab's page on screen.
     public static func decide(frameScheme: String?, frameSite: String, topSite: String, isFrontTab: Bool, busy: Bool,
-                              consent: LocationConsent, tab: LocationTabState, questions: MediaTabState) -> MediaPermissionPolicy.Decision {
+                              consent: LocationConsent, tab: LocationTabState, questions: MediaTabState,
+                              thisPage: LocationConsent = LocationConsent()) -> MediaPermissionPolicy.Decision {
         guard !frameSite.isEmpty, !topSite.isEmpty else { return .deny(.noSite) }
         let scheme = (frameScheme ?? "").lowercased()
         guard scheme == "https" || (scheme == "http" && MediaPermissionPolicy.isLoopback(MediaPermissionPolicy.hostPart(frameSite))) else {
@@ -70,6 +72,7 @@ public enum LocationPermissionPolicy {
         }
         guard isFrontTab else { return .deny(.backgroundTab) }
         if consent.isAllowed(frame: frameSite, top: topSite) { return .grant }
+        if thisPage.isAllowed(frame: frameSite, top: topSite) { return .grant }
         if tab.wasRefused(frame: frameSite, top: topSite) { return .deny(.refusedBefore) }
         guard !busy else { return .deny(.busy) }
         guard questions.questionsThisPage < MediaTabState.maxQuestionsPerPage else { return .deny(.tooManyQuestions) }
@@ -83,8 +86,12 @@ public enum LocationPermissionPolicy {
     }
 
     public static func detail(isPrivate: Bool) -> String {
-        let lasts = isPrivate ? "until you close this private window" : "until you quit"
-        return "The site can see where you are while it has this page open. Allow lasts \(lasts); "
-            + "Don\u{2019}t Allow lasts for this tab until you type an address."
+        "The site can see where you are while it has this page open. " + MediaPermissionPolicy.lasts(isPrivate: isPrivate)
+    }
+
+    /// Site info's line for the location grant on the page's site, nil if none.
+    public static func allowedNote(remembered: Bool, thisPage: Bool, isPrivate: Bool) -> String? {
+        if remembered { return "Location: allowed \(isPrivate ? "until you close this private window" : "until you quit")." }
+        return thisPage ? "Location: allowed while this page is open." : nil
     }
 }

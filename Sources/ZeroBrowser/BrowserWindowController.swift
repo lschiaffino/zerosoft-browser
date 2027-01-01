@@ -1103,8 +1103,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         let top = MediaSite.key(tab.committedURL)
         let popover = SiteInfo.popover(for: tab, httpExceptions: exceptions.https.exceptions,
                                        mediaAllowed: top.isEmpty ? [] : exceptions.media.allowedDevices(onTop: top),
+                                       mediaThisPage: top.isEmpty ? [] : tab.pageMedia.allowedDevices(onTop: top),
                                        onStopMedia: { [weak self] in self?.stopAllowingMedia(onTop: top) },
                                        locationAllowed: exceptions.location.isAllowed(onTop: top),
+                                       locationThisPage: tab.pageLocation.isAllowed(onTop: top),
                                        onStopLocation: { [weak self] in self?.stopAllowingLocation(onTop: top) },
                                        siteDataStore: dataStore,
                                        onClearSiteData: { [weak self] name in self?.confirmClearSiteData(siteName: name) },

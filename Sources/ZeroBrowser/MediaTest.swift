@@ -70,6 +70,8 @@ final class MediaTest {
             check(deny?.keyEquivalent == "\r", "Don\u{2019}t Allow is the default (Return)")
             check(allow?.keyEquivalent == "", "Allow has no key equivalent")
             check(allow?.isEnabled == false, "Allow starts disabled (a timed click can't grant)")
+            let once = button(sheet, "Allow This Time")
+            check(once?.isEnabled == false && once?.keyEquivalent == "", "Allow This Time is there, disabled, with no key")
             shoot(suffix: "-sheet") { [self] in
                 deny?.performClick(nil)
                 result("a1") { [self] r in
@@ -108,6 +110,7 @@ final class MediaTest {
                 MediaTestHooks.assumeActive = true
                 after(BrowserWindowController.mediaAllowDelay + 0.3) { [self] in
                     check(allow?.isEnabled == true, "Allow is enabled once the browser has been active for the delay")
+                    check(button(sheet, "Allow This Time")?.isEnabled == true, "and so is Allow This Time")
                     allow?.performClick(nil)
                     after(0.5) { [self] in step3b() }
                 }
