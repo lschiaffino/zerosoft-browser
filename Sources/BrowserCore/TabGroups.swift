@@ -153,6 +153,41 @@ public enum TabGroups {
         name.isEmpty ? "\(count)" : "\(name) · \(count)"
     }
 
+    // MARK: Reopened tabs
+
+    /// Where a reopened tab goes, back in the group it was closed from
+    /// (`own`; Chrome does the same). `groups`: the window's tabs now,
+    /// without it. `at`: its old place (an index among them). If `own`
+    /// still has tabs, a place at the group's edge or inside it stays, and
+    /// anywhere else goes to the group's nearer edge. If `own` is gone,
+    /// the tab brings it back where it was, unless that is inside another
+    /// group (a run is never split): then it goes to that group's nearer
+    /// edge. With no `own`, the tab goes to `at` (it may join the group it
+    /// lands inside, as any new tab does).
+    public static func reopenPlace<G: Hashable>(_ groups: [G?], at: Int, own: G?) -> Int {
+        let at = min(max(0, at), groups.count)
+        guard let own else { return at }
+        if let first = groups.firstIndex(of: own), let last = groups.lastIndex(of: own) {
+            return min(max(at, first), last + 1)
+        }
+        guard at > 0, at < groups.count, let g = groups[at - 1], g == groups[at] else { return at }
+        var start = at - 1
+        while start > 0, groups[start - 1] == g { start -= 1 }
+        var end = at
+        while end + 1 < groups.count, groups[end + 1] == g { end += 1 }
+        return at - start < end + 1 - at ? start : end + 1
+    }
+
+    /// How many closed tabs one ⇧⌘T brings back: the last one, or, when it
+    /// was closed with Close Group, every tab closed with it (the newest
+    /// entries sharing its `batch`). Chrome reopens a closed group whole
+    /// too. `batches`: each closed tab's batch, oldest first.
+    public static func reopenCount<B: Equatable>(batches: [B?]) -> Int {
+        guard let last = batches.last else { return 0 }
+        guard let last else { return 1 }
+        return batches.reversed().prefix { $0 == last }.count
+    }
+
     /// Where a tab goes to join `group`: right after the group's last tab
     /// (as Chrome's Add Tab to Group), as an index in the final order (the
     /// tab taken out first). Nil if the group has no tabs.

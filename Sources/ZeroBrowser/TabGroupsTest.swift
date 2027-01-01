@@ -11,7 +11,8 @@ import BrowserCore
 /// names are cleaned; the session keeps groups, names and colors; the
 /// column shows them too; collapsing from the chip (hidden tabs, ⌃Tab,
 /// Move Tab, drops and a close skip them, saved); Ungroup and Close
-/// Group. Writes -strip.png, -vertical.png and -collapsed.png. Prints PASS/FAIL, exits 0 only if all pass.
+/// Group; ⇧⌘T brings a closed group back whole, a closed tab back into
+/// its group, and a reopened window has its groups. Writes -strip.png, -vertical.png and -collapsed.png. Prints PASS/FAIL, exits 0 only if all pass.
 final class TabGroupsTest {
     let controller: BrowserWindowController
     let output: URL
@@ -344,13 +345,82 @@ final class TabGroupsTest {
         controller.ungroup(g2)
         check(controller.tabs.count == count && controller.tabGroups[g2] == nil && chips.count == 1, "Ungroup: the tabs stay, in no group, the chip goes")
         let inG1 = controller.tabs.filter { $0.groupID == g1 }.count
+        let before = order, info = controller.tabGroups[g1]
+        let pattern = controller.tabs.map { $0.groupID == g1 }
         controller.closeGroup(g1)
         after(0.4) { [self] in
             check(members == 1 && controller.tabs.count == count - inG1 && controller.tabGroups.isEmpty && chips.isEmpty,
                   "Close Group closes its \(inG1) tabs; no group left (\(order))")
-            finish()
+            reopening(g1, before: before, pattern: pattern, info: info)
         }
     }
+
+    /// ⇧⌘T after Close Group, a single grouped tab closed and reopened,
+    /// and a closed window's groups.
+    private func reopening(_ g1: UUID, before: [Int], pattern: [Bool], info: SessionSnapshot.GroupEntry?) {
+        controller.reopenClosedTab(nil)
+        after(0.4) { [self] in
+            let back = controller.tabGroups[g1]
+            check(order == before && controller.tabs.map { $0.groupID == g1 } == pattern,
+                  "one ⇧⌘T brings the closed group back whole, each tab in its place (\(order), was \(before))")
+            check(back?.name == info?.name && back?.color == info?.color && back?.collapsed == false && chips.count == 1,
+                  "the group comes back with its name and color, open (\(back?.name ?? "nil"))")
+            shoot("-reopened") { [self] in reopenOne(g1, before: before, pattern: pattern, info: info) }
+        }
+    }
+
+    private func reopenOne(_ g1: UUID, before: [Int], pattern: [Bool], info: SessionSnapshot.GroupEntry?) {
+        do {
+            let members = controller.tabs.filter { $0.groupID == g1 }
+            guard members.count >= 2 else { check(false, "a group of two or more to reopen from"); return finish() }
+            let m = members[1], number = n(m)
+            controller.close(m)
+            check(controller.tabs.filter { $0.groupID == g1 }.count == members.count - 1, "a grouped tab closes")
+            controller.reopenClosedTab(nil)
+            after(0.4) { [self] in
+                check(order == before && groupOf(number) == g1, "⇧⌘T puts a closed tab back in its group, in its place (\(order))")
+                controller.setGroupCollapsed(g1, true)
+                guard let snap = controller.closedWindowSnapshot() else { check(false, "a closed window's snapshot"); return finish() }
+                let wc = BrowserWindowController(initialURL: nil, reopening: snap)
+                let ids = Set(wc.tabs.compactMap(\.groupID))
+                let reopenedPattern = wc.tabs.map { $0.groupID != nil }
+                check(ids.count == 1 && reopenedPattern == pattern && wc.tabGroups.first?.value.name == info?.name
+                      && wc.tabGroups.first?.value.collapsed == true,
+                      "Reopen Closed Window brings back its groups on the same tabs, collapsed as they were (\(reopenedPattern))")
+                reopenedWindow = wc
+                onlyAGroup()
+            }
+        }
+    }
+    /// Close Group on a window holding only that group closes the window:
+    /// it reopens with the whole group, in order, the tab in front in front.
+    private func onlyAGroup() {
+        let w = BrowserWindowController(initialURL: url(10))
+        w.makeTab(selecting: false, restoring: Tab.Closed(index: 1, url: url(11), title: "Page 11", state: nil))
+        w.makeTab(selecting: false, restoring: Tab.Closed(index: 2, url: url(12), title: "Page 12", state: nil))
+        groupWindow = w
+        after(1.0) { [self] in
+            guard let g = w.addToNewGroup(w.tabs[0]) else { check(false, "a window of one group"); return finish() }
+            w.tabs.dropFirst().forEach { w.addTab($0, toGroup: g) }
+            w.renameGroup(g, to: "Only")
+            w.select(w.tabs[1])
+            let was = w.tabs.map(n)
+            w.closeGroup(g)
+            after(0.4) { [self] in
+                guard let snap = w.closedWindowSnapshot() else { check(false, "the closed window can come back"); return finish() }
+                let back = BrowserWindowController(initialURL: nil, reopening: snap)
+                let ids = Set(back.tabs.compactMap(\.groupID))
+                check(back.tabs.map(n) == was && ids.count == 1 && back.tabs.allSatisfy { $0.groupID != nil }
+                      && back.tabGroups.first?.value.name == "Only" && back.current.map(n) == 11,
+                      "Close Group closed its window: it reopens with the whole group in order, the front tab in front (\(back.tabs.map(n)), was \(was))")
+                groupWindow = back
+                finish()
+            }
+        }
+    }
+    /// Kept until exit (these windows are never shown).
+    private var reopenedWindow: BrowserWindowController?
+    private var groupWindow: BrowserWindowController?
 
     private func shoot(_ suffix: String, then: @escaping () -> Void) {
         let url = URL(fileURLWithPath: output.deletingPathExtension().path + suffix + ".png")
