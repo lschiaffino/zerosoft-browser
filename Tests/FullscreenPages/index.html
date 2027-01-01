@@ -1,0 +1,34 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Full screen test page</title>
+<style>
+  :root { color-scheme: light dark; font: 15px -apple-system, sans-serif; }
+  body { max-width: 640px; margin: 48px auto; line-height: 1.5; }
+  #player { width: 480px; height: 270px; background: #1d3557; color: white; display: grid; place-items: center; border-radius: 8px; }
+  #player:fullscreen { border-radius: 0; font-size: 48px; }
+</style>
+</head>
+<body>
+<h1>Full screen test page</h1>
+<p>The box stands in for a video player. Its button asks for full screen the
+way YouTube's does (the Fullscreen API, after a click).</p>
+<div id="player">Player <button id="fs" onclick="player.requestFullscreen()">Full screen</button></div>
+<p>On load, the page also tries to go full screen by itself. Browsers refuse that without a click.</p>
+<script>
+  window.log = [];
+  window.player = document.getElementById('player');
+  document.addEventListener('fullscreenchange', () => log.push('change:' + (document.fullscreenElement ? document.fullscreenElement.id : 'none')));
+  document.addEventListener('fullscreenerror', () => log.push('error'));
+  // No click: must be refused.
+  if (player.requestFullscreen) {
+    player.requestFullscreen().then(() => log.push('unprompted:entered'), () => log.push('unprompted:refused'));
+  } else {
+    log.push('unprompted:no-api');
+  }
+  window.trySelfExitKeys = [];
+  addEventListener('keydown', e => { trySelfExitKeys.push(e.key); if (e.key === 'Escape') e.preventDefault(); }, true);
+</script>
+</body>
+</html>

@@ -196,6 +196,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     var isFindOpen: Bool { !findBar.isHidden }
     /// The page's alert/confirm/prompt or file chooser on screen (PageDialogs.swift).
     var pageDialog: PageDialogState?
+    /// "site is full screen · Press Esc to exit", over WebKit's full-screen window.
+    let fullscreenNotice = FullscreenNotice()
     /// Print sheets a page opened with window.print(), by operation: the
     /// tab and the answer the page waits for (see PagePrinting).
     var pagePrintsWaiting: [ObjectIdentifier: (tab: Tab?, done: () -> Void)] = [:]
@@ -583,6 +585,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                 HistoryManager.shared.updateTitle(tab.committedURL, title: wv.title)
             }
         }
+        tab.onFullscreenChange = { [weak self, weak tab] in
+            guard let self, let tab else { return }
+            self.pageFullscreenChanged(tab)
+        }
         tab.onFindRects = { [weak self, weak tab] current, others, viewportWidth, generation in
             // The page under Reader isn't searched (an old answer from it is dropped).
             guard let self, let tab, tab === self.current, !self.findsInReader, let wv = tab.liveWebView else { return }
@@ -633,6 +639,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         tab.liveWebView?.removeFromSuperview()
         tabs.remove(at: i)
         tab.onChange = nil
+        tab.onFullscreenChange = nil
         tab.onFindRects = nil
         guard tab === current else { renderTabs(); return true }
         current = nil
@@ -767,7 +774,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         tabs = TabReorder.moved(tabs, from: from, to: to)
     }
 
-    func select(_ tab: Tab) {
+    /// `fullscreenExited`: the tab in front already left page full screen
+    /// (or WebKit didn't answer in time).
+    func select(_ tab: Tab, fullscreenExited: Bool = false) {
+        // A full-screen page goes back into this window before another tab
+        // takes its place (its web view is in WebKit's window meanwhile).
+        if let shown = current, shown !== tab, shown.isFullscreen, !fullscreenExited {
+            shown.exitFullscreen { [weak self, weak tab] in
+                guard let self, let tab, self.tabs.contains(where: { $0 === tab }) else { return }
+                self.select(tab, fullscreenExited: true)
+            }
+            return
+        }
         // A dialog belongs to the tab that opened it: never left over another page.
         if let dialog = pageDialog, dialog.tab !== tab { dismissPageDialog() }
         // So does "send this form again?": answered "don't send" if its tab
@@ -988,8 +1006,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// `avoid`: not chosen as the next tab unless it is the only one left
     /// (an opener a popup may have sent elsewhere).
     /// `batch`: Close Group marks its tabs so one ⇧⌘T reopens them together.
-    func close(_ tab: Tab, remember: Bool = true, returnTo: Tab? = nil, avoid: Tab? = nil, batch: UUID? = nil) {
+    func close(_ tab: Tab, remember: Bool = true, returnTo: Tab? = nil, avoid: Tab? = nil, batch: UUID? = nil, fullscreenExited: Bool = false) {
         guard let i = tabs.firstIndex(where: { $0 === tab }) else { return }
+        // A full-screen page (⌘W, or its own window.close()) leaves full
+        // screen first, so WebKit's window never outlives its tab.
+        if tab.isFullscreen, !fullscreenExited {
+            tab.exitFullscreen { [weak self, weak tab, weak returnTo, weak avoid] in
+                guard let self, let tab else { return }
+                self.close(tab, remember: remember, returnTo: returnTo, avoid: avoid, batch: batch, fullscreenExited: true)
+            }
+            return
+        }
         // A tab you could hear goes: other windows' speakers recount, once it's gone.
         if tab.audio.isAudible { DispatchQueue.main.async { NotificationCenter.default.post(name: .tabAudioChanged, object: nil) } }
         // Closing the last tab closes the window: record it first so it can
