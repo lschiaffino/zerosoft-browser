@@ -5,7 +5,10 @@ import BrowserCore
 /// Group (or to an existing one). A group is a run of tabs with a colored
 /// chip before them (its name, or just its color) and a line of its color
 /// under each tab (a bar at a column row's left). Click the chip for
-/// Rename Group…, its color, Ungroup and Close Group. Dragging a tab into
+/// Collapse / Expand, Rename Group…, its color, Ungroup and Close Group;
+/// a click on the chip collapses or expands it, as in Chrome and Firefox
+/// (a collapsed group hides its tabs but the one in front, and its chip
+/// says how many it holds). Dragging a tab into
 /// the middle of a group adds it; dragging it out takes it out. Pinned
 /// tabs are never grouped. Groups are saved with the session. The rules
 /// themselves are `BrowserCore.TabGroups`.
@@ -22,9 +25,12 @@ extension BrowserWindowController {
     }
 
     /// A tab just placed in this window: between two tabs of one group, it joins it.
+    /// A collapsed group it joins opens, so the new tab is seen (a link
+    /// from the group's tab in front, a reopened tab).
     func joinGroupOnArrival(_ tab: Tab) {
         guard let i = tabs.firstIndex(where: { $0 === tab }) else { return }
         tab.groupID = TabGroups.groupAfterMove(tabs.map(\.groupID), at: i, own: nil)
+        if let g = tab.groupID, tabGroups[g]?.collapsed == true { tabGroups[g]?.collapsed = false }
     }
 
     static func color(_ c: TabGroupColor) -> NSColor {
@@ -48,11 +54,21 @@ extension BrowserWindowController {
 
     func groupTabCount(_ id: UUID) -> Int { tabs.filter { $0.groupID == id }.count }
 
+    /// Which tabs are hidden by a collapsed group (`TabGroups.hidden`):
+    /// the tab in front never is (`noFront`: as if no tab were in front,
+    /// for picking one after the front tab closes).
+    func hiddenTabs(noFront: Bool = false) -> [Bool] {
+        let front = noFront ? nil : tabs.firstIndex { $0 === current }
+        return TabGroups.hidden(tabs.map(\.groupID), collapsed: collapsedGroupIDs, current: front)
+    }
+
+    var collapsedGroupIDs: Set<UUID> { Set(tabGroups.filter { $0.value.collapsed }.keys) }
+
     func addGroupChip(_ id: UUID, _ info: SessionSnapshot.GroupEntry) {
-        let chip = TabGroupChip(id: id, info: info, compact: tabAxis == .vertical && tabColumnCompact, controller: self)
         let n = groupTabCount(id)
-        chip.setAccessibilityLabel("Tab group: \(Self.groupTitle(info)), \(n) \(n == 1 ? "tab" : "tabs")")
-        chip.toolTip = "\(Self.groupTitle(info)) — click for the group's menu"
+        let chip = TabGroupChip(id: id, info: info, count: n, compact: tabAxis == .vertical && tabColumnCompact, controller: self)
+        chip.setAccessibilityLabel("Tab group: \(Self.groupTitle(info)), \(n) \(n == 1 ? "tab" : "tabs")\(info.collapsed ? ", collapsed" : "")")
+        chip.toolTip = "\(Self.groupTitle(info)) — click to \(info.collapsed ? "expand" : "collapse"), Control-click for the group's menu"
         tabStrip.addArrangedSubview(chip)
     }
 
@@ -89,6 +105,8 @@ extension BrowserWindowController {
               let dest = TabGroups.destinationToJoin(tabs.map(\.groupID), moving: i, group: id) else { return }
         placeTabForGroup(from: i, to: dest)
         tab.groupID = id
+        // Into a collapsed group: it opens (as in Chrome), so the tab doesn't just vanish.
+        tabGroups[id]?.collapsed = false
         renderTabs()
     }
 
@@ -117,6 +135,27 @@ extension BrowserWindowController {
         guard tabGroups[id] != nil else { return }
         tabGroups[id]?.color = color
         renderTabs()
+    }
+
+    /// Collapse Group: its tabs leave the strip (the one in front stays
+    /// until another tab comes to the front); Expand Group brings them back.
+    func setGroupCollapsed(_ id: UUID, _ collapsed: Bool) {
+        guard tabGroups[id] != nil, tabGroups[id]?.collapsed != collapsed else { return }
+        tabGroups[id]?.collapsed = collapsed
+        renderTabs()
+        // The chip VoiceOver was on was rebuilt: point it at the new one.
+        if let chip = tabStrip.arrangedSubviews.first(where: { ($0 as? TabGroupChip)?.id == id }) {
+            NSAccessibility.post(element: chip, notification: .layoutChanged, userInfo: [.uiElements: [chip]])
+        }
+        let n = groupTabCount(id)
+        NSAccessibility.post(element: window ?? NSApp as Any, notification: .announcementRequested, userInfo: [
+            .announcement: collapsed ? "Group collapsed, \(n) \(n == 1 ? "tab" : "tabs")" : "Group expanded",
+            .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+    }
+
+    func toggleGroupCollapsed(_ id: UUID) {
+        guard let info = tabGroups[id] else { return }
+        setGroupCollapsed(id, !info.collapsed)
     }
 
     /// Ungroup: the tabs stay where they are, in no group.
@@ -180,6 +219,7 @@ extension BrowserWindowController {
             item.target = self
             item.representedObject = box
         }
+        add(tabGroups[id]?.collapsed == true ? "Expand Group" : "Collapse Group", #selector(groupMenuToggleCollapsed(_:)))
         add("Rename Group…", #selector(groupMenuRename(_:)))
         menu.addItem(.separator())
         for c in TabGroupColor.allCases {
@@ -217,6 +257,11 @@ extension BrowserWindowController {
     @objc func tabMenuRemoveFromGroup(_ sender: NSMenuItem) {
         guard let tab = sender.representedObject as? Tab else { return }
         removeFromGroup(tab)
+    }
+
+    @objc func groupMenuToggleCollapsed(_ sender: NSMenuItem) {
+        guard let c = sender.representedObject as? TabGroupChoice else { return }
+        toggleGroupCollapsed(c.group)
     }
 
     @objc func groupMenuRename(_ sender: NSMenuItem) {
@@ -272,18 +317,25 @@ final class TabGroupChoice: NSObject {
 }
 
 /// The chip before a group's tabs: its name on its color (a dot of its
-/// color when it has no name, or in a collapsed column). Not a button,
-/// so the strip's tab buttons (and the drag math over them) are just tabs.
+/// color when it has no name, or in a collapsed column); collapsed, its
+/// name and tab count ("Work · 3", just the count without a name or in a
+/// collapsed column). Click: collapse or expand; right-click or
+/// Control-click: the group's menu. Not a button, so the strip's tab
+/// buttons (and the drag math over them) are just tabs.
 final class TabGroupChip: NSView {
     let id: UUID
     weak var controller: BrowserWindowController?
     private let label = NSTextField(labelWithString: "")
     private let dotOnly: Bool
 
-    init(id: UUID, info: SessionSnapshot.GroupEntry, compact: Bool, controller: BrowserWindowController) {
+    let collapsed: Bool
+
+    init(id: UUID, info: SessionSnapshot.GroupEntry, count: Int, compact: Bool, controller: BrowserWindowController) {
         self.id = id
         self.controller = controller
-        dotOnly = info.name.isEmpty || compact
+        collapsed = info.collapsed
+        let text = !info.collapsed ? info.name : compact ? "\(count)" : TabGroups.collapsedLabel(name: info.name, count: count)
+        dotOnly = text.isEmpty || (compact && !info.collapsed)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
@@ -295,7 +347,7 @@ final class TabGroupChip: NSView {
         if dotOnly {
             NSLayoutConstraint.activate([widthAnchor.constraint(equalToConstant: 12), heightAnchor.constraint(equalToConstant: 12)])
         } else {
-            label.stringValue = info.name
+            label.stringValue = text
             label.font = .systemFont(ofSize: 11, weight: .semibold)
             // Dark text on the light colors, white on the rest.
             label.textColor = info.color == .yellow || info.color == .cyan ? .black : .white
@@ -326,9 +378,16 @@ final class TabGroupChip: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    override func mouseDown(with event: NSEvent) { showMenu() }
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) { return showMenu() }
+        // A double click is one toggle, not two.
+        guard event.clickCount == 1 else { return }
+        controller?.toggleGroupCollapsed(id) // re-renders the strip: this chip leaves it
+    }
     override func menu(for event: NSEvent) -> NSMenu? { controller?.groupMenu(for: id) }
-    override func accessibilityPerformPress() -> Bool { showMenu(); return true }
+    override func accessibilityPerformPress() -> Bool { controller?.toggleGroupCollapsed(id); return true }
+    override func accessibilityPerformShowMenu() -> Bool { showMenu(); return true }
+    override func isAccessibilityExpanded() -> Bool { !collapsed }
 
     func showMenu() {
         guard let menu = controller?.groupMenu(for: id) else { return }

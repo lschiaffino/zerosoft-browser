@@ -187,8 +187,10 @@ extension BrowserWindowController {
     func insertionIndex(for tab: Tab, atScreen p: NSPoint) -> Int {
         let q = window.map { $0.convertPoint(fromScreen: p) } ?? .zero
         if tabButtons.count != tabs.count { renderTabs() }
-        return TabReorder.insertionIndex(pointerX: tabAxis.along(x: Double(q.x), y: Double(q.y)), frames: tabFramesInWindow(), pinned: tabs.map(\.isPinned),
-                                         isPinned: tab.isPinned)
+        let at = TabReorder.insertionIndex(pointerX: tabAxis.along(x: Double(q.x), y: Double(q.y)), frames: tabFramesInWindow(), pinned: tabs.map(\.isPinned),
+                                           isPinned: tab.isPinned)
+        // Never in the middle of a collapsed group (it would vanish there); the bar shows the same place.
+        return TabGroups.outsideCollapsed(at, groups: tabs.map(\.groupID), collapsed: collapsedGroupIDs, own: nil)
     }
 
     /// The insertion bar before the tab at `index` (after the last one at
@@ -270,10 +272,31 @@ extension BrowserWindowController {
         // Across the top the strip's width comes from its scroller (the
         // row's width or its tabs'), so the layout starts there.
         (tabAxis == .horizontal ? tabStripScroll : tabStripView).layoutSubtreeIfNeeded()
-        return tabButtons.map { b in
-            let r = b.convert(b.bounds, to: nil)
+        // A collapsed group's hidden tabs take its chip's extent (the pointer
+        // past the chip's middle is past them), those after the group's tab
+        // in front a point at that tab's far edge: in order along the strip,
+        // so a press on the front tab doesn't move it.
+        var chip: TabGroupChip?
+        var shown: (minX: Double, maxX: Double)?
+        var out: [(minX: Double, maxX: Double)] = []
+        func extent(_ v: NSView) -> (minX: Double, maxX: Double) {
+            let r = v.convert(v.bounds, to: nil)
             return tabAxis.alongRange(minX: Double(r.minX), minY: Double(r.minY), maxX: Double(r.maxX), maxY: Double(r.maxY))
         }
+        for v in tabStrip.arrangedSubviews {
+            if let c = v as? TabGroupChip { chip = c; shown = nil; continue }
+            guard let b = v as? NSButton else { continue }
+            let inRun = chip != nil && (b as? TabButton)?.tab?.groupID == chip?.id
+            if !inRun { chip = nil; shown = nil }
+            if b.isHidden, let chip {
+                out.append(shown.map { ($0.maxX, $0.maxX) } ?? extent(chip))
+            } else {
+                let e = extent(b)
+                if inRun { shown = e }
+                out.append(e)
+            }
+        }
+        return out
     }
 
     /// VoiceOver: "Title, tab 3 of 7", on the window (tab buttons are rebuilt often).
@@ -286,7 +309,14 @@ extension BrowserWindowController {
 
     func canMoveCurrentTab(by offset: Int) -> Bool {
         guard let cur = current, let i = tabs.firstIndex(where: { $0 === cur }) else { return false }
-        return TabReorder.step(i, by: offset, pinned: tabs.map(\.isPinned)) != nil
+        return currentTabStep(from: i, by: offset) != nil
+    }
+
+    /// Move Tab Left / Right's place for the tab at `i`: a collapsed
+    /// group's hidden tabs are passed all at once.
+    private func currentTabStep(from i: Int, by offset: Int) -> Int? {
+        guard let to = TabReorder.step(i, by: offset, pinned: tabs.map(\.isPinned)) else { return nil }
+        return TabGroups.stepOverHidden(from: i, to: to, hidden: hiddenTabs())
     }
 
     /// Window ▸ Move Tab Left (⌃⇧PageUp).
@@ -296,7 +326,7 @@ extension BrowserWindowController {
 
     func moveCurrentTab(by offset: Int) {
         guard let cur = current, let i = tabs.firstIndex(where: { $0 === cur }),
-              let to = TabReorder.step(i, by: offset, pinned: tabs.map(\.isPinned)) else { NSSound.beep(); return }
+              let to = currentTabStep(from: i, by: offset) else { NSSound.beep(); return }
         moveTab(at: i, to: to)
         announcePlace(of: cur)
     }

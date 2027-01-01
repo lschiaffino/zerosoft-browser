@@ -80,6 +80,79 @@ public enum TabGroups {
         return nil
     }
 
+    // MARK: Collapsed groups
+
+    /// Which tabs a collapsed group hides: all of its tabs but the one in
+    /// front (`current`), which stays shown after the chip until another
+    /// tab comes to the front (as in Firefox 142; Chrome switches tabs
+    /// instead, and opens a new one when the group was all there was).
+    public static func hidden<G: Hashable>(_ groups: [G?], collapsed: Set<G>, current: Int?) -> [Bool] {
+        groups.enumerated().map { i, g in
+            guard let g, collapsed.contains(g) else { return false }
+            return i != current
+        }
+    }
+
+    /// ⌃Tab / ⌃⇧Tab: the next (`offset` 1) or previous (-1) tab that is
+    /// shown, wrapping; a collapsed group's hidden tabs are skipped. Nil
+    /// when no other tab is shown.
+    public static func cycle(from current: Int, offset: Int, hidden: [Bool]) -> Int? {
+        let n = hidden.count
+        guard n > 0, (0..<n).contains(current), offset != 0 else { return nil }
+        let step = offset > 0 ? 1 : -1
+        var j = current
+        for _ in 1..<max(n, 2) {
+            j = ((j + step) % n + n) % n
+            if j == current { return nil }
+            if !hidden[j] { return j }
+        }
+        return nil
+    }
+
+    /// Move Tab Left / Right past a collapsed group: the tab goes over the
+    /// whole hidden run at once (it never lands inside it, where it would
+    /// join a group it can't be seen in). `to` is the place a plain step
+    /// gives (`TabReorder.step`), an index in the final order; returns the
+    /// place to use instead.
+    public static func stepOverHidden(from index: Int, to: Int, hidden: [Bool]) -> Int {
+        guard hidden.indices.contains(to), hidden[to], to != index else { return to }
+        let step = to > index ? 1 : -1
+        var j = to
+        while hidden.indices.contains(j + step), hidden[j + step] { j += step }
+        return j
+    }
+
+    /// A tab let go at `index` (a place among `groups`, the tabs it lands
+    /// between, itself not included) never lands inside a collapsed group
+    /// it isn't in: between two of its tabs it goes to the group's nearer
+    /// edge (before the first tab, or after the last; after, on a tie).
+    public static func outsideCollapsed<G: Hashable>(_ index: Int, groups: [G?], collapsed: Set<G>, own: G?) -> Int {
+        guard index > 0, index < groups.count, let g = groups[index - 1], g == groups[index], collapsed.contains(g), g != own else {
+            return index
+        }
+        var start = index - 1
+        while start > 0, groups[start - 1] == g { start -= 1 }
+        var end = index
+        while end + 1 < groups.count, groups[end + 1] == g { end += 1 }
+        return index - start < end + 1 - index ? start : end + 1
+    }
+
+    /// A closed tab's successor in front: the candidates (in the usual
+    /// order) that are shown come first, so closing a tab doesn't open a
+    /// collapsed group; a hidden one only when nothing else is left.
+    /// `hidden` is for the tabs left after the close.
+    public static func successor(candidates: [Int], hidden: [Bool]) -> Int? {
+        let valid = candidates.filter { hidden.indices.contains($0) }
+        return valid.first { !hidden[$0] } ?? valid.first
+    }
+
+    /// What a collapsed group's chip says: its name and how many tabs it
+    /// holds ("Work · 3"), or only the count for a group without a name,
+    /// so a closed group still says how much is in it.
+    public static func collapsedLabel(name: String, count: Int) -> String {
+        name.isEmpty ? "\(count)" : "\(name) · \(count)"
+    }
+
     /// Where a tab goes to join `group`: right after the group's last tab
     /// (as Chrome's Add Tab to Group), as an index in the final order (the
     /// tab taken out first). Nil if the group has no tabs.

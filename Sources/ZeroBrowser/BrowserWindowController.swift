@@ -617,7 +617,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         guard tab === current else { renderTabs(); return true }
         current = nil
         if tabs.isEmpty { renderTabs(); return true }
-        select(tabs[min(i, tabs.count - 1)])
+        // As after a close: a shown tab, not one out of a collapsed group.
+        let order = [min(i, tabs.count - 1), i - 1] + Array(tabs.indices)
+        select(tabs[TabGroups.successor(candidates: order, hidden: hiddenTabs(noFront: true)) ?? min(i, tabs.count - 1)])
         return true
     }
 
@@ -674,7 +676,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         // The app keeps every window: without it the moved tab would be lost.
         guard let app = NSApp.delegate as? AppDelegate, canMoveToNewWindow(tab) else { NSSound.beep(); return nil }
         // Measured before the tab leaves (where the first tab sits in this window).
-        let strip = tabButtons.first.map { $0.convert($0.bounds, to: nil) } ?? tabStrip.convert(tabStrip.bounds, to: nil)
+        // (a shown one: a collapsed group's hidden tab has no place of its own)
+        let strip = tabButtons.first { !$0.isHidden }.map { $0.convert($0.bounds, to: nil) } ?? tabStrip.convert(tabStrip.bounds, to: nil)
         guard detach(tab) else { NSSound.beep(); return nil }
         let wc = BrowserWindowController(initialURL: nil, mode: mode, adopting: tab)
         if let to = wc.window {
@@ -822,6 +825,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     func renderTabs() {
         tabStrip.arrangedSubviews.forEach { $0.removeFromSuperview() }
         normalizeTabGroups()
+        let hidden = hiddenTabs()
         for (i, tab) in tabs.enumerated() {
             // A group's chip (its name and color) before its first tab.
             if let g = tab.groupID, let info = tabGroups[g], i == 0 || tabs[i - 1].groupID != g {
@@ -879,6 +883,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             }
             if tab === liftedTab { b.alphaValue = 0.45 }
             markGroup(b, tab)
+            // In a collapsed group: kept in the strip (one button per tab, for
+            // the drag math) but hidden; `tabFramesInWindow` puts it at its chip.
+            b.isHidden = hidden[i]
             tabStrip.addArrangedSubview(b)
             if tabAxis == .horizontal {
                 b.widthAnchor.constraint(lessThanOrEqualToConstant: CGFloat(TabStripScroll.maximumWidth)).isActive = true
@@ -975,8 +982,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         guard tab === current else { renderTabs(); return }
         if let returnTo, tabs.contains(where: { $0 === returnTo }) { select(returnTo); return }
         // The tab that took its place, else its left neighbour, else any tab but `avoid`.
-        let order = [min(i, tabs.count - 1), i - 1] + Array(tabs.indices)
-        let pick = order.first { tabs.indices.contains($0) && tabs[$0] !== avoid } ?? min(i, tabs.count - 1)
+        // One that is shown first: closing a tab doesn't open a collapsed group.
+        let order = ([min(i, tabs.count - 1), i - 1] + Array(tabs.indices)).filter { tabs.indices.contains($0) && tabs[$0] !== avoid }
+        let pick = TabGroups.successor(candidates: order, hidden: hiddenTabs(noFront: true)) ?? min(i, tabs.count - 1)
         select(tabs[pick])
     }
 
@@ -1003,7 +1011,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     func selectTab(offset: Int) {
         guard let cur = current, let i = tabs.firstIndex(where: { $0 === cur }),
-              let j = TabNavigation.index(from: i, offset: offset, count: tabs.count) else { return }
+              let j = TabGroups.cycle(from: i, offset: offset, hidden: hiddenTabs()) else { return }
+        // A collapsed group's tabs are skipped, as in Chrome and Firefox.
         if tabs[j] !== cur { select(tabs[j]) }
     }
 

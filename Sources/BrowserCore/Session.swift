@@ -48,19 +48,33 @@ public struct SessionSnapshot: Codable, Equatable, Sendable {
         }
     }
 
-    /// A tab group: its name ("" for none) and color.
+    /// A tab group: its name ("" for none), color, and whether it is
+    /// collapsed to its chip.
     public struct GroupEntry: Codable, Equatable, Sendable {
         public var name: String
         public var color: TabGroupColor
-        public init(name: String, color: TabGroupColor) { self.name = name; self.color = color }
+        public var collapsed: Bool
+        public init(name: String, color: TabGroupColor, collapsed: Bool = false) {
+            self.name = name; self.color = color; self.collapsed = collapsed
+        }
 
-        private enum CodingKeys: String, CodingKey { case name, color }
+        private enum CodingKeys: String, CodingKey { case name, color, collapsed }
 
-        /// An unknown color (an edited file, a later version) reads as grey.
+        /// An unknown color (an edited file, a later version) reads as grey;
+        /// anything but `true` for collapsed reads as expanded.
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             name = TabGroups.cleanName((try? c.decodeIfPresent(String.self, forKey: .name)) ?? nil)
             color = (try? c.decodeIfPresent(TabGroupColor.self, forKey: .color)) ?? .grey
+            collapsed = (try? c.decodeIfPresent(Bool.self, forKey: .collapsed)) == true
+        }
+
+        /// `collapsed` only when true: an expanded group writes what it did before.
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(name, forKey: .name)
+            try c.encode(color, forKey: .color)
+            if collapsed { try c.encode(true, forKey: .collapsed) }
         }
     }
 
