@@ -174,9 +174,8 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   Safari cleans shared links only in Private Browsing unless its Advanced
   Tracking protection is on everywhere; Chrome never. The button's tool tip
   says when the link is cleaned. While a new page loads, the page still on
-  screen is shared. Web pages only: the button is hidden on the start page,
-  and Share… is greyed out there, on a crashed or frozen tab or under a
-  sheet.
+  screen is shared. Web pages only: the button is hidden on the start page;
+  it and Share… are greyed out on a crashed or frozen tab or under a sheet.
 - Settings (⌘,): a native window with two panes, General and Privacy, and
   tab sleep under a collapsed Advanced. Every switch applies right away, no
   restart. Test modes read and write a throwaway defaults suite per run, never

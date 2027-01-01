@@ -91,10 +91,21 @@ final class ShareTest {
         alert.beginSheetModal(for: window) { _ in }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
             check(!canShare, "greyed out with a sheet up")
+            check(!controller.shareButton.isEnabled && !controller.shareButton.isHidden, "share button greyed out under the sheet")
             check(share() == nil, "nothing handed over with a sheet up")
             window.endSheet(alert.window)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
                 check(canShare, "enabled again after the sheet")
+                check(controller.shareButton.isEnabled, "share button enabled again after the sheet")
+                // A crashed page (as SaveTest and PrintTest fake one): greyed out, then back.
+                if let tab = controller.current {
+                    tab.crashNotice = .stopped
+                    controller.syncCrashPanel()
+                    check(!canShare && !controller.shareButton.isEnabled, "greyed out on a crashed tab")
+                    tab.crashNotice = nil
+                    controller.syncCrashPanel()
+                    check(canShare && controller.shareButton.isEnabled, "enabled again once the page is back")
+                }
                 inFlight()
             }
         }
