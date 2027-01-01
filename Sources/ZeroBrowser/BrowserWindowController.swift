@@ -261,6 +261,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             adopt(adopting)
         } else if let reopening, !reopening.tabs.isEmpty {
             reopening.tabs.forEach { makeTab(selecting: false, restoring: $0) }
+            // Its groups come back as they were, collapsed ones too (each tab reopened its group open).
+            for g in reopening.tabs.compactMap(\.group) where g.info.collapsed { tabGroups[g.id]?.collapsed = true }
             restoreClosedTabs(reopening.closedTabs)
             select(tabs[ClosedWindows.selected(reopening.selected, count: tabs.count)])
         } else if let restoring, !restoring.tabs.isEmpty {
@@ -544,8 +546,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         wire(tab)
         // Never inside the pinned block (a pinned tab: never after it).
         tabs.insert(tab, at: TabPinning.insertionIndex(requested: index, isPinned: tab.isPinned, pinned: tabs.map(\.isPinned)))
-        // Opened between two tabs of a group (a link from inside it): joins it.
-        joinGroupOnArrival(tab)
+        // A reopened tab goes back into its group; any other tab opened
+        // between two tabs of a group (a link from inside it) joins that one.
+        if let group = restoring?.group, !tab.isPinned { returnToGroup(tab, group) } else { joinGroupOnArrival(tab) }
         if selecting { select(tab) }
         return tab
     }
@@ -956,14 +959,19 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// this one was in front (a popup closing itself goes back to its opener).
     /// `avoid`: not chosen as the next tab unless it is the only one left
     /// (an opener a popup may have sent elsewhere).
-    func close(_ tab: Tab, remember: Bool = true, returnTo: Tab? = nil, avoid: Tab? = nil) {
+    /// `batch`: Close Group marks its tabs so one ⇧⌘T reopens them together.
+    func close(_ tab: Tab, remember: Bool = true, returnTo: Tab? = nil, avoid: Tab? = nil, batch: UUID? = nil) {
         guard let i = tabs.firstIndex(where: { $0 === tab }) else { return }
         // A tab you could hear goes: other windows' speakers recount, once it's gone.
         if tab.audio.isAudible { DispatchQueue.main.async { NotificationCenter.default.post(name: .tabAudioChanged, object: nil) } }
         // Closing the last tab closes the window: record it first so it can
         // come back like any other last-closed window.
         if tabs.count == 1, mode.savedInSession { SessionManager.shared.saveNow() }
-        if remember { closedTabs.push(tab.closedSnapshot(index: i)) }
+        if remember {
+            var entry = closedEntry(tab, index: i)
+            entry.batch = batch
+            closedTabs.push(entry)
+        }
         dismissPageDialog(for: tab)
         // Its "send the form again?" question goes with it (the page can
         // close its own tab while the sheet is up); the answer is cancel.
@@ -1000,8 +1008,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         switch reopenTarget {
         case .window?: (NSApp.delegate as? AppDelegate)?.reopenClosedWindow(sender)
         case .tab?:
-            guard let closed = closedTabs.pop() else { return }
-            select(makeTab(selecting: false, at: closed.index, restoring: closed))
+            // A group closed with Close Group comes back whole (the newest first, each in its place).
+            let n = TabGroups.reopenCount(batches: closedTabs.entries.map(\.batch))
+            var front: Tab?
+            for _ in 0..<max(1, n) {
+                guard let closed = closedTabs.pop() else { break }
+                let tab = makeTab(selecting: false, at: closed.index, restoring: closed)
+                if front == nil { front = tab }
+            }
+            if let front { select(front) }
         case nil: NSSound.beep()
         }
     }

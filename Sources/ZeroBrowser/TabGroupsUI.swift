@@ -33,6 +33,27 @@ extension BrowserWindowController {
         if let g = tab.groupID, tabGroups[g]?.collapsed == true { tabGroups[g]?.collapsed = false }
     }
 
+    /// A tab as Reopen Closed Tab / Window keeps it: with its group, so it comes back into it.
+    func closedEntry(_ tab: Tab, index: Int) -> Tab.Closed {
+        var entry = tab.closedSnapshot(index: index)
+        if let g = tab.groupID, let info = tabGroups[g] { entry.group = Tab.ClosedGroup(id: g, info: info) }
+        return entry
+    }
+
+    /// A reopened tab, just placed at its old index: it goes back into
+    /// its group (`TabGroups.reopenPlace`). A group that is gone comes back
+    /// with its name and color; either way it is open, so the tab is seen.
+    func returnToGroup(_ tab: Tab, _ group: Tab.ClosedGroup) {
+        guard let i = tabs.firstIndex(where: { $0 === tab }) else { return }
+        var rest = tabs.map(\.groupID)
+        rest.remove(at: i)
+        placeTabForGroup(from: i, to: TabGroups.reopenPlace(rest, at: i, own: group.id))
+        tab.groupID = group.id
+        var info = rest.contains(group.id) ? (tabGroups[group.id] ?? group.info) : group.info
+        info.collapsed = false
+        tabGroups[group.id] = info
+    }
+
     static func color(_ c: TabGroupColor) -> NSColor {
         switch c {
         case .grey: return .systemGray
@@ -165,12 +186,14 @@ extension BrowserWindowController {
         renderTabs()
     }
 
-    /// Close Group: closes its tabs (each can be reopened from History ▸
-    /// Recently Closed, as any closed tab).
+    /// Close Group: closes its tabs. One ⇧⌘T brings the whole group back,
+    /// as in Chrome; each tab can also be reopened on its own from History
+    /// ▸ Recently Closed or Search Tabs, back into the group.
     func closeGroup(_ id: UUID) {
         let members = tabs.filter { $0.groupID == id }
+        let batch = UUID()
         // The tab in front, if it's in the group, goes last: no other member flashes up.
-        for t in members.filter({ $0 !== current }) + members.filter({ $0 === current }) { close(t) }
+        for t in members.filter({ $0 !== current }) + members.filter({ $0 === current }) { close(t, batch: batch) }
     }
 
     // MARK: Menus

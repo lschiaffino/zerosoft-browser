@@ -20,7 +20,7 @@ extension BrowserWindowController {
     func closedWindowSnapshot() -> ClosedWindow? {
         guard mode.savedInSession else { return nil }
         let live = tabs.filter { !$0.closing }
-        let open = live.enumerated().map { i, t in t.closedSnapshot(index: i) }
+        let open = live.enumerated().map { i, t in closedEntry(t, index: i) }
         guard let content = ClosedWindows.content(open: open, closed: closedTabEntries, closedLastTab: closedLastTab) else { return nil }
         let selected = open.isEmpty ? 0 : (live.firstIndex { $0 === current } ?? 0)
         // A full-screen window's frame is the whole screen: it reopens in the default place instead.

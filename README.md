@@ -469,9 +469,15 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   are saved with the session (names cleaned like page titles; an edited
   file is checked, never trusted). VoiceOver hears the chip as a button
   with the group's name, tab count and expanded state (press collapses
-  or expands, Show Menu gives its menu), and each tab's group. Not yet:
-  keeping groups when a tab moves to another window or comes back with
-  Reopen Closed Tab / Window.
+  or expands, Show Menu gives its menu), and each tab's group. A closed
+  tab remembers its group: Reopen Closed Tab (⇧⌘T, Recently Closed,
+  Search Tabs) puts it back in the group, at the group's edge if its old
+  place is now outside it, or brings the group back (name and color)
+  if it's gone, never splitting another group. After Close Group, one ⇧⌘T
+  brings the whole group back, as in Chrome, and the order stays strictly
+  last closed first. Reopen Closed Window brings back the window's
+  groups, collapsed ones too. Not yet: keeping groups when a tab moves to
+  another window.
 - Many tabs across the top stay readable: a tab never gets narrower than
   80 pt (a pinned one keeps its letter, 36 to 52 pt). Past that the strip
   scrolls sideways, as in Firefox, where Safari and Chrome shrink tabs to

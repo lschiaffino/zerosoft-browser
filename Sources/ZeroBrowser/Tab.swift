@@ -597,6 +597,16 @@ final class Tab: NSObject {
         /// Which closed tab Search Tabs reopens, and when it closed (its order there).
         var id = UUID()
         var closedAt = Date()
+        /// The group it was in, so it comes back into it (name and color
+        /// too, for when the group is gone). Memory only, like the rest.
+        var group: ClosedGroup?
+        /// Set on every tab that Close Group closed together: one ⇧⌘T brings them all back.
+        var batch: UUID?
+    }
+
+    struct ClosedGroup {
+        let id: UUID
+        let info: SessionSnapshot.GroupEntry
     }
 
     /// Captures this tab for "Reopen Closed Tab" (kept in memory only).
