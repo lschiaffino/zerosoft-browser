@@ -20,6 +20,22 @@ public enum PageFullscreen {
 
     public static let noticeDetail = "Press Esc to exit full screen"
 
+    /// How close to the top of the screen (points) the mouse brings the
+    /// notice back, as in Chrome: whatever the page drew since, moving to
+    /// where a real browser's bar would be says which site this is.
+    public static let edgeZone: Double = 4
+
+    /// The mouse just reached the top edge (it wasn't there on the last
+    /// look, so resting there doesn't flash the notice over and over), the
+    /// notice isn't up, and it went away at least a second ago.
+    public static func showsNoticeAgain(mouseY: Double, screenTop: Double, wasAtEdge: Bool, noticeUp: Bool,
+                                        secondsSinceShown: Double) -> Bool {
+        let atEdge = mouseY >= screenTop - edgeZone
+        return atEdge && !wasAtEdge && !noticeUp && secondsSinceShown >= noticeSeconds + 1
+    }
+
+    public static func isAtEdge(mouseY: Double, screenTop: Double) -> Bool { mouseY >= screenTop - edgeZone }
+
     /// Menu actions that stay inside the full-screen page (typing and the
     /// clipboard work there as anywhere). Every other browser shortcut
     /// leaves full screen first.

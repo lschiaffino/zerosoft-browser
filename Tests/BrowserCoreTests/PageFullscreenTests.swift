@@ -30,6 +30,22 @@ import Testing
         #expect(!PageFullscreen.leavesFullscreenFirst(action: nil))
     }
 
+    @Test func noticeComesBackAtTheTopEdge() {
+        let top = 1080.0, long = PageFullscreen.noticeSeconds + 1
+        // Arriving at the edge, the notice gone for a while: back.
+        #expect(PageFullscreen.showsNoticeAgain(mouseY: top, screenTop: top, wasAtEdge: false, noticeUp: false, secondsSinceShown: long))
+        #expect(PageFullscreen.showsNoticeAgain(mouseY: top - 3, screenTop: top, wasAtEdge: false, noticeUp: false, secondsSinceShown: long))
+        // Not at the edge.
+        #expect(!PageFullscreen.showsNoticeAgain(mouseY: top - 20, screenTop: top, wasAtEdge: false, noticeUp: false, secondsSinceShown: long))
+        // Resting there: not again and again.
+        #expect(!PageFullscreen.showsNoticeAgain(mouseY: top, screenTop: top, wasAtEdge: true, noticeUp: false, secondsSinceShown: long))
+        // Already up, or only just gone.
+        #expect(!PageFullscreen.showsNoticeAgain(mouseY: top, screenTop: top, wasAtEdge: false, noticeUp: true, secondsSinceShown: long))
+        #expect(!PageFullscreen.showsNoticeAgain(mouseY: top, screenTop: top, wasAtEdge: false, noticeUp: false, secondsSinceShown: PageFullscreen.noticeSeconds))
+        // At or past the top (a rounding pixel over): the edge.
+        #expect(PageFullscreen.isAtEdge(mouseY: top + 50, screenTop: top))
+    }
+
     @Test func letterShortcuts() {
         // ⌘W
         #expect(MenuShortcut.matches(keyEquivalent: "w", mask: .command, chars: "w", mods: .command))
