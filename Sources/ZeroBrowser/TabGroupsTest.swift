@@ -388,12 +388,39 @@ final class TabGroupsTest {
                       && wc.tabGroups.first?.value.collapsed == true,
                       "Reopen Closed Window brings back its groups on the same tabs, collapsed as they were (\(reopenedPattern))")
                 reopenedWindow = wc
+                onlyAGroup()
+            }
+        }
+    }
+    /// Close Group on a window holding only that group closes the window:
+    /// it reopens with the whole group, in order, the tab in front in front.
+    private func onlyAGroup() {
+        let w = BrowserWindowController(initialURL: url(10))
+        w.makeTab(selecting: false, restoring: Tab.Closed(index: 1, url: url(11), title: "Page 11", state: nil))
+        w.makeTab(selecting: false, restoring: Tab.Closed(index: 2, url: url(12), title: "Page 12", state: nil))
+        groupWindow = w
+        after(1.0) { [self] in
+            guard let g = w.addToNewGroup(w.tabs[0]) else { check(false, "a window of one group"); return finish() }
+            w.tabs.dropFirst().forEach { w.addTab($0, toGroup: g) }
+            w.renameGroup(g, to: "Only")
+            w.select(w.tabs[1])
+            let was = w.tabs.map(n)
+            w.closeGroup(g)
+            after(0.4) { [self] in
+                guard let snap = w.closedWindowSnapshot() else { check(false, "the closed window can come back"); return finish() }
+                let back = BrowserWindowController(initialURL: nil, reopening: snap)
+                let ids = Set(back.tabs.compactMap(\.groupID))
+                check(back.tabs.map(n) == was && ids.count == 1 && back.tabs.allSatisfy { $0.groupID != nil }
+                      && back.tabGroups.first?.value.name == "Only" && back.current.map(n) == 11,
+                      "Close Group closed its window: it reopens with the whole group in order, the front tab in front (\(back.tabs.map(n)), was \(was))")
+                groupWindow = back
                 finish()
             }
         }
     }
-    /// Kept until exit (the reopened window is never shown).
+    /// Kept until exit (these windows are never shown).
     private var reopenedWindow: BrowserWindowController?
+    private var groupWindow: BrowserWindowController?
 
     private func shoot(_ suffix: String, then: @escaping () -> Void) {
         let url = URL(fileURLWithPath: output.deletingPathExtension().path + suffix + ".png")

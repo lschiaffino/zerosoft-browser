@@ -31,10 +31,26 @@ public enum ClosedWindows {
     /// content. Anything else with no tabs (merged into another window, its
     /// last tab moved out) leaves nothing to reopen.
     /// Returns the window's tabs and the closed tabs it keeps, or nil.
-    public static func content<T>(open: [T], closed: [T], closedLastTab: Bool) -> (tabs: [T], closed: [T])? {
+    /// `lastCount`: how many of the newest closed tabs closed together as
+    /// the window's last (Close Group on a window holding only that group):
+    /// all of them are its content, oldest first.
+    public static func content<T>(open: [T], closed: [T], closedLastTab: Bool, lastCount: Int = 1) -> (tabs: [T], closed: [T])? {
         if !open.isEmpty { return (open, closed) }
-        guard closedLastTab, let last = closed.last else { return nil }
-        return ([last], Array(closed.dropLast()))
+        guard closedLastTab, !closed.isEmpty else { return nil }
+        let k = min(max(1, lastCount), closed.count)
+        return (Array(closed.suffix(k)), Array(closed.dropLast(k)))
+    }
+
+    /// Closed tabs put back in strip order: each, newest first, inserted
+    /// at the index it had when it closed (clamped), as ⇧⌘T would.
+    /// Returns the order (positions in `closedOldestFirst`) and where the
+    /// newest one ends up (it was the last to close: the tab in front).
+    public static func reassembled(indices closedOldestFirst: [Int]) -> (order: [Int], front: Int) {
+        var order: [Int] = []
+        for k in closedOldestFirst.indices.reversed() {
+            order.insert(k, at: min(max(0, closedOldestFirst[k]), order.count))
+        }
+        return (order, order.firstIndex(of: closedOldestFirst.count - 1) ?? 0)
     }
 
     /// The selected tab's index, clamped into `count` tabs.

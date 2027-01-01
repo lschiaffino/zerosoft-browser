@@ -21,8 +21,17 @@ extension BrowserWindowController {
         guard mode.savedInSession else { return nil }
         let live = tabs.filter { !$0.closing }
         let open = live.enumerated().map { i, t in closedEntry(t, index: i) }
-        guard let content = ClosedWindows.content(open: open, closed: closedTabEntries, closedLastTab: closedLastTab) else { return nil }
-        let selected = open.isEmpty ? 0 : (live.firstIndex { $0 === current } ?? 0)
+        // Close Group on a window of only that group: the whole group is its content.
+        let last = open.isEmpty ? TabGroups.reopenCount(batches: closedTabEntries.map(\.batch)) : 1
+        guard var content = ClosedWindows.content(open: open, closed: closedTabEntries, closedLastTab: closedLastTab,
+                                                  lastCount: last) else { return nil }
+        var selected = live.firstIndex { $0 === current } ?? 0
+        if open.isEmpty {
+            // Back in strip order, the one closed last in front.
+            let r = ClosedWindows.reassembled(indices: content.tabs.map(\.index))
+            content.tabs = r.order.map { content.tabs[$0] }
+            selected = r.front
+        }
         // A full-screen window's frame is the whole screen: it reopens in the default place instead.
         let frame = window.map { $0.styleMask.contains(.fullScreen) ? .zero : $0.frame } ?? .zero
         return ClosedWindow(tabs: content.tabs, selected: selected, frame: frame, closedTabs: content.closed)
