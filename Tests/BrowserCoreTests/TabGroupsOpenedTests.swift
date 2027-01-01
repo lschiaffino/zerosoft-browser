@@ -45,4 +45,15 @@ import Testing
         // There, the rule for a tab without an opener leaves it out: the app sets its group itself.
         #expect(G.groupForOpened([nil, a, a, nil, b], at: 3, opener: nil) == nil)
     }
+
+    @Test func aTabsPlaceCountsOnlyShownTabs() {
+        // 0 | collapsed: 1 (front) 2 3 hidden | 4
+        let hidden = [false, false, true, true, false]
+        #expect(G.shownPlace(4, hidden: hidden) == (3, 3), "past a collapsed group: 3 of 3, not 5 of 5")
+        #expect(G.shownPlace(1, hidden: hidden) == (2, 3), "the group's tab in front")
+        #expect(G.shownPlace(0, hidden: hidden) == (1, 3))
+        #expect(G.shownPlace(2, hidden: hidden) == (3, 5), "a hidden tab: among all")
+        #expect(G.shownPlace(2, hidden: [false, false, false]) == (3, 3), "nothing hidden")
+        #expect(G.shownPlace(4, hidden: [false]) == (5, 5), "out of step: among all")
+    }
 }

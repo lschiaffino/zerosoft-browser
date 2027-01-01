@@ -7,7 +7,8 @@ import BrowserCore
 /// also from its last tab and at the seam with the next group (never the
 /// neighbour's); a pop-up from a tab not in front doesn't open a collapsed
 /// group; an ungrouped tab's links stay ungrouped; ⌘T opens outside the group;
-/// the chip's New Tab in Group. Writes -strip.png and -newtab.png. Prints PASS/FAIL, exits 0 only if all pass.
+/// the chip's New Tab in Group; the chip from the keyboard (focus, Space /
+/// Return, focus kept) and VoiceOver's count of shown tabs. Writes -strip.png, -newtab.png and -keyboard.png. Prints PASS/FAIL, exits 0 only if all pass.
 final class GroupLinksTest {
     let controller: BrowserWindowController
     let output: URL
@@ -197,7 +198,63 @@ final class GroupLinksTest {
         check(index(t2) == kLast + 1 && t2.groupID == k && controller.tabs[kLast + 2].groupID == nil,
               "at a group's edge before an ungrouped tab: in the group, the next tab stays out")
         controller.select(t)
-        after(0.5) { [self] in shoot("-newtab") { [self] in finish() } }
+        after(0.5) { [self] in shoot("-newtab") { [self] in chipKeyboard(g) } }
+    }
+
+    private func chip(_ g: UUID) -> TabGroupChip? {
+        controller.tabStripView.subviews.lazy.compactMap { $0 as? TabGroupChip }.first { $0.id == g }
+    }
+
+    /// A key press through the window (key equivalents first, then the
+    /// first responder), as a real one goes.
+    private func key(_ code: UInt16, _ chars: String, _ flags: NSEvent.ModifierFlags = [], held: Bool = false) {
+        guard let w = controller.window, let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                                                                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+                                                                 context: nil, characters: chars, charactersIgnoringModifiers: chars,
+                                                                 isARepeat: held, keyCode: code) else { return }
+        w.sendEvent(e)
+    }
+
+    /// Full Keyboard Access on the chip: it takes focus, Space and Return
+    /// collapse / expand it and focus stays on the rebuilt chip; VoiceOver's
+    /// "tab i of N" counts only the tabs shown.
+    private func chipKeyboard(_ g: UUID) {
+        TabGroupChip.focusableForTest = true
+        // A tab outside the group in front, so collapsing hides all of the
+        // group's tabs: a loaded page, not a new tab (its start page focuses
+        // the address field as it loads, which would race the chip's focus).
+        if let out = controller.tabs.last(where: { $0.groupID == nil && !$0.showsStartPage }) { controller.select(out) }
+        guard let c = chip(g), let w = controller.window else { check(false, "the group's chip"); return finish() }
+        check(c.canBecomeKeyView && w.makeFirstResponder(c) && w.firstResponder === c, "the chip takes keyboard focus")
+        key(49, " ", .shift)
+        key(49, " ", .option)
+        check(controller.tabGroups[g]?.collapsed == false && w.firstResponder === c, "⇧Space and ⌥Space leave it alone")
+        key(49, " ")
+        let c2 = chip(g)
+        check(controller.tabGroups[g]?.collapsed == true && c2 != nil && c2 !== c && w.firstResponder === c2,
+              "Space collapses the group, and focus is on the rebuilt chip")
+        // The tab in front (not in g) is counted among the shown tabs only.
+        if let front = controller.current, front.groupID != g {
+            let shown = controller.hiddenTabs().filter { !$0 }.count
+            let text = controller.placeAnnouncement(of: front) ?? ""
+            let i = controller.tabs.firstIndex { $0 === front } ?? 0
+            let hiddenBefore = controller.hiddenTabs()[..<i].filter { $0 }.count
+            check(shown < controller.tabs.count && text.hasSuffix("tab \(i + 1 - hiddenBefore) of \(shown)"),
+                  "VoiceOver counts only shown tabs (\(text); \(controller.tabs.count) in all)")
+        } else {
+            check(false, "a tab outside the group in front")
+        }
+        shoot("-keyboard") { [self] in
+            key(49, " ", held: true)
+            check(controller.tabGroups[g]?.collapsed == true, "a held key's repeats don't toggle it again")
+            let before = w.firstResponder
+            key(36, "\r")
+            check(controller.tabGroups[g]?.collapsed == false && w.firstResponder === chip(g),
+                  "Return expands it again, focus kept (collapsed \(controller.tabGroups[g]?.collapsed == true), before \(before.map { String(describing: type(of: $0)) } ?? "nil") on chip \(before === chip(g)), now \(w.firstResponder.map { String(describing: type(of: $0)) } ?? "nil"))")
+            w.makeFirstResponder(nil)
+            TabGroupChip.focusableForTest = false
+            finish()
+        }
     }
 
     /// A real click on the element, straight to the web view (WebKit sees a

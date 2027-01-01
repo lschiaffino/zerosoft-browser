@@ -301,10 +301,17 @@ extension BrowserWindowController {
 
     /// VoiceOver: "Title, tab 3 of 7", on the window (tab buttons are rebuilt often).
     func announcePlace(of tab: Tab) {
-        guard let i = tabs.firstIndex(where: { $0 === tab }) else { return }
+        guard let text = placeAnnouncement(of: tab) else { return }
         NSAccessibility.post(element: window ?? NSApp as Any, notification: .announcementRequested,
-                             userInfo: [.announcement: "\(tab.displayTitle), tab \(i + 1) of \(tabs.count)",
-                                        .priority: NSAccessibilityPriorityLevel.high.rawValue])
+                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+    }
+
+    /// What `announcePlace` says, counted among the tabs the strip shows (a
+    /// collapsed group's hidden ones aren't there for VoiceOver either).
+    func placeAnnouncement(of tab: Tab) -> String? {
+        guard let i = tabs.firstIndex(where: { $0 === tab }) else { return nil }
+        let place = TabGroups.shownPlace(i, hidden: hiddenTabs())
+        return "\(tab.displayTitle), tab \(place.position) of \(place.count)"
     }
 
     func canMoveCurrentTab(by offset: Int) -> Bool {

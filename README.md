@@ -473,7 +473,11 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   are saved with the session (names cleaned like page titles; an edited
   file is checked, never trusted). VoiceOver hears the chip as a button
   with the group's name, tab count and expanded state (press collapses
-  or expands, Show Menu gives its menu), and each tab's group. A closed
+  or expands, Show Menu gives its menu), and each tab's group; "tab 3 of
+  5" after a move counts only the tabs shown, not a collapsed group's
+  hidden ones. With Full Keyboard Access the chip takes focus like the
+  tabs (a click focuses it too, as a tab): Space or Return collapses or
+  expands it (focus stays on it), ⌃Return or ⇧F10 opens its menu. A closed
   tab remembers its group: Reopen Closed Tab (⇧⌘T, Recently Closed,
   Search Tabs) puts it back in the group, at the group's edge if its old
   place is now outside it, or brings the group back (name and color)
@@ -786,7 +790,7 @@ python3 -I scripts/serve-test-pages.py Tests/PinPages 8806   # in another termin
 .build/debug/ZeroBrowser --tabscroll-test out.png http://127.0.0.1:8806/other.html   # same server: 30 tabs across the top: none narrower than 80 pt (pinned: its letter, at most 52 pt), the strip scrolls instead of widening the window, New Tab in view, the tab in front scrolled into view (selected, ⌘T, a narrower window), a background tab doesn't scroll it, wheel up/down scrolls it (clamped), a drag near either end scrolls it, few tabs: nothing scrolls; writes -overflow.png
 .build/debug/ZeroBrowser --tabgroups-test out.png http://127.0.0.1:8806/other.html   # same server: Add Tab to New Group (the name sheet: Cancel leaves a dot, Save names it), a new color per group, the chip before the group's tabs and not counted as a tab, Add Tab to Group moves to the group's end, into a group's middle joins it, through one leaves none, Remove from Group, pinning leaves, names cleaned, colors, VoiceOver labels, the session round trip, the column, collapsing (hidden tabs, the count on the chip, ⌃Tab, Move Tab, drops, a close, a background tab and Add Tab to Group opening it, saved), Ungroup, Close Group; writes -strip.png, -vertical.png and -collapsed.png
 python3 -I scripts/serve-test-pages.py Tests/GroupLinkPages 8830   # in another terminal
-.build/debug/ZeroBrowser --grouplinks-test out.png http://127.0.0.1:8830/links.html   # real clicks in a grouped tab: target=_blank and ⌘-clicks join the group (from its last tab, in click order, at the seam with the next group not the neighbour), a pop-up from a tab not in front stays in a collapsed group without opening it, one from the tab in front opens it, a tab on its way to a new window joins none, an ungrouped tab's links stay out, ⌘T from the last group opens outside it; the chip's New Tab in Group (after the group's last tab, in front, address field focused, a collapsed group opens); writes -strip.png and -newtab.png
+.build/debug/ZeroBrowser --grouplinks-test out.png http://127.0.0.1:8830/links.html   # real clicks in a grouped tab: target=_blank and ⌘-clicks join the group (from its last tab, in click order, at the seam with the next group not the neighbour), a pop-up from a tab not in front stays in a collapsed group without opening it, one from the tab in front opens it, a tab on its way to a new window joins none, an ungrouped tab's links stay out, ⌘T from the last group opens outside it; the chip's New Tab in Group (after the group's last tab, in front, address field focused, a collapsed group opens); the chip from the keyboard (takes focus, Space collapses and Return expands with focus kept on the rebuilt chip) and VoiceOver's "tab i of N" counting only shown tabs; writes -strip.png, -newtab.png and -keyboard.png
 python3 -I scripts/serve-test-pages.py Tests/PrintPages 8799   # in another terminal
 .build/debug/ZeroBrowser --print-dir /tmp/pdf --print-test out.png http://127.0.0.1:8799/index.html   # ⌘P / Export as PDF…: safe name, clean tab/window title, paginated PDF, print CSS, Print backgrounds off/on, no address printed, greyed out when crashed or under a sheet, window.print(): sheet, prints the page, cooldown, cap of 3
 ```

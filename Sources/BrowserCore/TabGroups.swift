@@ -106,6 +106,15 @@ public enum TabGroups {
 
     // MARK: Collapsed groups
 
+    /// A tab's place as VoiceOver says it ("tab 3 of 5"), counting only the
+    /// tabs shown (`hidden`: a collapsed group's hidden tabs are not in the
+    /// strip). 1-based. A hidden tab (or `hidden` out of step) is counted
+    /// among all tabs instead.
+    public static func shownPlace(_ index: Int, hidden: [Bool]) -> (position: Int, count: Int) {
+        guard hidden.indices.contains(index), !hidden[index] else { return (index + 1, max(hidden.count, index + 1)) }
+        return (hidden[..<index].filter { !$0 }.count + 1, hidden.filter { !$0 }.count)
+    }
+
     /// Which tabs a collapsed group hides: all of its tabs but the one in
     /// front (`current`), which stays shown after the chip until another
     /// tab comes to the front (as in Firefox 142; Chrome switches tabs

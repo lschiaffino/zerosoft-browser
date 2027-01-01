@@ -185,10 +185,12 @@ extension BrowserWindowController {
     /// until another tab comes to the front); Expand Group brings them back.
     func setGroupCollapsed(_ id: UUID, _ collapsed: Bool) {
         guard tabGroups[id] != nil, tabGroups[id]?.collapsed != collapsed else { return }
+        let hadFocus = (window?.firstResponder as? TabGroupChip)?.id == id
         tabGroups[id]?.collapsed = collapsed
         renderTabs()
-        // The chip VoiceOver was on was rebuilt: point it at the new one.
+        // The chip VoiceOver (or keyboard focus) was on was rebuilt: point it at the new one.
         if let chip = tabStrip.arrangedSubviews.first(where: { ($0 as? TabGroupChip)?.id == id }) {
+            if hadFocus { window?.makeFirstResponder(chip) }
             NSAccessibility.post(element: chip, notification: .layoutChanged, userInfo: [.uiElements: [chip]])
         }
         let n = groupTabCount(id)
@@ -480,6 +482,37 @@ final class TabGroupChip: NSView {
         guard event.clickCount == 1 else { return }
         controller?.toggleGroupCollapsed(id) // re-renders the strip: this chip leaves it
     }
+    /// Full Keyboard Access (Tab moves through all controls): the chip takes
+    /// focus as the tab buttons around it do; Space or Return collapses or
+    /// expands it, ⌃Return or ⇧F10 opens its menu (Chrome's keys for a
+    /// group header). `focusableForTest`: e2e runs with the setting off.
+    static var focusableForTest = false
+    override var acceptsFirstResponder: Bool { NSApp.isFullKeyboardAccessEnabled || Self.focusableForTest }
+    override var canBecomeKeyView: Bool { acceptsFirstResponder && !isHiddenOrHasHiddenAncestor }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() {
+        let r = dotOnly ? 6.0 : 5.0
+        NSBezierPath(roundedRect: bounds, xRadius: r, yRadius: r).fill()
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        // From the keyboard, a chip scrolled out of the strip comes into view.
+        if ok, NSApp.currentEvent?.type != .leftMouseDown { _ = controller?.revealFocusedTabButton(self) }
+        return ok
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        let isReturn = event.keyCode == 36 || event.keyCode == 76 // Return, Enter
+        let menu = (isReturn && mods == [.control]) || (event.keyCode == 109 && mods == [.shift]) // ⌃Return, ⇧F10
+        let press = (isReturn || event.keyCode == 49) && mods.isEmpty // Return, Enter, Space
+        guard menu || press else { return super.keyDown(with: event) }
+        // Held down: once (as a button), not on and off.
+        guard !event.isARepeat else { return }
+        if menu { showMenu() } else { controller?.toggleGroupCollapsed(id) }
+    }
+
     override func menu(for event: NSEvent) -> NSMenu? { controller?.groupMenu(for: id) }
     override func accessibilityPerformPress() -> Bool { controller?.toggleGroupCollapsed(id); return true }
     override func accessibilityPerformShowMenu() -> Bool { showMenu(); return true }
