@@ -42,6 +42,27 @@ public enum BrowserSettings {
         d.set(on, forKey: switchToNewTabsKey)
     }
 
+    // MARK: Web Inspector
+
+    /// Settings ▸ General ▸ Advanced ▸ "Allow Web Inspector": pages in
+    /// normal windows can be inspected from Safari's Develop menu
+    /// (`WKWebView.isInspectable`), as Safari's own "Show features for web
+    /// developers". Off unless turned on: while on, any Web Inspector on
+    /// this Mac can read and change the pages you open here.
+    public static let webInspectorKey = "allowWebInspector"
+
+    public static func allowsWebInspector(in d: UserDefaults) -> Bool {
+        d.object(forKey: webInspectorKey) as? Bool ?? false
+    }
+
+    public static func setAllowsWebInspector(_ on: Bool, in d: UserDefaults) {
+        d.set(on, forKey: webInspectorKey)
+    }
+
+    /// A tab's page is inspectable only with the setting on, and never in
+    /// a private window (nothing of it should be reachable from outside).
+    public static func pageIsInspectable(allowed: Bool, isPrivate: Bool) -> Bool { allowed && !isPrivate }
+
     // MARK: Reader appearance
 
     /// The Reader "Aa" menu (and View ▸ Reader Appearance): theme and font.

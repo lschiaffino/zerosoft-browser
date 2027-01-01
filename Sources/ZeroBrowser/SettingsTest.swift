@@ -318,7 +318,28 @@ final class SettingsTest {
         }
     }
 
+    /// Allow Web Inspector: off at first; on, the normal window's pages
+    /// become inspectable at once, the private window's never; off again.
+    private func inspector() {
+        let g = settings.general
+        let normal = wc.tabs.compactMap(\.liveWebView), secret = priv.tabs.compactMap(\.liveWebView)
+        check(!normal.isEmpty && !secret.isEmpty, "control: both windows have a live page")
+        check(g.webInspector.state == .off && normal.allSatisfy { !$0.isInspectable } && secret.allSatisfy { !$0.isInspectable },
+              "Allow Web Inspector starts off and no page is inspectable")
+        g.webInspector.performClick(nil)
+        check(BrowserSettings.allowsWebInspector(in: d), "ticking Allow Web Inspector is saved")
+        check(normal.allSatisfy(\.isInspectable), "the open pages of a normal window become inspectable at once")
+        check(secret.allSatisfy { !$0.isInspectable }, "a private window's pages never do")
+        wc.newTab(nil)
+        check(wc.current?.liveWebView?.isInspectable == true, "a new tab's page is inspectable too")
+        wc.closeTab(nil)
+        g.webInspector.performClick(nil)
+        check(!BrowserSettings.allowsWebInspector(in: d) && wc.tabs.compactMap(\.liveWebView).allSatisfy { !$0.isInspectable },
+              "unticking it turns inspection off for the open pages")
+    }
+
     private func https(_ p: PrivacySettingsPane) {
+        inspector()
         let http = URL(string: "http://plain-\(UUID().uuidString.prefix(8).lowercased()).example/")!
         check(wc.exceptions.https.enabled && priv.exceptions.https.enabled, "HTTPS-Only on in both windows")
         p.httpsOnly.performClick(nil)

@@ -155,6 +155,15 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   tab sleep under a collapsed Advanced. Every switch applies right away, no
   restart. Test modes read and write a throwaway defaults suite per run, never
   the real settings.
+- Web Inspector for web developers (Settings ▸ General ▸ Advanced ▸ Allow Web
+  Inspector, off by default), like Safari's "Show features for web
+  developers": the pages of normal windows can then be inspected from
+  Safari ▸ Develop ▸ this Mac (`WKWebView.isInspectable`). It applies at
+  once to open tabs, new tabs and tabs waking from sleep, and off again at
+  once. Private windows are never inspectable. While on, any Web Inspector
+  on this Mac can read and change the pages you open here, which the
+  setting says. Not yet: an inspector inside this browser (WebKit offers it
+  only through private API), and the Reader view isn't inspectable.
 - Session restore: windows and tabs come back after quit, crash or reboot.
   Restored tabs stay asleep until clicked (8 tabs ≈ 1 tab of memory, and no
   requests to those sites at launch). Only http(s) URLs and titles are kept,
@@ -792,7 +801,7 @@ python3 -I scripts/serve-test-pages.py Tests/MediaPages 8797   # in another term
 python3 -I scripts/serve-test-pages.py Tests/PrivatePages 8791   # in another terminal
 .build/debug/ZeroBrowser --history-file /tmp/h.json --session-file /tmp/s.json --zoom-file /tmp/z.json --private-test out.png http://127.0.0.1:8791/index.html   # private windows: own storage, no history/session/zoom
 .build/debug/ZeroBrowser --sitedata-test out.png http://127.0.0.1:8791/index.html   # same pages (localhost must reach them): clear one site's cookies and data, Clear History's data option, Manage Website Data… (search, Remove, Remove All, Escape); in-memory store only
-.build/debug/ZeroBrowser --history-file /tmp/h.json --session-file /tmp/s.json --zoom-file /tmp/z.json --settings-test out.png http://127.0.0.1:8791/index.html   # same pages: ⌘, window, every switch applied live, history off deletes history and zoom, Remove history items (asks, expires pages, zoom and set-aside copies, hourly), Escape/Return, ⌘W
+.build/debug/ZeroBrowser --history-file /tmp/h.json --session-file /tmp/s.json --zoom-file /tmp/z.json --settings-test out.png http://127.0.0.1:8791/index.html   # same pages: ⌘, window, every switch applied live (Allow Web Inspector: normal windows' pages at once, private never), history off deletes history and zoom, Remove history items (asks, expires pages, zoom and set-aside copies, hourly), Escape/Return, ⌘W
 python3 -I scripts/serve-test-pages.py Tests/FormPages 8803   # in another terminal (answers a POST with the count of POSTs to that path)
 .build/debug/ZeroBrowser --form-test out.png http://127.0.0.1:8803/index.html   # sending a form again: ⌘R/Back ask (Return/Escape cancel), Send Again sends once, a page can't re-send or loop the question, navigating, crashing, switching or closing the tab takes it away
 python3 -I scripts/serve-test-pages.py Tests/UserInfoPages 8809   # in another terminal (::1 too)
