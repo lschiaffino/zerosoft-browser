@@ -6,7 +6,8 @@ import BrowserCore
 /// target=_blank link and ⌘-clicks open tabs that join the tab's group,
 /// also from its last tab and at the seam with the next group (never the
 /// neighbour's); a pop-up from a tab not in front doesn't open a collapsed
-/// group; an ungrouped tab's links stay ungrouped; ⌘T opens outside the group. Writes -strip.png. Prints PASS/FAIL, exits 0 only if all pass.
+/// group; an ungrouped tab's links stay ungrouped; ⌘T opens outside the group;
+/// the chip's New Tab in Group. Writes -strip.png and -newtab.png. Prints PASS/FAIL, exits 0 only if all pass.
 final class GroupLinksTest {
     let controller: BrowserWindowController
     let output: URL
@@ -162,9 +163,41 @@ final class GroupLinksTest {
                 let n = controller.addTab(url: nil)
                 check(index(n) == controller.tabs.count - 1 && n.groupID == nil && t.groupID == k,
                       "⌘T from a tab in the last group opens after it, outside the group")
-                finish()
+                newTabInGroup(a, k)
             }
         }
+    }
+
+    /// The chip's New Tab in Group: after the group's last tab, in front,
+    /// the address field focused; a collapsed group opens; a group at the
+    /// strip's end gets it at the end.
+    private func newTabInGroup(_ a: Tab, _ k: UUID) {
+        guard let g = a.groupID else { check(false, "A still grouped"); return finish() }
+        controller.setGroupCollapsed(g, true)
+        let menu = controller.groupMenu(for: g)
+        check(menu.items.count > 1 && menu.items[1].title == "New Tab in Group", "the chip's menu has New Tab in Group, after Collapse/Expand")
+        guard let item = menu.items.first(where: { $0.title == "New Tab in Group" }), let action = item.action,
+              let last = controller.tabs.lastIndex(where: { $0.groupID == g }) else { return finish() }
+        // Focus on the page first (⌘T left it in the address field).
+        controller.window?.makeFirstResponder(controller.current?.liveWebView)
+        check(!((controller.window?.firstResponder as? NSTextView)?.delegate === controller.addressFieldForTest), "the page has focus before")
+        let before = ids
+        NSApp.sendAction(action, to: item.target, from: item)
+        guard let t = newTab(since: before) else { check(false, "New Tab in Group opens one tab"); return finish() }
+        check(index(t) == last + 1 && t.groupID == g && controller.current === t,
+              "New Tab in Group: after the group's last tab, in it, in front (index \(index(t)), last was \(last))")
+        check(controller.tabGroups[g]?.collapsed == false, "a collapsed group opens for it")
+        let editor = controller.window?.firstResponder as? NSTextView
+        check(editor?.delegate === controller.addressFieldForTest, "the address field is ready to type in, as after ⌘T")
+        check(t.showsStartPage, "it's a new tab (the start page)")
+        // k's tab, then the ⌘T tab (ungrouped): the new one goes between them, in k.
+        guard let kLast = controller.tabs.lastIndex(where: { $0.groupID == k }), kLast + 1 < controller.tabs.count,
+              controller.tabs[kLast + 1].groupID == nil else { check(false, "group k before an ungrouped tab"); return finish() }
+        guard let t2 = controller.newTab(inGroup: k) else { check(false, "New Tab in Group for group k"); return finish() }
+        check(index(t2) == kLast + 1 && t2.groupID == k && controller.tabs[kLast + 2].groupID == nil,
+              "at a group's edge before an ungrouped tab: in the group, the next tab stays out")
+        controller.select(t)
+        after(0.5) { [self] in shoot("-newtab") { [self] in finish() } }
     }
 
     /// A real click on the element, straight to the web view (WebKit sees a

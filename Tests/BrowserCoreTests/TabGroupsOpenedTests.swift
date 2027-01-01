@@ -37,4 +37,12 @@ import Testing
         #expect(G.groupForOpened([a, nil], at: 1, opener: 9) == nil, "opener out of range")
         #expect(G.groupForOpened([a], at: 4, opener: 0) == nil, "out of range")
     }
+
+    @Test func newTabInGroupGoesAfterItsLastTab() {
+        #expect(G.newTabPlace([nil, a, a, b, nil], group: a) == 3, "after a's last tab, before b")
+        #expect(G.newTabPlace([nil, a, a, b], group: b) == 4, "a group at the end: the end")
+        #expect(G.newTabPlace([nil, a], group: b) == nil, "a group without tabs")
+        // There, the rule for a tab without an opener leaves it out: the app sets its group itself.
+        #expect(G.groupForOpened([nil, a, a, nil, b], at: 3, opener: nil) == nil)
+    }
 }
