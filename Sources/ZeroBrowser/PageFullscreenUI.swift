@@ -95,12 +95,29 @@ final class FullscreenNotice {
 
 extension BrowserWindowController {
     /// The page went full screen (notice over WebKit's window) or left it.
-    func pageFullscreenChanged(_ tab: Tab) {
-        guard let wv = tab.liveWebView else { return fullscreenNotice.hide() }
+    func pageFullscreenChanged(_ tab: Tab, tries: Int = 10) {
+        guard tab === current, let wv = tab.liveWebView else {
+            // Only the tab in front may be full screen.
+            if tab.isFullscreen { tab.exitFullscreen {} }
+            return
+        }
         switch wv.fullscreenState {
         case .inFullscreen:
-            guard tab === current, let fsWindow = wv.window, fsWindow !== window else { return }
-            fullscreenNotice.show(over: fsWindow, title: PageFullscreen.noticeTitle(pageURL: wv.url))
+            guard let fsWindow = wv.window, fsWindow !== window else {
+                // Never full screen without the notice: wait for WebKit's
+                // window a moment, else leave full screen.
+                if tries > 0 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self, weak tab] in
+                        guard let self, let tab, tab.liveWebView?.fullscreenState == .inFullscreen else { return }
+                        self.pageFullscreenChanged(tab, tries: tries - 1)
+                    }
+                } else {
+                    tab.exitFullscreen {}
+                }
+                return
+            }
+            // The site the address bar shows (not a provisional URL).
+            fullscreenNotice.show(over: fsWindow, title: PageFullscreen.noticeTitle(pageURL: tab.committedURL ?? wv.url))
         case .enteringFullscreen:
             break
         case .exitingFullscreen:
@@ -108,11 +125,12 @@ extension BrowserWindowController {
         default:
             fullscreenNotice.hide()
             // WebKit puts the page back where it was, except when the exit
-            // ends late (the page was blocked in a dialog): then the web view
-            // is left in no window. The tab in front gets it back.
+            // ends late (the page was blocked in a dialog or hung): then the
+            // web view is left in no window, or in WebKit's hidden one. The
+            // tab in front gets it back.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self, weak tab] in
                 guard let self, let tab, tab === self.current, !tab.isFullscreen,
-                      let wv = tab.liveWebView, wv.superview == nil else { return }
+                      let wv = tab.liveWebView, wv.superview !== self.webContainer else { return }
                 self.select(tab, fullscreenExited: true)
             }
         }
@@ -163,15 +181,37 @@ extension BrowserWindowController {
             return false
         }
         if event.isARepeat { return true } // held down: one exit, not a burst of closes after it
+        // Validated as the browser window would, before leaving: a shortcut
+        // that does nothing here (Move Group in a private window…) stays out.
+        if let item, !isEnabled(item, in: wc) { return true }
         tab.exitFullscreen { [weak wc] in
             guard let wc, let window = wc.window else { return }
             window.makeKeyAndOrderFront(nil)
             if tabKey { _ = AppDelegate.handleTabKey(event, in: wc); return }
-            guard let item, let action = item.action else { return }
+            guard let item, let action = item.action, isEnabled(item, in: wc) else { return }
             if let target = item.target { NSApp.sendAction(action, to: target, from: item); return }
             // The browser window's responder chain (its controller included), then the app's.
-            if window.firstResponder?.tryToPerform(action, with: item) != true { NSApp.sendAction(action, to: nil, from: item) }
+            if let r = responder(for: action, in: wc) { _ = r.tryToPerform(action, with: item) } else { NSApp.sendAction(action, to: nil, from: item) }
         }
+        return true
+    }
+
+    /// The first responder of the browser window's chain that handles `action`.
+    private static func responder(for action: Selector, in wc: BrowserWindowController) -> NSResponder? {
+        var r: NSResponder? = wc.window?.firstResponder ?? wc.window
+        while let x = r {
+            if x.responds(to: action) { return x }
+            r = x.nextResponder
+        }
+        return nil
+    }
+
+    /// As the menu would validate `item` with the browser window in front.
+    private static func isEnabled(_ item: NSMenuItem, in wc: BrowserWindowController) -> Bool {
+        guard let action = item.action else { return false }
+        let target: AnyObject? = item.target ?? responder(for: action, in: wc) ?? NSApp.delegate
+        guard let target, target.responds(to: action) else { return false }
+        if let v = target as? NSMenuItemValidation { return v.validateMenuItem(item) }
         return true
     }
 }

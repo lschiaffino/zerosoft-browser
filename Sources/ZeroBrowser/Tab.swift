@@ -15,6 +15,9 @@ final class Tab: NSObject {
     var onFullscreenChange: (() -> Void)?
     /// Callers of `exitFullscreen` waiting for the page to be back in its window.
     private var fullscreenWaiters: [() -> Void] = []
+    /// WebKit didn't leave full screen in time (a hung page) and its window
+    /// was taken off screen: nothing waits on it again until it does leave.
+    private var fullscreenAbandoned = false
     /// JavaScript dialogs: per-page count and sites the user silenced.
     var dialogGate = PageDialogGate()
     /// `window.print()` from this tab's pages (`PagePrintGate`).
@@ -313,14 +316,23 @@ final class Tab: NSObject {
     /// screen. For a page blocked in alert()/confirm()/prompt(): WebKit puts
     /// the web view back only once the page runs again, after the dialog.
     func exitFullscreen(offScreenOnly: Bool = false, then: @escaping () -> Void) {
-        guard let wv = liveWebView, isFullscreen else { return then() }
+        guard let wv = liveWebView, isFullscreen, !fullscreenAbandoned else { return then() }
         var done = false
         let once = { if !done { done = true; then() } }
         fullscreenWaiters.append(once)
         let fsWindow = wv.window
         wv.closeAllMediaPresentations {}
         if offScreenOnly { Self.poll(every: 0.05, until: { [weak wv] in wv?.window !== fsWindow || fsWindow?.isVisible != true }, then: once) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: once)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self, weak wv] in
+            // A hung page never answers WebKit's exit: its full-screen window
+            // must not stay on screen, unnamed, after its tab moved on.
+            if !done, let fsWindow, fsWindow.isVisible, wv?.window === fsWindow {
+                fsWindow.childWindows?.forEach { $0.orderOut(nil) }
+                fsWindow.orderOut(nil)
+            }
+            if !done, self?.isFullscreen == true { self?.fullscreenAbandoned = true }
+            once()
+        }
     }
 
     private static func poll(every s: Double, tries: Int = 40, until cond: @escaping () -> Bool, then: @escaping () -> Void) {
@@ -331,6 +343,7 @@ final class Tab: NSObject {
 
     private func fullscreenStateChanged() {
         if !isFullscreen {
+            fullscreenAbandoned = false
             let waiters = fullscreenWaiters
             fullscreenWaiters = []
             waiters.forEach { $0() }

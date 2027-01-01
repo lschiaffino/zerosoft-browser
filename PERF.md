@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2027-01-01 | Full screen video (`isElementFullscreenEnabled` on, one more KVO observation per web view, a notice panel only while a page is full screen; nothing on the load path). The machine was loaded: A/B against main (#113) in the same session: 96.9 / 230.5 MB, 452 ms startup, 876 ms first load. | 96.0 | 221.9 | — | 379 | 773 |
 | 2027-01-01 | Group chip from the keyboard, VoiceOver's count of shown tabs (nothing at launch or per page; one pass over `hiddenTabs()` per announced move). The machine was swapping (single runs read 95–100 MB and 0.3–1.8 s startup). Back-to-back A/B against #112: main 94.5 / 225.4 MB, startup 628 ms; this branch 95.1 / 225.8 MB, 465 ms, so flat | 95.1 | 225.8 | n/a | 465 (5-tab runs: 314) | 935 |
 | 2027-01-01 | New Tab in Group in the chip's menu (nothing at launch or on the load path). The machine was loaded (startup ~400+ ms for both): A/B against #111 in the same session read 95.7 / 223.3 MB, startup 467 ms; this branch 96.0 / 221.9 MB, 427 ms (second of two runs), so flat | 96.0 | 221.9 | n/a | 427 (5-tab runs: 392) | 843 |
 | 2027-01-01 | Tabs a page opens join the opener's group (`TabGroups.groupForOpened`: two neighbour checks per new tab, nothing on the load path). Against #110: +0.1 / +1.4 MB, startup −3 ms, so flat | 95.0 | 220.3 | n/a | 273 (5-tab runs: 262) | 518 |

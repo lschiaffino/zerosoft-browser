@@ -535,8 +535,14 @@ extension BrowserWindowController {
         let refs = doomed.map { WeakTab(tab: $0) }
         let go = { [weak self, weak keep] in
             guard let self, let keep, self.tabs.contains(where: { $0 === keep }) else { return }
-            if keep !== self.current { self.select(keep) }
-            for t in refs.compactMap(\.tab) where t !== keep { self.close(t) }
+            // A full-screen page leaves full screen once, before the batch,
+            // so the tabs close in one pass and in order.
+            let run = { [weak self, weak keep] in
+                guard let self, let keep, self.tabs.contains(where: { $0 === keep }) else { return }
+                if keep !== self.current { self.select(keep, fullscreenExited: true) }
+                for t in refs.compactMap(\.tab) where t !== keep { self.close(t, fullscreenExited: true) }
+            }
+            if let shown = self.current, shown.isFullscreen { shown.exitFullscreen(then: run) } else { run() }
         }
         guard TabClosing.needsConfirmation(closing: count, reopenable: reopenableLimit) else { return go() }
         guard let window, window.attachedSheet == nil else { NSSound.beep(); return }
