@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2027-01-01 | Allow This Time for camera, microphone and location (two empty sets per tab, reset per commit; one more set lookup per permission request; nothing on the page-load path). Against #122: −0.1 / −1.8 MB, startup +2 ms, so flat | 93.5 | 218.7 | — | 272 | 497 |
 | 2027-01-01 | Back/Forward's user mark names its entry (one URL kept per Back/Forward press, one string compare in the next policy decision). Measured after the e2e suites; against #121 −0.8 / +2.7 MB, startup −8 ms, so flat | 93.6 | 220.5 | — | 270 | 535 |
 | 2027-01-01 | The tab's permission question budget is refilled only by the user's own navigation (one Bool bound to each main-frame navigation, one compare per commit). Against main (#120) measured earlier this session: 94.4 → 94.4 / 219.2 → 217.8 MB, startup 381 → 278 ms (spread), so flat. A read of 98.6 / 228.4 right after the e2e suites was machine drift (main read 94.4 before them) | 94.4 | 217.8 | — | 278 | 564 |
 | 2027-01-01 | Background camera/mic/location requests wait for their tab instead of being refused (a dictionary per tab, checked on tab switch and when a sheet ends; nothing on the load path). Measured after the e2e suites: against #119 +0.3 / +1.0 MB, startup −2 ms, so flat | 94.3 | 219.4 | — | 276 | 501 |

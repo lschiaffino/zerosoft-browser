@@ -156,13 +156,17 @@ public enum MediaPermissionPolicy {
     /// - topSite: the tab's committed page.
     /// - isFrontTab: the tab is its window's current tab and the window is on screen.
     /// - busy: the window already shows a sheet or dialog.
+    /// - thisPage: grants from Allow This Time, kept by the tab for the page
+    ///   on screen only (a new main-frame commit forgets them).
     public static func decide(frameScheme: String?, frameSite: String, topSite: String, kind: MediaRequestKind,
-                              isFrontTab: Bool, busy: Bool, consent: MediaConsent, tab: MediaTabState) -> Decision {
+                              isFrontTab: Bool, busy: Bool, consent: MediaConsent, tab: MediaTabState,
+                              thisPage: MediaConsent = MediaConsent()) -> Decision {
         guard !frameSite.isEmpty, !topSite.isEmpty else { return .deny(.noSite) }
         let scheme = (frameScheme ?? "").lowercased()
         guard scheme == "https" || (scheme == "http" && isLoopback(hostPart(frameSite))) else { return .deny(.notSecure) }
         guard isFrontTab else { return .deny(.backgroundTab) }
         if consent.isAllowed(frame: frameSite, top: topSite, kind: kind) { return .grant }
+        if thisPage.isAllowed(frame: frameSite, top: topSite, kind: kind) { return .grant }
         if tab.wasRefused(frame: frameSite, top: topSite, kind: kind) { return .deny(.refusedBefore) }
         guard !busy else { return .deny(.busy) }
         guard tab.questionsThisPage < MediaTabState.maxQuestionsPerPage else { return .deny(.tooManyQuestions) }
@@ -185,6 +189,52 @@ public enum MediaPermissionPolicy {
         }
         if site.filter({ $0 == ":" }).count == 1, let i = site.lastIndex(of: ":") { return String(site[..<i]) }
         return site
+    }
+
+    /// The question's buttons, in `NSAlert` order: the first is the default
+    /// (Return), so a key press or a click the page times can't grant.
+    /// Allow This Time keeps the grant for the page on screen only (Chrome's
+    /// "Allow this time"); Allow keeps it until quit.
+    public enum Answer: Equatable, Sendable {
+        case dontAllow, allowThisTime, allow
+        public static let inAlertOrder: [Answer] = [.dontAllow, .allowThisTime, .allow]
+        public var title: String {
+            switch self {
+            case .dontAllow: return "Don\u{2019}t Allow"
+            case .allowThisTime: return "Allow This Time"
+            case .allow: return "Allow"
+            }
+        }
+        /// The answer for an `NSAlert` response (1000 = first button); nil
+        /// when the sheet went away without one (tab switch, close, navigation).
+        public static func forResponse(_ raw: Int) -> Answer? {
+            let i = raw - 1000
+            return inAlertOrder.indices.contains(i) ? inAlertOrder[i] : nil
+        }
+    }
+
+    /// How long each answer lasts, for the question's detail text.
+    public static func lasts(isPrivate: Bool) -> String {
+        let until = isPrivate ? "until you close this private window" : "until you quit"
+        return "Allow This Time lasts while this page is open; Allow lasts \(until). "
+            + "Don\u{2019}t Allow lasts for this tab until you type an address."
+    }
+
+    /// Site info's line for the camera/microphone grants on the page's site:
+    /// `remembered` (Allow, until quit) and `thisPage` (Allow This Time, this
+    /// tab's page). Nil when neither has any. A page grant is never covered
+    /// by a remembered one (it was asked because none covered its frame),
+    /// so both are named even for the same device (two frames).
+    public static func allowedNote(remembered: Set<MediaDevice>, thisPage: Set<MediaDevice>, isPrivate: Bool) -> String? {
+        let until = isPrivate ? "until you close this private window" : "until you quit"
+        let name = { (d: Set<MediaDevice>) -> String in
+            let l = MediaRequestKind(d).label
+            return l.prefix(1).uppercased() + l.dropFirst()
+        }
+        var parts: [String] = []
+        if !remembered.isEmpty { parts.append("\(name(remembered)): allowed \(until).") }
+        if !thisPage.isEmpty { parts.append("\(name(thisPage)): allowed while this page is open.") }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
     /// The sheet's title. The frame is named, and for an embedded frame on

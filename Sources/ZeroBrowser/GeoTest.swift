@@ -6,8 +6,9 @@ import WebKit
 /// Tests/GeoPages). A page's "use my location" reaches the browser's
 /// question (before, WebKit refused every site without asking); the question
 /// names the site, Don't Allow is the default and Allow starts disabled;
-/// Don't Allow lasts for the tab until you type an address; Allow is kept
-/// and answered without a question; a background tab is refused; an
+/// Don't Allow lasts for the tab until you type an address; Allow This
+/// Time answers again without a question on that page only, and the next
+/// page asks; Allow is kept and answered without a question; a background tab is refused; an
 /// embedded frame is named with its page; a tab gets 3 questions a page;
 /// Stop Allowing Location forgets it and reloads the page; a page that
 /// sends the tab on to another site by itself gets no fresh questions there
@@ -69,9 +70,13 @@ final class GeoTest {
             check(alert.messageText == "Allow \u{201C}\(site)\u{201D} to use your location?", "the question names the site (got \(alert.messageText))")
             check(alert.window.sheetParent === controller.window, "it is a sheet on the browser window")
             check(alert.buttons.first?.title == "Don\u{2019}t Allow" && alert.buttons.first?.keyEquivalent == "\r", "Don\u{2019}t Allow is the default (Return)")
-            check(alert.buttons.last?.isEnabled == false, "Allow starts disabled")
+            check(alert.buttons.map(\.title) == ["Don\u{2019}t Allow", "Allow This Time", "Allow"],
+                  "buttons: Don\u{2019}t Allow, Allow This Time, Allow (got \(alert.buttons.map(\.title)))")
+            check(alert.buttons.dropFirst().allSatisfy { !$0.isEnabled && $0.keyEquivalent.isEmpty },
+                  "both Allows start disabled, with no key")
+            check(alert.informativeText.contains("Allow This Time lasts while this page is open"), "the text says how long each lasts")
             after(1.2) { [self] in
-                check(alert.buttons.last?.isEnabled == true, "and is armed after a calm moment")
+                check(alert.buttons.dropFirst().allSatisfy(\.isEnabled), "and are armed after a calm moment")
                 SelfTest.writeWindowPNG(of: controller, to: output) { [self] _ in
                     controller.window?.endSheet(alert.window, returnCode: .alertFirstButtonReturn)
                     after(0.6) { [self] in
@@ -94,6 +99,27 @@ final class GeoTest {
                 ask { [self] _ in
                     check(controller.locationAlertForTest != nil, "after typing the address the site may ask again")
                     if let a = controller.locationAlertForTest { controller.window?.endSheet(a.window, returnCode: .alertSecondButtonReturn) }
+                    after(0.5) { [self] in allowThisTime() }
+                }
+            }
+            controller.open(page, typed: true)
+        }
+    }
+
+    /// Allow This Time: this page only. Asked again on it, no question; not
+    /// in the remembered grants; the next page (the address typed again)
+    /// asks again.
+    private func allowThisTime() {
+        check(decisions.last == "grant:once", "Allow This Time grants (got \(decisions.last ?? "none"))")
+        check(!controller.exceptions.location.isAllowed(frame: site, top: site), "but isn't remembered for the site")
+        check(controller.current?.pageLocation.isAllowed(frame: site, top: site) == true, "it is kept for the tab's page")
+        ask { [self] d in
+            check(d == "grant:thisPage" && controller.locationAlertForTest == nil, "asked again on the same page: answered without a question (got \(d))")
+            waitLoad { [self] in
+                check(controller.current?.pageLocation.isEmpty == true, "the next page starts without it")
+                ask { [self] _ in
+                    check(controller.locationAlertForTest != nil, "the next page asks again")
+                    if let a = controller.locationAlertForTest { controller.window?.endSheet(a.window, returnCode: .alertThirdButtonReturn) }
                     after(0.5) { [self] in
                         check(decisions.last == "grant:asked", "Allow grants (got \(decisions.last ?? "none"))")
                         check(controller.exceptions.location.isAllowed(frame: site, top: site), "and is remembered for the site")

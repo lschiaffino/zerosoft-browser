@@ -27,6 +27,11 @@ final class Tab: NSObject {
     /// Camera/microphone refusals and questions since the last typed address.
     var media = MediaTabState()
     var location = LocationTabState()
+    /// Allow This Time grants: for the page on screen only, forgotten at the
+    /// next main-frame commit (`pageCommitted`). WebKit keeps a grant for the
+    /// page's life anyway; these stop a second request on it asking again.
+    var pageMedia = MediaConsent()
+    var pageLocation = LocationConsent()
     /// A camera, microphone or location request that came while this tab was
     /// in the background or under another sheet: asked when it can be seen
     /// (`MediaPermissionPolicy.waitsToAsk`), refused if the page goes. One
@@ -444,6 +449,8 @@ final class Tab: NSObject {
     /// describe it (an untitled page must not show the old page's title).
     func pageCommitted() {
         capturePausedByUser = [] // a new page starts with nothing paused
+        pageMedia = MediaConsent()
+        pageLocation = LocationConsent()
         savedURL = nil
         savedTitle = nil
         lastTitle = nil

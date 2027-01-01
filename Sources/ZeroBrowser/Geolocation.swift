@@ -45,16 +45,18 @@ extension BrowserWindowController {
             frameScheme: scheme, frameSite: frameSite, topSite: topSite,
             isFrontTab: tab === current && window.isVisible && !window.isMiniaturized,
             busy: window.attachedSheet != nil || pageDialog != nil,
-            consent: exceptions.location, tab: tab.location, questions: tab.media)
+            consent: exceptions.location, tab: tab.location, questions: tab.media, thisPage: tab.pageLocation)
         switch decision {
-        case .grant: finish(true, "grant:remembered"); return
+        case .grant:
+            let once = !exceptions.location.isAllowed(frame: frameSite, top: topSite)
+            finish(true, once ? "grant:thisPage" : "grant:remembered"); return
         case .deny(let reason):
             // Not now (background tab, another sheet): asked when the tab can show it.
             // Only one that could be asked then: one refused anyway is refused now.
             if MediaPermissionPolicy.waitsToAsk(reason), page == nil,
                case .deny(let later) = LocationPermissionPolicy.decide(
                    frameScheme: scheme, frameSite: frameSite, topSite: topSite, isFrontTab: true, busy: false,
-                   consent: exceptions.location, tab: tab.location, questions: tab.media) {
+                   consent: exceptions.location, tab: tab.location, questions: tab.media, thisPage: tab.pageLocation) {
                 finish(false, "deny:\(later)"); return
             }
             if MediaPermissionPolicy.waitsToAsk(reason), page == nil,
@@ -85,34 +87,36 @@ extension BrowserWindowController {
         alert.alertStyle = .warning
         alert.messageText = LocationPermissionPolicy.title(frameSite: frameSite, topSite: topSite)
         alert.informativeText = LocationPermissionPolicy.detail(isPrivate: exceptions.isPrivate)
-        // "Don't Allow" is the default; Allow starts disabled (MediaAllowArming).
-        let deny = alert.addButton(withTitle: "Don\u{2019}t Allow")
-        let allow = alert.addButton(withTitle: "Allow")
-        let arming = MediaAllowArming(button: allow, window: window)
+        // "Don't Allow" is the default; both Allows start disabled (MediaAllowArming).
+        let buttons = Self.addPermissionButtons(to: alert)
+        let arming = MediaAllowArming(buttons: Array(buttons.dropFirst()), window: window)
         let store = exceptions
         let state = PageDialogState(tab: tab, sheet: alert.window)
+        let generation = tab.pageGeneration
         pageDialog = state
         locationAlertForTest = alert
         alert.beginSheetModal(for: window) { [weak self, weak tab] response in
             arming.stop()
             if let self, self.pageDialog === state { self.pageDialog = nil }
             self?.locationAlertForTest = nil
-            switch response {
-            case .alertSecondButtonReturn:
+            switch MediaPermissionPolicy.Answer.forResponse(response.rawValue) {
+            case .allow:
                 store.location.allow(frame: frameSite, top: topSite)
                 finish(true, "grant:asked")
-            case .alertFirstButtonReturn:
+            case .allowThisTime:
+                guard let tab, tab.pageGeneration == generation else { return finish(false, "deny:navigated") }
+                tab.pageLocation.allow(frame: frameSite, top: topSite)
+                finish(true, "grant:once")
+            case .dontAllow:
                 tab?.location.refuse(frame: frameSite, top: topSite)
                 finish(false, "deny:asked")
-            default:
+            case nil:
                 // Dismissed by a tab switch, close or navigation: refused this
                 // time, nothing remembered.
                 finish(false, "deny:dismissed")
             }
         }
-        // NSAlert assigns key equivalents while laying out: set ours after.
-        deny.keyEquivalent = "\r"
-        allow.keyEquivalent = ""
+        Self.setPermissionKeys(buttons)
     }
 
     /// Forgets location grants for frames on `top` in this window's set and
@@ -128,6 +132,7 @@ extension BrowserWindowController {
         exceptions.location.revoke(onTop: top)
         let windows = (NSApp.delegate as? AppDelegate)?.windows ?? [self]
         for wc in windows where wc.exceptions === exceptions {
+            for t in wc.tabs where MediaSite.key(t.committedURL) == top { t.pageLocation.revoke(onTop: top) }
             for t in wc.tabs where t.liveWebView != nil && MediaSite.key(t.committedURL) == top {
                 guard let wv = t.liveWebView, let url = t.committedURL else { continue }
                 let generation = t.pageGeneration

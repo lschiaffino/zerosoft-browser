@@ -594,7 +594,11 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   (allowing the camera doesn't allow the microphone). A refusal holds for the
   tab until you type an address, and a page gets at most 3 questions until
   then (per site). Allow lasts until quit, in memory; private windows start with no grants
-  and keep their own. Frames without a host, and plain http other than this
+  and keep their own. Allow This Time (as in Chrome) lasts while the page is
+  open: it is kept by the tab, not the site, and the next page the tab
+  commits (a reload, a link, Back) has to ask again; Site Info says "allowed
+  while this page is open" and Stop Allowing ends it too. It is disabled
+  along with Allow until the sheet is armed. Frames without a host, and plain http other than this
   Mac (localhost, 127.x, ::1), are refused. Allow stays disabled until the
   browser has been the active app for 0.75 s with no click or key press, so a
   sheet that came up behind another app, or under a page that keeps you
@@ -614,7 +618,8 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   use your location?"). An embedded frame is named with the page it sits on,
   and its answer is its own. Don't Allow is the default and Allow starts
   disabled, as for the camera. Allow lasts until you quit (a private window
-  keeps its own and starts with none). Don't Allow lasts for the tab until
+  keeps its own and starts with none); Allow This Time, for the page on
+  screen only, as for the camera. Don't Allow lasts for the tab until
   you type an address. Location questions share the tab's 3 questions with
   the camera and microphone. A background tab's request waits until the tab
   is in front, as for the camera. Non-secure frames are refused without a
@@ -837,7 +842,7 @@ nc -lk 8794   # in another terminal: accepts and never answers (a load that stay
 python3 -I scripts/serve-test-pages.py Tests/MediaPages 8797   # in another terminal (::1 too, so localhost reaches it: the cross-site frame)
 .build/debug/ZeroBrowser --media-test out.png http://127.0.0.1:8797/index.html   # camera/microphone: sheet, defaults, per device, frame pair, budget, background tab, in-use indicator, Stop Allowing
 python3 -I scripts/serve-test-pages.py Tests/GeoPages 8835   # in another terminal
-.build/debug/ZeroBrowser --geo-test out.png http://127.0.0.1:8835/index.html   # location: the page reaches the question, defaults, refusal until typed, remembered grant, embedded frame, budget, background tab, Stop Allowing
+.build/debug/ZeroBrowser --geo-test out.png http://127.0.0.1:8835/index.html   # location: the page reaches the question, defaults, refusal until typed, Allow This Time (this page only), remembered grant, embedded frame, budget, background tab, Stop Allowing
 python3 -I scripts/serve-test-pages.py Tests/PrivatePages 8791   # in another terminal
 .build/debug/ZeroBrowser --history-file /tmp/h.json --session-file /tmp/s.json --zoom-file /tmp/z.json --private-test out.png http://127.0.0.1:8791/index.html   # private windows: own storage, no history/session/zoom
 .build/debug/ZeroBrowser --sitedata-test out.png http://127.0.0.1:8791/index.html   # same pages (localhost must reach them): clear one site's cookies and data, Clear History's data option, Manage Website Data… (search, Remove, Remove All, Escape); in-memory store only

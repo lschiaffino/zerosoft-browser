@@ -48,9 +48,12 @@ enum SiteInfo {
     /// `siteDataStore`: the window's website data store; when given (and the
     /// page is http(s)), a row says what the site keeps there and offers
     /// `onClearSiteData(siteName)` (the site the confirmation names and clears).
+    /// `mediaThisPage` / `locationThisPage`: Allow This Time grants for the tab's page.
     static func popover(for tab: Tab, httpExceptions: Set<String>, mediaAllowed: Set<MediaDevice> = [],
+                        mediaThisPage: Set<MediaDevice> = [],
                         onStopMedia: @escaping () -> Void = {},
-                        locationAllowed: Bool = false, onStopLocation: @escaping () -> Void = {},
+                        locationAllowed: Bool = false, locationThisPage: Bool = false,
+                        onStopLocation: @escaping () -> Void = {},
                         siteDataStore: WKWebsiteDataStore? = nil,
                         onClearSiteData: @escaping (String) -> Void = { _ in },
                         blocking: Blocking? = nil,
@@ -100,14 +103,13 @@ enum SiteInfo {
         if case .notSecure(true) = state {
             rows.append(ActionButton(title: "Stop Allowing HTTP for This Site") { onRevoke(host) })
         }
-        if !mediaAllowed.isEmpty {
-            let kind = MediaRequestKind(mediaAllowed)
-            let lasts = tab.isPrivate ? "until you close this private window" : "until you quit"
-            let name = kind.label.prefix(1).uppercased() + kind.label.dropFirst()
-            let note = NSTextField(wrappingLabelWithString: "\(name): allowed \(lasts).")
+        if let text = MediaPermissionPolicy.allowedNote(remembered: mediaAllowed, thisPage: mediaThisPage, isPrivate: tab.isPrivate) {
+            let all = mediaAllowed.union(mediaThisPage)
+            let kind = MediaRequestKind(all)
+            let note = NSTextField(wrappingLabelWithString: text)
             note.font = .systemFont(ofSize: 12)
             note.preferredMaxLayoutWidth = 300
-            let icon = NSImageView(image: NSImage(systemSymbolName: mediaAllowed.contains(.camera) ? "video" : "mic",
+            let icon = NSImageView(image: NSImage(systemSymbolName: all.contains(.camera) ? "video" : "mic",
                                                   accessibilityDescription: nil) ?? NSImage())
             icon.contentTintColor = .secondaryLabelColor
             let row = NSStackView(views: [icon, note])
@@ -117,9 +119,8 @@ enum SiteInfo {
                 onStopMedia()
             })
         }
-        if locationAllowed {
-            let lasts = tab.isPrivate ? "until you close this private window" : "until you quit"
-            let note = NSTextField(wrappingLabelWithString: "Location: allowed \(lasts).")
+        if let text = LocationPermissionPolicy.allowedNote(remembered: locationAllowed, thisPage: locationThisPage, isPrivate: tab.isPrivate) {
+            let note = NSTextField(wrappingLabelWithString: text)
             note.font = .systemFont(ofSize: 12)
             note.preferredMaxLayoutWidth = 300
             let icon = NSImageView(image: NSImage(systemSymbolName: "location", accessibilityDescription: nil) ?? NSImage())
