@@ -80,6 +80,23 @@ public enum TabGroups {
         return nil
     }
 
+    /// The group of a tab a page just opened at `at` (a link in a new tab,
+    /// ⌘-click, window.open), as in Chrome and Firefox: at the edge of its
+    /// opener's group (`opener`, an index in the final order) or inside it,
+    /// it joins that group, even at the seam with a neighbouring group
+    /// (never the neighbour's, a Firefox bug). Anywhere else, or with no
+    /// opener group, the usual rule (`groupAfterMove`): it joins a group
+    /// only by landing between two of its tabs.
+    public static func groupForOpened<G: Hashable>(_ groups: [G?], at: Int, opener: Int?) -> G? {
+        guard groups.indices.contains(at) else { return nil }
+        if let opener, opener != at, groups.indices.contains(opener), let own = groups[opener] {
+            let before = at > 0 ? groups[at - 1] : nil
+            let after = at + 1 < groups.count ? groups[at + 1] : nil
+            if before == own || after == own { return own }
+        }
+        return groupAfterMove(groups, at: at, own: nil)
+    }
+
     // MARK: Collapsed groups
 
     /// Which tabs a collapsed group hides: all of its tabs but the one in

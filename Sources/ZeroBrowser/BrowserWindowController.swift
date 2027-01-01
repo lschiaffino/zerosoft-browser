@@ -541,14 +541,23 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     @discardableResult
     func makeTab(selecting: Bool = true, at index: Int? = nil, restoring: Tab.Closed? = nil,
-                 popup: WKWebViewConfiguration? = nil) -> Tab {
+                 popup: WKWebViewConfiguration? = nil, openedFrom: Tab? = nil, passingThrough: Bool = false) -> Tab {
         let tab = Tab(dataStore: dataStore, isPrivate: isPrivate, restoring: restoring, popup: popup, configure: webViewDelegates)
         wire(tab)
         // Never inside the pinned block (a pinned tab: never after it).
         tabs.insert(tab, at: TabPinning.insertionIndex(requested: index, isPinned: tab.isPinned, pinned: tabs.map(\.isPinned)))
         // A reopened tab goes back into its group; any other tab opened
-        // between two tabs of a group (a link from inside it) joins that one.
-        if let group = restoring?.group, !tab.isPinned { returnToGroup(tab, group) } else { joinGroupOnArrival(tab) }
+        // between two tabs of a group joins that one, and one a page opened
+        // (`openedFrom`) joins its opener's group at that group's edge too.
+        // One only passing through on its way to a new window joins none
+        // (it would open a collapsed group for a tab that then leaves).
+        if passingThrough {
+            tab.groupID = nil
+        } else if let group = restoring?.group, !tab.isPinned {
+            returnToGroup(tab, group)
+        } else {
+            joinGroupOnArrival(tab, openedFrom: openedFrom)
+        }
         if selecting { select(tab) }
         return tab
     }

@@ -483,7 +483,15 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   with its name, color and collapsed state (greyed out when the group is
   all its window has, and in a private window). Merge All Windows keeps
   each window's groups. A tab moved on its own (Move Tab to Window, a
-  drag) leaves its group, as in Chrome.
+  drag) leaves its group, as in Chrome. A tab a page opens as a tab (a
+  target=_blank link, ⌘-click, a middle click, Open Link in New Tab,
+  window.open) joins its opener's group when it lands at the group's edge,
+  also from the group's last tab and at the seam with the next group
+  (never the neighbour's), as in Chrome and Firefox. ⌘T, bookmarks and
+  links opened into a new window don't (a bookmark opened behind a tab
+  joins a group only by landing between two of its tabs). A page's
+  pop-up opened without a click from a tab not in front (a site allowed
+  pop-ups) joins a collapsed group without opening it.
 - Many tabs across the top stay readable: a tab never gets narrower than
   80 pt (a pinned one keeps its letter, 36 to 52 pt). Past that the strip
   scrolls sideways, as in Firefox, where Safari and Chrome shrink tabs to
@@ -775,6 +783,8 @@ python3 -I scripts/serve-test-pages.py Tests/PinPages 8806   # in another termin
 .build/debug/ZeroBrowser --reorder-test out.png http://127.0.0.1:8806/other.html   # same server: Move Tab Left/Right and ⌃⇧PageUp/PageDown (greyed out at the edges, no wrapping), drags through the tab's own tracking loop (live move, shown on mouse down, a wobble is a click, Escape puts it back), pinned block kept both ways, restored session keeps the order; Move Tab to New Window: same web view and script state, delegates retargeted (also after sleep), strip/title/session follow, pin and mute kept, greyed out for a lone tab and in private windows; tearing off: 30 pt below the strip still reorders, off-and-back and Escape stay, lifted (dimmed) while away, let go far below opens its own window with the tab under the pointer and fully on screen, a lone tab doesn't tear off; into another window: its strip (not its page) is the drop target, an insertion bar shows the place, the same page lands there in front (script state kept, delegates moved, session follows), a pinned tab joins the pinned block, a window's only tab moves and its window closes, private windows neither send nor take tabs; Move Tab to Window ▸ lists the other normal windows by front tab and count (greyed out in private windows) and moves the live tab there; Merge All Windows pulls every normal window's tabs in (front tab kept, pinned block whole, emptied windows close, private window untouched), greyed out with nothing to merge
 .build/debug/ZeroBrowser --tabscroll-test out.png http://127.0.0.1:8806/other.html   # same server: 30 tabs across the top: none narrower than 80 pt (pinned: its letter, at most 52 pt), the strip scrolls instead of widening the window, New Tab in view, the tab in front scrolled into view (selected, ⌘T, a narrower window), a background tab doesn't scroll it, wheel up/down scrolls it (clamped), a drag near either end scrolls it, few tabs: nothing scrolls; writes -overflow.png
 .build/debug/ZeroBrowser --tabgroups-test out.png http://127.0.0.1:8806/other.html   # same server: Add Tab to New Group (the name sheet: Cancel leaves a dot, Save names it), a new color per group, the chip before the group's tabs and not counted as a tab, Add Tab to Group moves to the group's end, into a group's middle joins it, through one leaves none, Remove from Group, pinning leaves, names cleaned, colors, VoiceOver labels, the session round trip, the column, collapsing (hidden tabs, the count on the chip, ⌃Tab, Move Tab, drops, a close, a background tab and Add Tab to Group opening it, saved), Ungroup, Close Group; writes -strip.png, -vertical.png and -collapsed.png
+python3 -I scripts/serve-test-pages.py Tests/GroupLinkPages 8830   # in another terminal
+.build/debug/ZeroBrowser --grouplinks-test out.png http://127.0.0.1:8830/links.html   # real clicks in a grouped tab: target=_blank and ⌘-clicks join the group (from its last tab, in click order, at the seam with the next group not the neighbour), a pop-up from a tab not in front stays in a collapsed group without opening it, one from the tab in front opens it, a tab on its way to a new window joins none, an ungrouped tab's links stay out, ⌘T from the last group opens outside it; writes -strip.png
 python3 -I scripts/serve-test-pages.py Tests/PrintPages 8799   # in another terminal
 .build/debug/ZeroBrowser --print-dir /tmp/pdf --print-test out.png http://127.0.0.1:8799/index.html   # ⌘P / Export as PDF…: safe name, clean tab/window title, paginated PDF, print CSS, Print backgrounds off/on, no address printed, greyed out when crashed or under a sheet, window.print(): sheet, prints the page, cooldown, cap of 3
 ```

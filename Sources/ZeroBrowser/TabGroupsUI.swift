@@ -24,13 +24,20 @@ extension BrowserWindowController {
         for id in tabGroups.keys where !used.contains(id) && id != draggedTabStartGroup?.group { tabGroups[id] = nil }
     }
 
-    /// A tab just placed in this window: between two tabs of one group, it joins it.
-    /// A collapsed group it joins opens, so the new tab is seen (a link
-    /// from the group's tab in front, a reopened tab).
-    func joinGroupOnArrival(_ tab: Tab) {
+    /// A tab just placed in this window: between two tabs of one group, it
+    /// joins it; a tab a page opened (`openedFrom`, its opener here) also
+    /// joins its opener's group at that group's edge (`TabGroups.groupForOpened`,
+    /// as in Chrome and Firefox). A collapsed group it joins opens, so the
+    /// new tab is seen (a link from the group's tab in front, a reopened tab),
+    /// but not for a tab a page opened from a tab that isn't in front (a
+    /// site allowed pop-ups, a timer): no click, so it stays in the
+    /// collapsed group rather than a page opening it again and again.
+    func joinGroupOnArrival(_ tab: Tab, openedFrom opener: Tab? = nil) {
         guard let i = tabs.firstIndex(where: { $0 === tab }) else { return }
-        tab.groupID = TabGroups.groupAfterMove(tabs.map(\.groupID), at: i, own: nil)
-        if let g = tab.groupID, tabGroups[g]?.collapsed == true { tabGroups[g]?.collapsed = false }
+        let o = opener.flatMap { op in tabs.firstIndex { $0 === op } }
+        tab.groupID = TabGroups.groupForOpened(tabs.map(\.groupID), at: i, opener: o)
+        let unasked = opener != nil && opener !== current
+        if let g = tab.groupID, tabGroups[g]?.collapsed == true, !unasked { tabGroups[g]?.collapsed = false }
     }
 
     /// A tab as Reopen Closed Tab / Window keeps it: with its group, so it comes back into it.

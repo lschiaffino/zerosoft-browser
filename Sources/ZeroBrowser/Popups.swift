@@ -108,7 +108,8 @@ extension BrowserWindowController {
         guard ContentBlocker.shared.isReady else {
             // Web addresses only: data:/javascript: never load as a page from here.
             if let url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
-                let tab = makeTab(selecting: foreground && !toNewWindow, at: index)
+                let tab = makeTab(selecting: foreground && !toNewWindow, at: index, openedFrom: toNewWindow ? nil : opener,
+                                  passingThrough: toNewWindow)
                 tab.openedByPage = true
                 tab.openerHost = frameHost
                 if opener.isMuted { tab.setMuted(true) } // a page can't escape its mute through a new window
@@ -117,7 +118,9 @@ extension BrowserWindowController {
             }
             return nil
         }
-        let tab = makeTab(selecting: foreground && !toNewWindow, at: index, popup: configuration)
+        // Opened as a tab from a grouped tab: it joins that group (Chrome, Firefox).
+        let tab = makeTab(selecting: foreground && !toNewWindow, at: index, popup: configuration,
+                          openedFrom: toNewWindow ? nil : opener, passingThrough: toNewWindow)
         if !toNewWindow, navigationAction.navigationType == .linkActivated || pinnedLink { opener.lastLinkTab = tab }
         tab.openedByPage = true
         tab.opener = opener
