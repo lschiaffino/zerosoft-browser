@@ -52,6 +52,11 @@ final class SiteExceptionStore {
         set { value.media = newValue }
     }
 
+    var location: LocationConsent {
+        get { value.location }
+        set { value.location = newValue }
+    }
+
     var blocking: BlockingExceptions {
         get { value.blocking }
         set { value.blocking = newValue }

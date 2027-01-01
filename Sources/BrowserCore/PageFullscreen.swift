@@ -61,7 +61,7 @@ public enum PageFullscreen {
     /// full screen ends first, as Firefox does for permission prompts and
     /// file dialogs.
     public enum Question: String, CaseIterable, Sendable {
-        case dialog, cameraOrMicrophone, fileChooser, print, download
+        case dialog, cameraOrMicrophone, location, fileChooser, print, download
     }
 
     /// How a question from a full-screen page waits for full screen to end:
@@ -74,7 +74,7 @@ public enum PageFullscreen {
     public static func wait(for question: Question) -> Wait {
         switch question {
         case .dialog, .print: return .offScreen
-        case .cameraOrMicrophone, .fileChooser, .download: return .backInWindow
+        case .cameraOrMicrophone, .location, .fileChooser, .download: return .backInWindow
         }
     }
 
