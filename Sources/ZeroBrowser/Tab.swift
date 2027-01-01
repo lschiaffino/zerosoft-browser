@@ -510,22 +510,19 @@ final class Tab: NSObject {
     /// Whether a form re-send may ask (`FormResubmissionGate`).
     var resubmitGate = FormResubmissionGate()
     /// Set by our own Reload/Back/Forward commands, used up by the next
-    /// main-frame policy decision: a re-send it triggers is the user's.
-    var userResend: UserResend?
-    struct UserResend {
-        enum Kind { case reload, history }
-        let kind: Kind
-        let at = ProcessInfo.processInfo.systemUptime
-        /// Only for the kind of navigation the command starts, and only
-        /// shortly after it: a Back that never reached the policy (same-
-        /// document entry) can't vouch for a page's later history.back().
-        func matches(_ type: WKNavigationType) -> Bool {
-            guard ProcessInfo.processInfo.systemUptime - at < 2 else { return false }
-            switch kind {
-            case .reload: return type == .reload || type == .formResubmitted
-            case .history: return type == .backForward || type == .formResubmitted
-            }
-        }
+    /// main-frame policy decision: a re-send it triggers is the user's
+    /// (`UserNavigationMark`: Back/Forward only for the entry they go to).
+    var userResend: UserNavigationMark?
+
+    /// The mark for our Reload command.
+    static func reloadMark() -> UserNavigationMark {
+        UserNavigationMark(kind: .reload, at: ProcessInfo.processInfo.systemUptime)
+    }
+
+    /// The mark for our Back/Forward to `item`; nil when there is none.
+    static func historyMark(to item: WKBackForwardListItem?) -> UserNavigationMark? {
+        guard let item else { return nil }
+        return UserNavigationMark(kind: .history, at: ProcessInfo.processInfo.systemUptime, target: item.url)
     }
     /// The user said "Send": the decision being re-run lets the form go.
     var resubmitApproved = false

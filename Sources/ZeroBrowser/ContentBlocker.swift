@@ -464,7 +464,7 @@ extension BrowserWindowController {
         if tab === current, tab.crashNotice != nil || tab.unresponsive.isUnresponsive { reload(nil); return }
         guard let wv = tab.liveWebView else { return }
         tab.flushSuppressedDialogs()
-        tab.userResend = .init(kind: .reload)
+        tab.userResend = Tab.reloadMark()
         wv.reload()
     }
 }
