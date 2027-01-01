@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2027-01-01 | File ▸ Share… and the share button (one more toolbar button; a URL clean per toolbar sync, nothing on the page-load path). Against #124: +0.4 / −0.3 MB, startup −15 ms (within the spread), so flat | 94.6 | 218.0 | — | 268 | 496 |
 | 2027-01-01 | File ▸ Save As… (⌘S), Web Archive or Page Source (one menu item; the page is read only when ⌘S is pressed; nothing on the page-load path). Against #123: +0.7 / −0.4 MB, startup +11 ms (within the run-to-run spread), so flat | 94.2 | 218.3 | — | 283 | 512 |
 | 2027-01-01 | Allow This Time for camera, microphone and location (two empty sets per tab, reset per commit; one more set lookup per permission request; nothing on the page-load path). Against #122: −0.1 / −1.8 MB, startup +2 ms, so flat | 93.5 | 218.7 | — | 272 | 497 |
 | 2027-01-01 | Back/Forward's user mark names its entry (one URL kept per Back/Forward press, one string compare in the next policy decision). Measured after the e2e suites; against #121 −0.8 / +2.7 MB, startup −8 ms, so flat | 93.6 | 220.5 | — | 270 | 535 |

@@ -61,6 +61,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// Star at the end of the address bar: filled when this page is bookmarked (⌘D).
     let bookmarkButton = BrowserWindowController.iconButton("star", "Bookmark This Page (⌘D)")
     private var bookmarkPopover: BookmarkPopover?
+    /// Share (File ▸ Share…) by the star, on web pages (PageSharing.swift).
+    let shareButton = BrowserWindowController.iconButton("square.and.arrow.up", "Share")
+    /// Test aid (--share-test): the items File ▸ Share… hands the picker; true keeps the picker from showing.
+    var sharePickerForTest: (([Any]) -> Bool)?
+    /// Where the share menu opens when the button isn't in the toolbar.
+    var addressBarForShare: NSView { addressField }
     /// Reader (⇧⌘R) in the address bar, only on pages that read like an article.
     let readerButton = BrowserWindowController.iconButton("doc.plaintext", "Show Reader (⇧⌘R)")
     /// "Aa": Reader's theme and font, shown while Reader is up.
@@ -322,6 +328,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         popupButton.isHidden = true
         bookmarkButton.target = self; bookmarkButton.action = #selector(bookmarkPage(_:))
         bookmarkButton.isHidden = true
+        shareButton.target = self; shareButton.action = #selector(sharePage(_:))
+        shareButton.isHidden = true
         readerButton.target = self; readerButton.action = #selector(toggleReader(_:))
         readerButton.isHidden = true
         readerStyleButton.target = self; readerStyleButton.action = #selector(showReaderAppearanceMenu(_:))
@@ -427,7 +435,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         tabRow.menu = tabLayoutMenu()
         self.tabRow = tabRow
 
-        let toolbar = NSStackView(views: [backButton, forwardButton, reloadButton, securityButton, addressField, captureButton, audioButton, readerStyleButton, readerButton, zoomButton, bookmarkButton, popupButton, shieldLabel, downloadsButton, agentButton])
+        let toolbar = NSStackView(views: [backButton, forwardButton, reloadButton, securityButton, addressField, captureButton, audioButton, readerStyleButton, readerButton, zoomButton, bookmarkButton, shareButton, popupButton, shieldLabel, downloadsButton, agentButton])
         toolbar.orientation = .horizontal
         toolbar.spacing = 8
         toolbar.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
@@ -984,6 +992,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         SiteInfo.configure(securityButton, for: SiteInfo.security(of: tab, httpExceptions: exceptions.https.exceptions))
         syncPopupButton()
         syncBookmarkButton()
+        syncShareButton()
         syncZoomButton()
         syncCaptureButton()
         syncAudioButton()
