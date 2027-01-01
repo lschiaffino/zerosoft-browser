@@ -320,10 +320,54 @@ final class GeoTest {
                 let title = controller.locationAlertForTest?.messageText ?? ""
                 check(title.contains("[::1]:\(port)"), "there the site may ask again (got \(title.isEmpty ? "no question" : title))")
                 controller.dismissPageDialog()
-                after(0.5) { [self] in finish() }
+                after(0.5) { [self] in spendThenPopstate(MediaTabState.maxQuestionsPerPage - 1) }
             }
         }
         js("const a = document.createElement('a'); a.href = 'http://[::1]:\(port)\(page.path)'; document.body.append(a); a.click(); 'ok'") { _ in }
+    }
+
+    /// Page-world script with no user gesture (evaluateJavaScript would hand the page one).
+    private func pageScript(_ code: String, _ then: @escaping () -> Void = {}) {
+        let sel = NSSelectorFromString("_evaluateJavaScriptWithoutUserGesture:completionHandler:")
+        guard let w = wv, w.responds(to: sel) else { check(false, "no-gesture script SPI"); return finish() }
+        typealias Eval = @convention(c) (AnyObject, Selector, NSString, @escaping @convention(block) (Any?, Error?) -> Void) -> Void
+        unsafeBitCast(w.method(for: sel), to: Eval.self)(w, sel, code as NSString) { _, _ in then() }
+    }
+
+    /// The user's Back vouches only for the entry it goes to: Back onto a
+    /// pushState entry never reaches the policy decision, and the page's
+    /// popstate handler sending the tab further back (to another site)
+    /// doesn't borrow it. The user's own Forward then does refill.
+    private func spendThenPopstate(_ left: Int) {
+        guard left == 0 else {
+            return ask(host: "::1") { [self] _ in
+                controller.dismissPageDialog()
+                after(0.5) { [self] in spendThenPopstate(left - 1) }
+            }
+        }
+        ask(host: "::1") { [self] d in
+            check(d == "deny:tooManyQuestions", "budget spent on the third site too (got \(d))")
+            pageScript("history.pushState({}, '', '#trap'); addEventListener('popstate', () => history.go(-1)); 1") { [self] in
+                waitLoad { [self] in
+                    check(controller.current?.committedURL?.host == "localhost",
+                          "the page's popstate handler took the user's Back on to another site (at \(controller.current?.committedURL?.host ?? "nil"))")
+                    ask(host: "localhost") { [self] d in
+                        check(d == "deny:tooManyQuestions" && controller.locationAlertForTest == nil,
+                              "and gets no fresh questions there: the Back was for the pushState entry (got \(d))")
+                        waitLoad { [self] in
+                            check(controller.current?.committedURL?.host == "::1", "the user's own Forward goes to the third site")
+                            ask(host: "::1") { [self] _ in
+                                check(controller.locationAlertForTest != nil, "and refills the budget there")
+                                controller.dismissPageDialog()
+                                after(0.5) { [self] in finish() }
+                            }
+                        }
+                        controller.goForward(nil)
+                    }
+                }
+                after(0.3) { [self] in controller.goBack(nil) }
+            }
+        }
     }
 
     private func waitFor(_ cond: @escaping () -> Bool, tries: Int = 50, _ then: @escaping (Bool) -> Void) {

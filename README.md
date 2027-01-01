@@ -603,7 +603,9 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   you went there (a real click or key press, an address typed, Back or
   Forward), not when the page sent the tab on by itself (script, meta
   refresh, a script's link click), so a chain of throwaway sites gets 3 in
-  all. Chrome's dismissal embargo is per origin, so fresh origins get fresh
+  all. Back or Forward counts only for the entry it went to: a page's
+  `popstate` handler that sends your Back on to another site doesn't get
+  a refill. Chrome's dismissal embargo is per origin, so fresh origins get fresh
   prompts there. macOS asks too: until the browser ships as a signed .app
   with a bundle id, macOS files that answer under whatever launched it (e.g.
   Terminal) or this exact build.

@@ -1254,13 +1254,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     @objc func goBack(_ sender: Any?) {
         guard let tab = current else { return }
         tab.flushSuppressedDialogs()
-        tab.userResend = tab.webView.canGoBack ? .init(kind: .history) : nil
+        tab.userResend = Tab.historyMark(to: tab.webView.backForwardList.backItem)
         tab.webView.goBack()
     }
     @objc func goForward(_ sender: Any?) {
         guard let tab = current else { return }
         tab.flushSuppressedDialogs()
-        tab.userResend = tab.webView.canGoForward ? .init(kind: .history) : nil
+        tab.userResend = Tab.historyMark(to: tab.webView.backForwardList.forwardItem)
         tab.webView.goForward()
     }
     @objc func reload(_ sender: Any?) {
@@ -1285,7 +1285,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             wv.stopLoading()
         } else {
             // A form result asks before its form goes again (decidePolicyFor).
-            tab.userResend = .init(kind: .reload)
+            tab.userResend = Tab.reloadMark()
             wv.reload()
         }
     }
@@ -1297,7 +1297,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         guard let tab = current else { return }
         if tab.crashNotice != nil || tab.unresponsive.isUnresponsive { reload(sender); return }
         tab.flushSuppressedDialogs()
-        tab.userResend = .init(kind: .reload)
+        tab.userResend = Tab.reloadMark()
         tab.webView.reloadFromOrigin()
     }
 
@@ -1917,7 +1917,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                 }
                 return
             }
-            let userResend = tab.userResend?.matches(navigationAction.navigationType) ?? false
+            let userResend = tab.userResend?.matches(Self.resubmissionKind(navigationAction.navigationType),
+                                                    now: ProcessInfo.processInfo.systemUptime) ?? false
+            // Our Back/Forward, to the very entry it went to (not where a page's popstate handler sent it on).
+            let userHistoryToEntry = userResend && tab.userResend?.isFor(request.url) == true
             tab.userResend = nil
             // Sending a form again (reload, back/forward to a POST result)
             // waits for the user's "Send"; then this decision runs again.
@@ -1962,7 +1965,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                 && (navigationAction.value(forKey: "_isRedirect") as? Bool) == true
             let byUser = typedRequest || reissued || tab.nextNavigationByUser
                 || (serverRedirect && tab.visitNavigation?.byUser == true)
-                || (userResend && navigationAction.navigationType == .backForward)
+                || (userHistoryToEntry && navigationAction.navigationType == .backForward)
                 || (PopupBlocker.hasGestureFlag && PopupBlocker.isUserInitiated(navigationAction))
             tab.nextNavigationByUser = false
             tab.navigationInitiator = (source == nil || source!.isMainFrame) ? nil : source!.securityOrigin.host
