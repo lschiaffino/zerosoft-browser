@@ -584,13 +584,21 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// Takes a live tab from another window (see `detach`), at `index`
     /// (the end by default). Selected by the mover once the window is on
     /// screen (a queued sheet or the hang probe needs a visible window).
-    private func adopt(_ tab: Tab, at index: Int? = nil) {
+    /// `group`: the group it comes in (Move Group to New Window, Merge All
+    /// Windows), made here if it isn't yet.
+    private func adopt(_ tab: Tab, at index: Int? = nil, group: Tab.ClosedGroup? = nil) {
         tab.retarget(webViewDelegates)
         wire(tab)
         tabs.insert(tab, at: min(max(index ?? tabs.count, 0), tabs.count))
-        // Its group stays in the window it left; here it joins one only by landing inside it.
-        tab.groupID = nil
-        joinGroupOnArrival(tab)
+        if let group, !tab.isPinned {
+            tab.groupID = group.id
+            if tabGroups[group.id] == nil { tabGroups[group.id] = group.info }
+        } else {
+            // A tab moved alone leaves its group in the window it left (as in
+            // Chrome); here it joins one only by landing inside it.
+            tab.groupID = nil
+            joinGroupOnArrival(tab)
+        }
         // While it moved it was in no window: every speaker recounts it.
         Tab.postAudioChanged()
     }
@@ -644,13 +652,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// All Windows: it goes in behind the tab in front). Moving a window's
     /// only tab closes the emptied window, as in Chrome.
     @discardableResult
-    func move(_ tab: Tab, to other: BrowserWindowController, at index: Int? = nil, select: Bool = true) -> Bool {
+    func move(_ tab: Tab, to other: BrowserWindowController, at index: Int? = nil, select: Bool = true,
+              group: Tab.ClosedGroup? = nil) -> Bool {
         guard canMove(tab, to: other) else { NSSound.beep(); return false }
         let wasOnly = tabs.count == 1
         guard detach(tab, leavingEmpty: wasOnly) else { NSSound.beep(); return false }
         let at = TabReorder.insertionIndex(proposed: index ?? other.tabs.count, pinned: other.tabs.map(\.isPinned),
                                            isPinned: tab.isPinned)
-        other.adopt(tab, at: at)
+        other.adopt(tab, at: at, group: group)
         if select {
             if other.window?.isMiniaturized == true { other.window?.deminiaturize(nil) }
             other.window?.makeKeyAndOrderFront(nil)
@@ -675,7 +684,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// `tornOffAt`: a tab dragged off the strip and let go at this screen
     /// point; the new window opens there with its strip under the pointer.
     @discardableResult
-    func moveToNewWindow(_ tab: Tab, tornOffAt pointer: NSPoint? = nil) -> BrowserWindowController? {
+    /// `select: false`: the caller selects a tab there itself, once it has
+    /// moved the rest (Move Group to New Window: a sheet the selected tab
+    /// brings up would stop the other moves).
+    func moveToNewWindow(_ tab: Tab, tornOffAt pointer: NSPoint? = nil, select: Bool = true) -> BrowserWindowController? {
         // The app keeps every window: without it the moved tab would be lost.
         guard let app = NSApp.delegate as? AppDelegate, canMoveToNewWindow(tab) else { NSSound.beep(); return nil }
         // Measured before the tab leaves (where the first tab sits in this window).
@@ -702,8 +714,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             }
         }
         app.show(wc)
-        wc.select(tab)
+        if select { wc.select(tab) }
         return wc
+    }
+
+    /// Carries a tab's group into a window it is about to join (see `adopt`).
+    func takeGroup(_ tab: Tab, _ group: Tab.ClosedGroup) {
+        guard !tab.isPinned, tabs.contains(where: { $0 === tab }) else { return }
+        tab.groupID = group.id
+        if tabGroups[group.id] == nil { tabGroups[group.id] = group.info }
     }
 
     /// Pins a tab (to the end of the pinned block) or unpins it (to the

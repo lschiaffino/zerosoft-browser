@@ -414,10 +414,53 @@ final class TabGroupsTest {
                       && back.tabGroups.first?.value.name == "Only" && back.current.map(n) == 11,
                       "Close Group closed its window: it reopens with the whole group in order, the front tab in front (\(back.tabs.map(n)), was \(was))")
                 groupWindow = back
-                finish()
+                moving()
             }
         }
     }
+    /// Move Group to New Window (live tabs, in order, name, color and
+    /// collapsed state), greyed out for a group that is all its window
+    /// has; then Merge All Windows brings it back as a group.
+    private func moving() {
+        guard let g = controller.tabs.first(where: { $0.groupID != nil })?.groupID, let info = controller.tabGroups[g] else {
+            check(false, "a group to move"); return finish()
+        }
+        let members = controller.tabs.filter { $0.groupID == g }
+        guard members.count >= 2 else { check(false, "a group of two to move"); return finish() }
+        controller.select(members[1])
+        let count = controller.tabs.count, moved = members.map(n)
+        let pages = members.map { $0.liveWebView.map(ObjectIdentifier.init) }
+        let menuItem = item(controller.groupMenu(for: g), "Move Group to New Window")
+        check(menuItem?.isEnabled == true, "the chip's menu has Move Group to New Window")
+        guard let wc = controller.moveGroupToNewWindow(g) else { check(false, "Move Group to New Window opens a window"); return finish() }
+        let ids = Set(wc.tabs.compactMap(\.groupID))
+        let there = ids.first.flatMap { wc.tabGroups[$0] }
+        check(wc.tabs.map(n) == moved && ids.count == 1 && wc.tabs.allSatisfy { $0.groupID != nil }
+              && there?.name == info.name && there?.color == info.color && there?.collapsed == info.collapsed,
+              "the group's tabs move in order, with its name, color and collapsed state (\(wc.tabs.map(n)))")
+        check(pages[1] != nil && wc.tabs.map { $0.liveWebView.map(ObjectIdentifier.init) } == pages,
+              "their pages keep running (the same web views, the front one live)")
+        check(controller.tabs.count == count - members.count && controller.tabGroups[g] == nil
+              && controller.current.map { t in !members.contains { $0 === t } } == true && wc.current === members[1],
+              "the group left this window; a tab outside it is in front here, its front tab there (\(order))")
+        check(ids.first.map { wc.groupMenu(for: $0) }.flatMap { item($0, "Move Group to New Window") }?.isEnabled == false,
+              "greyed out when the group is all its window has")
+        let wcOrder = wc.tabs.map(n), before = order
+        after(0.5) { [self] in
+            SelfTest.writeWindowPNG(of: wc, to: URL(fileURLWithPath: output.deletingPathExtension().path + "-moved.png")) { [self] _ in
+                controller.mergeAllWindows(nil)
+                after(0.5) { [self] in
+                    let merged = controller.tabs.filter { t in moved.contains(n(t)) }
+                    let mids = Set(merged.compactMap(\.groupID))
+                    check(order == before + wcOrder && mids.count == 1 && merged.allSatisfy { $0.groupID != nil }
+                          && mids.first.flatMap { controller.tabGroups[$0] }?.name == info.name,
+                          "Merge All Windows brings the group back whole, in order, still a group (\(order))")
+                    finish()
+                }
+            }
+        }
+    }
+
     /// Kept until exit (these windows are never shown).
     private var reopenedWindow: BrowserWindowController?
     private var groupWindow: BrowserWindowController?

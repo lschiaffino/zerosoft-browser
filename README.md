@@ -476,8 +476,12 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   if it's gone, never splitting another group. After Close Group, one ⇧⌘T
   brings the whole group back, as in Chrome, and the order stays strictly
   last closed first. Reopen Closed Window brings back the window's
-  groups, collapsed ones too. Not yet: keeping groups when a tab moves to
-  another window.
+  groups, collapsed ones too. The chip's menu has Move Group to New
+  Window (as in Chrome and Firefox): the group's tabs move live, in order,
+  with its name, color and collapsed state (greyed out when the group is
+  all its window has, and in a private window). Merge All Windows keeps
+  each window's groups. A tab moved on its own (Move Tab to Window, a
+  drag) leaves its group, as in Chrome.
 - Many tabs across the top stay readable: a tab never gets narrower than
   80 pt (a pinned one keeps its letter, 36 to 52 pt). Past that the strip
   scrolls sideways, as in Firefox, where Safari and Chrome shrink tabs to
