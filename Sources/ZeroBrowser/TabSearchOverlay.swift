@@ -569,7 +569,7 @@ final class TabSearchOverlay: NSVisualEffectView, NSSearchFieldDelegate, NSTable
         case .closedWindow(let w, let c):
             let n = w.tabs.count
             return Self.twoLine(PageTitle.clean(c.title) ?? c.url?.host ?? "Untitled",
-                                [TabSearch.shownHost(c.url), "Closed window, \(n) \(n == 1 ? "tab" : "tabs")"]
+                                [TabSearch.shownHost(c.url), Self.groupDetail(c.group?.info), "Closed window, \(n) \(n == 1 ? "tab" : "tabs")"]
                                     .filter { !$0.isEmpty }.joined(separator: " · "),
                                 symbol: "macwindow.on.rectangle")
         }
@@ -577,10 +577,9 @@ final class TabSearchOverlay: NSVisualEffectView, NSSearchFieldDelegate, NSTable
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { TabSearchRowView() }
 
-    /// A tab group as the search matches it ("Work", "Blue group"), "" for none.
-    static func groupName(_ info: SessionSnapshot.GroupEntry?) -> String {
-        info.map(BrowserWindowController.groupTitle) ?? ""
-    }
+    /// A tab group as the search matches it, the way its rows say it
+    /// ("Group Work", "Blue group"), "" for none.
+    static func groupName(_ info: SessionSnapshot.GroupEntry?) -> String { groupDetail(info) }
 
     /// A row's note for its group. `collapsedShown`: an open tab says its
     /// group is collapsed (a closed tab's group reopens open anyway).

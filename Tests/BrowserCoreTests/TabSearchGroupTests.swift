@@ -23,10 +23,26 @@ import Testing
     }
 
     @Test func anUnnamedGroupIsFoundByItsColor() {
-        let items = [item(1, "Budget", group: "Blue group"), item(2, "Recipes")]
+        let items = [item(1, "Budget", group: "Blue group"), item(2, "Recipes"), item(3, "Plan", group: "Group Work", ago: 5)]
         #expect(TabSearch.rank(items, query: "blue").map(\.id) == [1])
+        #expect(TabSearch.rank(items, query: "group").map(\.id) == [3, 1], "\"group\" finds what every grouped row says (a start ranks first)")
         #expect(TabSearch.score(words: ["cafe"], title: "x", address: "", group: "Café") == 3, "folded like titles (a start: 3)")
         #expect(TabSearch.score(words: ["x"], title: "y", address: "", group: "") == nil, "no group: nothing to match")
+    }
+
+    /// Every tab in a group with a long, matching name: a keystroke stays fast.
+    @Test func fastWithGroupsOnEveryTab() {
+        let long = String(repeating: "work é ", count: 200) // capped at 300 characters
+        let items = (0..<1_000).map { i in
+            I(id: i, title: "Page \(i) about things", url: URL(string: "https://example.com/\(i)"),
+              lastActive: now.addingTimeInterval(-Double(i)), group: i % 2 == 0 ? long : "Group \(i % 40)")
+        }
+        let queries = ["w", "wo", "wor", "work", "work e", "group 1", "zzzz"]
+        let start = Date()
+        for q in queries { _ = TabSearch.rank(items, query: q) }
+        let perKeystroke = Date().timeIntervalSince(start) / Double(queries.count) * 1000
+        print("TabSearch with groups: \(String(format: "%.2f", perKeystroke)) ms per keystroke over 1,000 tabs")
+        #expect(perKeystroke < 25, "per keystroke \(perKeystroke) ms")
     }
 
     @Test func aRowSaysItsGroup() {

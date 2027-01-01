@@ -16,8 +16,8 @@ public enum TabSearch {
         /// (folding every title on every keystroke cost 15 ms at 1,000 tabs).
         let foldedTitle: String
         let foldedAddress: String
-        /// The tab group it is in, as the list names it ("Work", "Blue
-        /// group"), "" for none: a group's name finds its tabs, also the
+        /// The tab group it is in, as the list names it ("Group Work",
+        /// "Blue group"), "" for none: a group's name finds its tabs, also the
         /// ones a collapsed group hides.
         let foldedGroup: String
 
@@ -87,7 +87,7 @@ public enum TabSearch {
     }
 
     /// Score of a tab for the query words (higher is better), nil if any
-    /// word matches neither its title nor its address. The title counts
+    /// word matches none of its title, address and group. The title counts
     /// double: it is what the user remembers.
     /// `group`: the tab group's name, matched like the address ("work
     /// notes" finds a "Notes" tab in the Work group).
@@ -169,8 +169,10 @@ public enum TabSearch {
     }
 
     /// A row's note for its tab group: "Group Work", or "Blue group" for
-    /// one without a name; "Work, collapsed" when its tabs are hidden (the
-    /// row still finds and opens it). "" for no group.
+    /// one without a name; "Group Work, collapsed" when its tabs are
+    /// hidden (the row still finds and opens it). "" for no group. Without
+    /// `collapsed`, also the text a tab's group is matched on, so the
+    /// search finds what the row says.
     public static func groupDetail(name: String, color: String, collapsed: Bool = false) -> String {
         guard !color.isEmpty || !name.isEmpty else { return "" }
         let base = name.isEmpty ? "\(color) group" : "Group \(name)"
