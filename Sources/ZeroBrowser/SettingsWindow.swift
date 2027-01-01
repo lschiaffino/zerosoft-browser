@@ -171,6 +171,7 @@ final class GeneralSettingsPane: NSViewController {
     private(set) var bookmarksBar: NSButton!
     private(set) var printBackgrounds: NSButton!
     private(set) var switchToNewTabs: NSButton!
+    private(set) var webInspector: NSButton!
     private(set) var advancedToggle: NSButton!
     private(set) var advanced: NSView!
     private(set) var sleep: NSPopUpButton!
@@ -180,6 +181,7 @@ final class GeneralSettingsPane: NSViewController {
         bookmarksBar = SettingsLayout.checkbox("Show bookmarks bar", id: "showBookmarksBar", target: self, action: #selector(toggleBar(_:)))
         printBackgrounds = SettingsLayout.checkbox("Print backgrounds", id: "printBackgrounds", target: self, action: #selector(togglePrintBackgrounds(_:)))
         switchToNewTabs = SettingsLayout.checkbox("Switch to new tabs right away", id: "switchToNewTabs", target: self, action: #selector(toggleSwitchToNewTabs(_:)))
+        webInspector = SettingsLayout.checkbox("Allow Web Inspector", id: "allowWebInspector", target: self, action: #selector(toggleWebInspector(_:)))
         sleep = NSPopUpButton(frame: .zero, pullsDown: false)
         sleep.identifier = NSUserInterfaceItemIdentifier("tabSleep")
         sleep.target = self
@@ -193,6 +195,7 @@ final class GeneralSettingsPane: NSViewController {
         advanced = SettingsLayout.grid([
             ("New tabs:", SettingsLayout.stack(switchToNewTabs, note: "For links you ⌘-click or middle-click, and Open in New Tab from a link's or image's menu. Hold ⇧ as you click to get the other way.")),
             ("Tab sleep:", SettingsLayout.stack(sleep, note: "When a background tab sleeps, it frees its memory and reloads when you go back to it. When the Mac runs low on memory, tabs sleep sooner.")),
+            ("Developers:", SettingsLayout.stack(webInspector, note: "With Safari's \u{201C}Show features for web developers\u{201D} on, inspect a page from Safari ▸ Develop ▸ your Mac's name. While on, any Web Inspector on this Mac can read and change the pages you open here. Never in private windows.")),
         ])
         advanced.isHidden = true
         advancedToggle = NSButton(title: "", target: self, action: #selector(toggleAdvanced(_:)))
@@ -216,6 +219,7 @@ final class GeneralSettingsPane: NSViewController {
         bookmarksBar.state = BookmarksBarSetting.isShown ? .on : .off
         printBackgrounds.state = BrowserSettings.printBackgrounds(in: AppSettings.defaults) ? .on : .off
         switchToNewTabs.state = BrowserSettings.switchToNewTabs(in: AppSettings.defaults) ? .on : .off
+        webInspector.state = BrowserSettings.allowsWebInspector(in: AppSettings.defaults) ? .on : .off
         let current = BrowserSettings.sleepMinutes(in: AppSettings.defaults)
         sleep.removeAllItems()
         for m in BrowserSettings.sleepMenu(current: current) {
@@ -240,6 +244,14 @@ final class GeneralSettingsPane: NSViewController {
     /// Read at each click or menu choice: applies to the next new tab.
     @objc func toggleSwitchToNewTabs(_ sender: NSButton) {
         BrowserSettings.setSwitchToNewTabs(sender.state == .on, in: AppSettings.defaults)
+    }
+
+    /// Applies at once to every open tab's page (asleep tabs on waking).
+    @objc func toggleWebInspector(_ sender: NSButton) {
+        BrowserSettings.setAllowsWebInspector(sender.state == .on, in: AppSettings.defaults)
+        for wc in (NSApp.delegate as? AppDelegate)?.windows ?? [] {
+            for tab in wc.tabs { tab.applyInspectable() }
+        }
     }
 
     @objc private func barChanged() { bookmarksBar?.state = BookmarksBarSetting.isShown ? .on : .off }

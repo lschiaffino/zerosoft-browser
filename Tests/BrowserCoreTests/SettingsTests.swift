@@ -127,6 +127,21 @@ private func withSuite(_ body: (UserDefaults) -> Void) {
         #expect(!BrowserSettings.switchToNewTabs(in: d))
     }
 
+    @Test func webInspectorOffUnlessTurnedOnAndNeverPrivate() {
+        let name = "web-inspector-\(UUID().uuidString)"
+        let d = UserDefaults(suiteName: name)!
+        defer { d.removePersistentDomain(forName: name) }
+        #expect(!BrowserSettings.allowsWebInspector(in: d))
+        BrowserSettings.setAllowsWebInspector(true, in: d)
+        #expect(BrowserSettings.allowsWebInspector(in: d))
+        #expect(BrowserSettings.pageIsInspectable(allowed: true, isPrivate: false))
+        #expect(!BrowserSettings.pageIsInspectable(allowed: true, isPrivate: true))
+        #expect(!BrowserSettings.pageIsInspectable(allowed: false, isPrivate: false))
+        #expect(!BrowserSettings.pageIsInspectable(allowed: false, isPrivate: true))
+        BrowserSettings.setAllowsWebInspector(false, in: d)
+        #expect(!BrowserSettings.allowsWebInspector(in: d))
+    }
+
     @Test func readerAppearanceRoundTrips() {
         withSuite { d in
             #expect(BrowserSettings.readerAppearance(in: d) == .default)

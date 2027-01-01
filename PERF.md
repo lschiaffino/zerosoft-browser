@@ -13,6 +13,8 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2027-01-01 | Allow Web Inspector (one defaults read and one `isInspectable` set per web view made; nothing on the load path; off by default) | 94.7 | 219.1 | — | 279 | 562 |
+| 2027-01-01 | Full screen notice comes back at the top edge (a 0.25 s timer only while a page is full screen; none in the bench) | 94.6 | 220.3 | — | 303 | 561 |
 | 2027-01-01 | Full screen video (`isElementFullscreenEnabled` on, one more KVO observation per web view, a notice panel only while a page is full screen; nothing on the load path). The machine was loaded: A/B against main (#113) in the same session: 96.9 / 230.5 MB, 452 ms startup, 876 ms first load. | 96.0 | 221.9 | — | 379 | 773 |
 | 2027-01-01 | Group chip from the keyboard, VoiceOver's count of shown tabs (nothing at launch or per page; one pass over `hiddenTabs()` per announced move). The machine was swapping (single runs read 95–100 MB and 0.3–1.8 s startup). Back-to-back A/B against #112: main 94.5 / 225.4 MB, startup 628 ms; this branch 95.1 / 225.8 MB, 465 ms, so flat | 95.1 | 225.8 | n/a | 465 (5-tab runs: 314) | 935 |
 | 2027-01-01 | New Tab in Group in the chip's menu (nothing at launch or on the load path). The machine was loaded (startup ~400+ ms for both): A/B against #111 in the same session read 95.7 / 223.3 MB, startup 467 ms; this branch 96.0 / 221.9 MB, 427 ms (second of two runs), so flat | 96.0 | 221.9 | n/a | 427 (5-tab runs: 392) | 843 |

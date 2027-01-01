@@ -279,6 +279,7 @@ final class Tab: NSObject {
         let wv = WKWebView(frame: .zero, configuration: config)
         wv.allowsBackForwardNavigationGestures = true
         wv.allowsMagnification = true
+        applyInspectable(to: wv)
         observations = [
             wv.observe(\.title) { [weak self] wv, _ in
                 let t = wv.title
@@ -303,6 +304,13 @@ final class Tab: NSObject {
         if isMuted { PageAudio.setMuted(true, in: wv, pausedByUser: capturePausedByUser) }
         configure(wv)
         return wv
+    }
+
+    /// Settings ▸ Advanced ▸ Allow Web Inspector, for this tab's page.
+    func applyInspectable(to wv: WKWebView? = nil) {
+        guard let wv = wv ?? liveWebView else { return }
+        let on = BrowserSettings.pageIsInspectable(allowed: BrowserSettings.allowsWebInspector(in: AppSettings.defaults), isPrivate: isPrivate)
+        if wv.isInspectable != on { wv.isInspectable = on }
     }
 
     /// The page is full screen, or entering or leaving it (its web view is

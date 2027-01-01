@@ -318,7 +318,42 @@ final class SettingsTest {
         }
     }
 
+    /// Allow Web Inspector: off at first; on, the normal window's pages
+    /// become inspectable at once, the private window's never; off again.
+    private func inspector(_ then: @escaping () -> Void) {
+        let g = settings.general
+        let normal = wc.tabs.compactMap(\.liveWebView), secret = priv.tabs.compactMap(\.liveWebView)
+        check(!normal.isEmpty && !secret.isEmpty, "control: both windows have a live page")
+        check(g.webInspector.state == .off && normal.allSatisfy { !$0.isInspectable } && secret.allSatisfy { !$0.isInspectable },
+              "Allow Web Inspector starts off and no page is inspectable")
+        g.webInspector.performClick(nil)
+        check(BrowserSettings.allowsWebInspector(in: d), "ticking Allow Web Inspector is saved")
+        check(normal.allSatisfy(\.isInspectable), "the open pages of a normal window become inspectable at once")
+        check(secret.allSatisfy { !$0.isInspectable }, "a private window's pages never do")
+        priv.newTab(nil)
+        check(priv.current?.liveWebView?.isInspectable == false, "nor does a new tab in the private window")
+        priv.closeTab(nil)
+        guard let first = wc.current else { check(false, "a tab in the normal window"); return then() }
+        wc.newTab(nil)
+        check(wc.current?.liveWebView?.isInspectable == true, "a new tab's page is inspectable too")
+        // The first tab, now in the background, sleeps and wakes.
+        first.suspend(canSleep: { true }) { [self] slept in
+            check(slept && first.liveWebView == nil, "control: the background tab went to sleep")
+            wc.select(first)
+            check(first.liveWebView?.isInspectable == true, "a tab waking from sleep is inspectable")
+            if let extra = wc.tabs.last, extra !== first { wc.close(extra) }
+            g.webInspector.performClick(nil)
+            check(!BrowserSettings.allowsWebInspector(in: d) && wc.tabs.compactMap(\.liveWebView).allSatisfy { !$0.isInspectable },
+                  "unticking it turns inspection off for the open pages")
+            after(0.5, then)
+        }
+    }
+
     private func https(_ p: PrivacySettingsPane) {
+        inspector { [self] in httpsChecks(p) }
+    }
+
+    private func httpsChecks(_ p: PrivacySettingsPane) {
         let http = URL(string: "http://plain-\(UUID().uuidString.prefix(8).lowercased()).example/")!
         check(wc.exceptions.https.enabled && priv.exceptions.https.enabled, "HTTPS-Only on in both windows")
         p.httpsOnly.performClick(nil)
