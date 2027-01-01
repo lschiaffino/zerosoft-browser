@@ -117,7 +117,7 @@ final class KeyTest {
     private func tabMenu() {
         let buttons = controller.tabButtons
         let menu = (buttons[1] as? TabButton)?.menu(for: NSEvent())
-        check(titles(menu) == ["Reload Tab", "Duplicate Tab", "Mute Tab", "Pin Tab", "Move Tab to New Window", "Move Tab to Window", "Close Tab", "Close Other Tabs", "Close Tabs to the Right"],
+        check(titles(menu) == ["Reload Tab", "Duplicate Tab", "Mute Tab", "Pin Tab", "Add Tab to New Group", "Move Tab to New Window", "Move Tab to Window", "Close Tab", "Close Other Tabs", "Close Tabs to the Right"],
               "a tab's right-click menu: \(titles(menu))")
         let last = (buttons.last as? TabButton)?.menu(for: NSEvent())
         check(last?.items.first { $0.title == "Close Tabs to the Right" }?.isEnabled == false, "Close Tabs to the Right is greyed out on the last tab")
@@ -246,14 +246,21 @@ final class KeyTest {
         check(fs.filter { !$0.isHidden }.count == 1 && fs.contains { $0.keyEquivalent == "f" && mods($0) == [.command, .control] },
               "View has one Enter Full Screen and ⌃⌘F reaches it (\(fs.map { "\($0.keyEquivalent) \($0.keyEquivalentModifierMask.rawValue) hidden=\($0.isHidden)" }))")
         // No shortcut on two items: (key with implied shift, modifiers).
-        var seen: [String: String] = [:]
+        var seen: [String: NSMenuItem] = [:]
         var dupes: [String] = []
+        // AppKit can add its own item twice (Start Dictation…): that twin, the
+        // same AppKit action on the same key, isn't a clash. Any other pair is.
+        let appKitOwn: Set<String> = ["startDictation:", "orderFrontCharacterPalette:"]
+        let action: (NSMenuItem) -> String = { $0.action.map(NSStringFromSelector) ?? "" }
         for item in all where !item.keyEquivalent.isEmpty {
             let k = item.keyEquivalent
             var mods = item.keyEquivalentModifierMask.intersection([.command, .option, .control, .shift])
             if k != k.lowercased() || "{}".contains(k) { mods.insert(.shift) }
             let id = "\(k.lowercased())/\(mods.rawValue)"
-            if let other = seen[id] { dupes.append("\(other) = \(item.title)") } else { seen[id] = item.title }
+            if let other = seen[id] {
+                let twin = action(other) == action(item) && appKitOwn.contains(action(item))
+                if !twin { dupes.append("\(other.title) = \(item.title)") }
+            } else { seen[id] = item }
         }
         check(dupes.isEmpty, "no shortcut on two menu items \(dupes)")
         let stop = all.first { $0.action == #selector(BrowserWindowController.stopLoading(_:)) }
