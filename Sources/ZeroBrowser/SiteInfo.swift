@@ -50,6 +50,7 @@ enum SiteInfo {
     /// `onClearSiteData(siteName)` (the site the confirmation names and clears).
     static func popover(for tab: Tab, httpExceptions: Set<String>, mediaAllowed: Set<MediaDevice> = [],
                         onStopMedia: @escaping () -> Void = {},
+                        locationAllowed: Bool = false, onStopLocation: @escaping () -> Void = {},
                         siteDataStore: WKWebsiteDataStore? = nil,
                         onClearSiteData: @escaping (String) -> Void = { _ in },
                         blocking: Blocking? = nil,
@@ -115,6 +116,19 @@ enum SiteInfo {
             rows.append(ActionButton(title: "Stop Allowing \(kind.label.contains("and") ? "Camera and Microphone" : kind.label == "camera" ? "Camera" : "Microphone")") {
                 onStopMedia()
             })
+        }
+        if locationAllowed {
+            let lasts = tab.isPrivate ? "until you close this private window" : "until you quit"
+            let note = NSTextField(wrappingLabelWithString: "Location: allowed \(lasts).")
+            note.font = .systemFont(ofSize: 12)
+            note.preferredMaxLayoutWidth = 300
+            let icon = NSImageView(image: NSImage(systemSymbolName: "location", accessibilityDescription: nil) ?? NSImage())
+            icon.contentTintColor = .secondaryLabelColor
+            let row = NSStackView(views: [icon, note])
+            row.spacing = 6
+            rows.append(row)
+            // WebKit keeps a page's grant while it lives: the site's pages reload.
+            rows.append(ActionButton(title: "Stop Allowing Location") { onStopLocation() })
         }
 
         if let blocking {

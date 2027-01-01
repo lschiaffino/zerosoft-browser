@@ -3,7 +3,8 @@
 <!--
   Embedded in the executable's __TEXT,__info_plist section (see Package.swift).
   WebKit only exposes navigator.mediaDevices (getUserMedia: video calls) to apps
-  that declare why they use the camera and microphone. No CFBundleIdentifier on
+  that declare why they use the camera and microphone; Location Services
+  needs the location strings before macOS asks (only after a site is allowed). No CFBundleIdentifier on
   purpose: UserDefaults keeps the "ZeroBrowser" domain that `defaults write
   ZeroBrowser ...` uses.
 -->
@@ -13,6 +14,10 @@
 	<string>ZeroBrowser</string>
 	<key>NSCameraUsageDescription</key>
 	<string>A website you allow can use the camera, for example for a video call. The browser asks you first for each site.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>A website you allow can use your location, for example a map. The browser asks you first for each site.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>A website you allow can use your location, for example a map. The browser asks you first for each site.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>A website you allow can use the microphone, for example for a call. The browser asks you first for each site.</string>
 </dict>

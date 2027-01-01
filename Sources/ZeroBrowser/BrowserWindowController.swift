@@ -1102,6 +1102,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         let popover = SiteInfo.popover(for: tab, httpExceptions: exceptions.https.exceptions,
                                        mediaAllowed: top.isEmpty ? [] : exceptions.media.allowedDevices(onTop: top),
                                        onStopMedia: { [weak self] in self?.stopAllowingMedia(onTop: top) },
+                                       locationAllowed: exceptions.location.isAllowed(onTop: top),
+                                       onStopLocation: { [weak self] in self?.stopAllowingLocation(onTop: top) },
                                        siteDataStore: dataStore,
                                        onClearSiteData: { [weak self] name in self?.confirmClearSiteData(siteName: name) },
                                        blocking: blockingInfo(for: tab),
@@ -2149,6 +2151,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             tab.resubmitGate.userNavigated()
             tab.printGate.userNavigated()
             tab.media.userNavigated()
+            tab.location.userNavigated()
             tab.crashRecovery.reset()
             tab.typedLoad = nil
         }
@@ -2510,6 +2513,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     /// Test aid (--form-test): the re-send question on screen, if any.
     private(set) var resubmitAlertForTest: NSAlert?
+    /// Test aid: the location question on screen (`Geolocation.swift`).
+    var locationAlertForTest: NSAlert?
 
     /// Set by the app delegate to release this controller once it closes.
     var onClose: ((BrowserWindowController) -> Void)?

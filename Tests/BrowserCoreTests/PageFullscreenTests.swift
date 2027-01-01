@@ -94,7 +94,8 @@ import Testing
         #expect(PageFullscreen.wait(for: .cameraOrMicrophone) == .backInWindow)
         #expect(PageFullscreen.wait(for: .fileChooser) == .backInWindow)
         #expect(PageFullscreen.wait(for: .download) == .backInWindow)
-        #expect(PageFullscreen.Question.allCases.count == 5)
+        #expect(PageFullscreen.wait(for: .location) == .backInWindow)
+        #expect(PageFullscreen.Question.allCases.count == 6)
     }
 
     @Test func noFullScreenOverAQuestion() {

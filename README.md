@@ -599,6 +599,19 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   counted per site. macOS asks too: until the browser ships as a signed .app
   with a bundle id, macOS files that answer under whatever launched it (e.g.
   Terminal) or this exact build.
+- Location (a map's "use my location"). Before this, WebKit refused every
+  site without asking. Now a sheet on the tab asks ("Allow "maps.example" to
+  use your location?"). An embedded frame is named with the page it sits on,
+  and its answer is its own. Don't Allow is the default and Allow starts
+  disabled, as for the camera. Allow lasts until you quit (a private window
+  keeps its own and starts with none). Don't Allow lasts for the tab until
+  you type an address. Location questions share the tab's 3 questions with
+  the camera and microphone. Background tabs and non-secure frames are
+  refused without a question, and a full-screen page leaves full screen
+  first. The site info popover says "Location: allowed" and offers Stop
+  Allowing Location, which reloads the site's pages (WebKit keeps a page's
+  grant while it lives). macOS asks once too, before the first position is
+  shared.
 - Camera and microphone in use: every tab that captures shows a red camera or
   microphone before its title (grey and slashed when paused), so a background
   tab can't listen unnoticed. The current tab's button next to the address
@@ -812,6 +825,8 @@ nc -lk 8794   # in another terminal: accepts and never answers (a load that stay
 .build/debug/ZeroBrowser --history-file /tmp/h.json --zoom-file /tmp/z.json --zoom-hang-url http://127.0.0.1:8794/ --zoom-test out.png http://127.0.0.1:8793/index.html   # zoom keys, per-site, badge, file, Clear History
 python3 -I scripts/serve-test-pages.py Tests/MediaPages 8797   # in another terminal (::1 too, so localhost reaches it: the cross-site frame)
 .build/debug/ZeroBrowser --media-test out.png http://127.0.0.1:8797/index.html   # camera/microphone: sheet, defaults, per device, frame pair, budget, background tab, in-use indicator, Stop Allowing
+python3 -I scripts/serve-test-pages.py Tests/GeoPages 8835   # in another terminal
+.build/debug/ZeroBrowser --geo-test out.png http://127.0.0.1:8835/index.html   # location: the page reaches the question, defaults, refusal until typed, remembered grant, embedded frame, budget, background tab, Stop Allowing
 python3 -I scripts/serve-test-pages.py Tests/PrivatePages 8791   # in another terminal
 .build/debug/ZeroBrowser --history-file /tmp/h.json --session-file /tmp/s.json --zoom-file /tmp/z.json --private-test out.png http://127.0.0.1:8791/index.html   # private windows: own storage, no history/session/zoom
 .build/debug/ZeroBrowser --sitedata-test out.png http://127.0.0.1:8791/index.html   # same pages (localhost must reach them): clear one site's cookies and data, Clear History's data option, Manage Website Data… (search, Remove, Remove All, Escape); in-memory store only
