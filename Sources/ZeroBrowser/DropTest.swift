@@ -97,7 +97,7 @@ final class DropTest {
     }
 
     func run() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 90) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in
             print("drop-test: FAIL timed out"); self?.failures += 1; self?.finish()
         }
         // Rules first: web loads wait for them.
@@ -342,7 +342,50 @@ final class DropTest {
                       && controller.tabs.firstIndex { $0 === tab2 } == 3, "a link dropped in the column opens a new tab at the bar")
                 waitTitle("Form page") { [self] in
                     VerticalTabsSetting.isOn = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in shoot() }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in severalFiles() }
+                }
+            }
+        }
+    }
+
+    /// The file at tab `i`, asleep or awake.
+    private func fileAt(_ i: Int) -> String {
+        guard controller.tabs.indices.contains(i) else { return "none" }
+        let t = controller.tabs[i]
+        return (t.liveWebView?.url ?? t.url)?.lastPathComponent ?? "nil"
+    }
+
+    /// Several files picked in Finder and dropped on the tab bar at once:
+    /// the first opens at the insertion bar, in front, each other in a tab
+    /// of its own right behind it, in order; repeats and kinds Open File…
+    /// refuses are left out. On a page WebKit starts no load for several
+    /// items, so nothing opens there (as before).
+    private func severalFiles() {
+        let second = dir.appendingPathComponent("second.html"), third = dir.appendingPathComponent("third.html")
+        let zip = dir.appendingPathComponent("notes.zip")
+        controller.addTab(url: nil)
+        let count = controller.tabs.count, opened = controller.droppedFilesOpenedForTest
+        guard let first = controller.current else { check(false, "a start page tab"); return finish() }
+        drop([file, second]) { [self] in
+            // The web view got the drop (noted, no load claimed it), and nothing opened.
+            check((first.liveWebView as? BrowserWebView)?.lastDrop?.urls.count == 2, "the page's web view got the two files")
+            check(controller.tabs.count == count && controller.current === first && first.showsStartPage,
+                  "several files dropped on a page: WebKit starts no load, nothing opens (\(controller.tabs.count - count) more tabs)")
+            // Tab 0 is pinned (step5): the insertion bar after it is index 1.
+            let i = 1
+            guard controller.tabs.count > 2, controller.tabs[0].isPinned, !controller.tabs[1].isPinned else { check(false, "a pinned tab first"); return finish() }
+            dropOnTabBar([file, second, zip, third, second], at: pointAfterTab(i - 1), on: controller.tabStripScroll) { [self] in
+                waitTitle("Dropped file") { [self] in
+                    check(controller.tabs.count == count + 3 && fileAt(i) == "dropped.html" && controller.tabs.firstIndex { $0 === controller.current } == i,
+                          "several files dropped on the tab bar: the first at the insertion bar, in front (\(controller.tabs.count - count) new tabs)")
+                    check(fileAt(i + 1) == "second.html" && fileAt(i + 2) == "third.html" && controller.droppedFilesOpenedForTest == opened + 2,
+                          "each other file in a tab of its own right behind it, in order, no repeat, no .zip (\(fileAt(i + 1)), \(fileAt(i + 2)))")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [self] in
+                        let titles = [i + 1, i + 2].map { controller.tabs.indices.contains($0) ? controller.tabs[$0].liveWebView?.title ?? "" : "none" }
+                        check(titles == ["Second file", "Third file"], "they load, with Open File…'s rules (\(titles))")
+                        let shot = output.deletingLastPathComponent().appendingPathComponent(output.deletingPathExtension().lastPathComponent + "-many.png")
+                        SelfTest.writeWindowPNG(of: controller, to: shot) { [self] _ in shoot() }
+                    }
                 }
             }
         }

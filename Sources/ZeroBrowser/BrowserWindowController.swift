@@ -895,6 +895,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     var dropMarkerShownForTest = 0
     /// Test aid (--drop-test): links and files dropped on the tab bar that opened a tab.
     var tabBarDropsForTest = 0
+    /// Test aid (--drop-test): files a drop opened in tabs of their own behind the first.
+    var droppedFilesOpenedForTest = 0
     /// Runs each time the insertion bar is placed (e2e looks at it mid-drag).
     var onDropMarkerForTest: (() -> Void)?
     /// Test aid (--reorder-test): called when a dragged tab is lifted or set down.

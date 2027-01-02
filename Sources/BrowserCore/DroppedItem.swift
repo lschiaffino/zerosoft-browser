@@ -46,6 +46,26 @@ public enum DroppedItem {
         accepted(urls, fromPage: false).first { !(fromPage && $0.isFileURL) }
     }
 
+    /// At most this many files open from one drop (a whole folder's
+    /// selection dropped by mistake stays cheap); the rest are left out.
+    public static let maxFiles = 10
+
+    /// The other files of a drop, after `opened` (the item that opened,
+    /// on the page or the tab bar): each in a tab of its own behind it, in
+    /// the order dropped, without repeats, up to `maxFiles` in all. Only
+    /// files (a Finder selection); links open one per drop, as before. None
+    /// from a page's drag.
+    public static func moreFiles(_ urls: [URL], opened: URL, fromPage: Bool) -> [URL] {
+        guard !fromPage else { return [] }
+        var seen: Set<String> = [normalized(opened)]
+        var out: [URL] = []
+        for url in accepted(urls, fromPage: false) where url.isFileURL {
+            guard out.count < maxFiles - 1 else { break }
+            if seen.insert(normalized(url)).inserted { out.append(url) }
+        }
+        return out
+    }
+
     /// The dropped item a main-frame load of `url` (with `method`, of a
     /// WebKit "other" type when `isOther`) is WebKit's load for, if it is:
     /// same address, a GET, at most `window` after the drop at `droppedAt`

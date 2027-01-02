@@ -48,6 +48,27 @@ import Testing
         #expect(match(URL(string: "https://example.com/Users/me/Downloads/saved.html")!, [page]) == nil)
     }
 
+    @Test func severalFilesOpenEachBehindTheFirst() {
+        let f = { (n: String) in URL(fileURLWithPath: "/Users/me/Downloads/\(n)") }
+        let web = URL(string: "https://example.com/a")!
+        let drop = [f("a.pdf"), f("b.png"), web, f("c.zip"), f("d.txt"), f("./b.png")]
+        // In the order dropped, without the one that opened, repeats, links or kinds Open File… refuses.
+        #expect(DroppedItem.moreFiles(drop, opened: f("a.pdf"), fromPage: false) == [f("b.png"), f("d.txt")])
+        // The item that opened may be any of them (WebKit's load, the tab bar's first).
+        #expect(DroppedItem.moreFiles(drop, opened: f("b.png"), fromPage: false) == [f("a.pdf"), f("d.txt")])
+        #expect(DroppedItem.moreFiles(drop, opened: web, fromPage: false) == [f("a.pdf"), f("b.png"), f("d.txt")])
+        #expect(DroppedItem.moreFiles([f("a.pdf")], opened: f("a.pdf"), fromPage: false).isEmpty)
+        // A page's drag opens no more files.
+        #expect(DroppedItem.moreFiles(drop, opened: web, fromPage: true).isEmpty)
+    }
+
+    @Test func aDropOpensAtMostMaxFiles() {
+        let files = (0..<50).map { URL(fileURLWithPath: "/Users/me/p\($0).pdf") }
+        let more = DroppedItem.moreFiles(files, opened: files[0], fromPage: false)
+        #expect(more.count == DroppedItem.maxFiles - 1)
+        #expect(more == Array(files[1..<DroppedItem.maxFiles]))
+    }
+
     @Test func theTabBarOpensTheFirstItemAndPageLinksButNotPageFiles() {
         let web = URL(string: "https://example.com/a")!
         #expect(DroppedItem.tabBarItem([URL(string: "javascript:x")!, page, web], fromPage: false) == page)
