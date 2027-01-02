@@ -49,7 +49,7 @@ final class OpenFileTest {
     }
 
     func run() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 90) { [weak self] in
             print("openfile-test: FAIL timed out"); self?.failures += 1; self?.finish()
         }
         let item = menuItem
@@ -139,7 +139,7 @@ final class OpenFileTest {
                       "the user's Back to a file: reissued with read access to it alone (\(title), \(tab.fileReissuesForTest - before) reissued)")
                 let list = wv?.backForwardList
                 check(list?.backList.isEmpty == false, "the tab keeps a back list")
-                pageHistory(tab, before: before + 1)
+                anchors(tab, before: before + 1)
             }
         }
     }
@@ -153,11 +153,121 @@ final class OpenFileTest {
             wv?.evaluateJavaScript("location.reload(); 1") { _, _ in }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [self] in
                 check(tab.fileReissuesForTest == before && (wv?.title ?? "").hasPrefix("Local page +js read:"), "the page's own reload(): refused, the page stays")
-                wv?.evaluateJavaScript("location.hash = 'part2'; 1") { _, _ in
+                // After those refusals an anchor still scrolls the same document.
+                let jumps = tab.fileFragmentJumpsForTest
+                wv?.evaluateJavaScript("window.zsMark = 9; location.hash = 'top'; 1") { _, _ in
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [self] in
-                        check(wv?.url?.lastPathComponent == "page.html" && wv?.isLoading == false && tab.fileReissuesForTest == before,
-                              "a #fragment jump is refused for now, the page stays (\(wv?.url?.absoluteString.components(separatedBy: "/").last ?? "nil"))")
-                        userReload(tab, before: before)
+                        wv?.evaluateJavaScript("window.zsMark === 9") { [self] r, _ in
+                            check(r as? Bool == true && wv?.url?.fragment == "top" && tab.fileFragmentJumpsForTest == jumps + 1 && tab.fileReissuesForTest == before,
+                                  "after the page's refused history.back() and reload(), an anchor still scrolls the same document (\(String(describing: r)))")
+                            userReload(tab, before: before)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// In-page anchors, as in Safari and Chrome: `location.hash`, a link's
+    /// #fragment, the page's history.back() and the user's Back between the
+    /// file's own entries scroll the same document (a page-world marker
+    /// survives, nothing is reissued). Only the first two ask the policy.
+    /// A link to the file itself without a fragment, or with a query, is
+    /// still refused.
+    private func anchors(_ tab: Tab, before: Int) {
+        guard let wv = tab.liveWebView else { check(false, "the page tab is live"); return finish() }
+        let jumps = tab.fileFragmentJumpsForTest
+        // Reads "fragment|scrollY|marker" of the page on screen.
+        let state = { (then: @escaping (String, Double, Bool) -> Void) in
+            wv.evaluateJavaScript("[location.hash, window.scrollY, window.zsMark === 42]") { r, _ in
+                let a = r as? [Any] ?? []
+                then(a.first as? String ?? "?", (a.count > 1 ? a[1] as? Double : nil) ?? -1, (a.count > 2 ? a[2] as? Bool : nil) ?? false)
+            }
+        }
+        let frag = { wv.url?.fragment ?? "" }
+        let step = { (js: String, then: @escaping () -> Void) in
+            wv.evaluateJavaScript(js) { _, _ in DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: then) }
+        }
+        step("window.zsMark = 42; location.hash = 'part2'; 1") { [self] in
+            state { [self] hash, y, same in
+                check(frag() == "part2" && hash == "#part2" && y > 1000 && same && wv.isLoading == false && tab.fileReissuesForTest == before,
+                      "location.hash in a local page scrolls to the anchor, same document (\(hash), y \(Int(y)), same \(same))")
+                let shot = output.deletingPathExtension().appendingPathExtension("anchor.png")
+                if let window = controller.window, WindowShot.write(window, to: shot) { print("openfile-test: wrote \(shot.path)") }
+                step("document.getElementById('totop').click(); 1") { [self] in
+                    state { [self] hash, y, same in
+                        check(frag() == "top" && y < 200 && same && tab.fileReissuesForTest == before,
+                              "a #fragment link in a local page scrolls back up, same document (\(hash), y \(Int(y)))")
+                        step("history.back(); 1") { [self] in
+                            state { [self] hash, y, same in
+                                check(frag() == "part2" && y > 1000 && same && tab.fileReissuesForTest == before,
+                                      "the page's own history.back() between its anchors works (\(hash), y \(Int(y)))")
+                                controller.goBack(nil)
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [self] in
+                                    state { [self] hash, _, same in
+                                        check(wv.url?.lastPathComponent == "page.html" && wv.url?.fragment == nil && same && tab.fileReissuesForTest == before,
+                                              "the user's Back to the entry without a fragment: same document, nothing reissued (\(hash), same \(same))")
+                                        check(tab.fileFragmentJumpsForTest == jumps + 2, "two jumps let through, Back/Forward between anchors never asks (\(tab.fileFragmentJumpsForTest - jumps))")
+                                        refusedAnchors(tab, before: before)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func refusedAnchors(_ tab: Tab, before: Int) {
+        guard let wv = tab.liveWebView else { check(false, "the page tab is live"); return finish() }
+        let jumps = tab.fileFragmentJumpsForTest
+        wv.evaluateJavaScript("document.getElementById('self').click(); 1") { _, _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [self] in
+                wv.evaluateJavaScript("window.zsMark === 42") { [self] r, _ in
+                    check(r as? Bool == true && wv.url?.lastPathComponent == "page.html" && tab.fileReissuesForTest == before && tab.fileFragmentJumpsForTest == jumps,
+                          "a link to the file itself without a fragment: refused, the page stays")
+                    wv.evaluateJavaScript("document.getElementById('query').click(); 1") { _, _ in
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [self] in
+                            wv.evaluateJavaScript("window.zsMark === 42") { [self] r, _ in
+                                check(r as? Bool == true && wv.url?.query == nil && wv.url?.fragment == nil && tab.fileFragmentJumpsForTest == jumps,
+                                      "the file with a query and an anchor: refused (\(wv.url?.absoluteString.components(separatedBy: "/").last ?? "nil"))")
+                                crossDocumentBack(tab, before: before)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The user's Reload at page.html#part2 makes a new document; Back to the #part2 entry before it is the same file but
+    /// an earlier document, so WebKit asks as for any Back onto a file: it's
+    /// reissued through Open File…'s own load (one-file grant), not let
+    /// through as an anchor.
+    private func crossDocumentBack(_ tab: Tab, before: Int) {
+        guard let wv = tab.liveWebView else { check(false, "the page tab is live"); return finish() }
+        wv.evaluateJavaScript("location.hash = 'part2'; 1") { [self] _, _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
+                controller.reload(nil)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [self] in
+                    waitTitle("Local page") { [self] in
+                        let stopped = tab.fileJumpLoadsStoppedForTest
+                        check(tab.fileReissuesForTest == before + 1, "the user's Reload at an anchor: reissued (\(tab.fileReissuesForTest - before))")
+                        wv.evaluateJavaScript("window.zsMark = 7; 1") { [self] _, _ in
+                            controller.goBack(nil)
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [self] in
+                                waitTitle("Local page") { [self] in
+                                    wv.evaluateJavaScript("window.zsMark === 7") { [self] r, _ in
+                                        let title = wv.title ?? ""
+                                        check(tab.fileJumpLoadsStoppedForTest == stopped && tab.fileReissuesForTest == before + 2 && r as? Bool == false
+                                              && readsNothing(title),
+                                              "Back onto an earlier document of the same file: reissued with the one-file grant, not let through (\(tab.fileJumpLoadsStoppedForTest - stopped) stopped, \(tab.fileReissuesForTest - before) reissued, \(title))")
+                                        pageHistory(tab, before: before + 2)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

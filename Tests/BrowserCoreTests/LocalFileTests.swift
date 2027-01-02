@@ -39,4 +39,45 @@ import Testing
         let url = URL(fileURLWithPath: "/Users/me/Downloads/./sub/../page.html")
         #expect(LocalFile.readAccess(for: url).path == "/Users/me/Downloads/page.html")
     }
+
+    @Test func fragmentJumpsStayInTheFile() {
+        let page = URL(string: "file:///Users/me/docs/page.html")!
+        let u = { (s: String) in URL(string: s)! }
+        // A link or location.hash within the file on screen.
+        #expect(LocalFile.staysInFile(u("file:///Users/me/docs/page.html#part2"), from: page, history: false))
+        #expect(LocalFile.staysInFile(u("file:///Users/me/docs/page.html#"), from: page, history: false))
+        #expect(LocalFile.staysInFile(u("file:///Users/me/docs/page.html#b"), from: u("file:///Users/me/docs/page.html#a"), history: false))
+        // Back/Forward: the entry may have no fragment.
+        #expect(LocalFile.staysInFile(page, from: u("file:///Users/me/docs/page.html#part2"), history: true))
+        #expect(LocalFile.staysInFile(page, from: page, history: true))
+        // A link to the file itself without a fragment loads it again.
+        #expect(!LocalFile.staysInFile(page, from: page, history: false))
+        #expect(!LocalFile.staysInFile(page, from: u("file:///Users/me/docs/page.html#a"), history: false))
+    }
+
+    @Test func fragmentJumpsNeverLeaveTheFile() {
+        let page = URL(string: "file:///Users/me/docs/page.html")!
+        let u = { (s: String) in URL(string: s)! }
+        for history in [false, true] {
+            #expect(!LocalFile.staysInFile(u("file:///Users/me/docs/other.html#a"), from: page, history: history))
+            #expect(!LocalFile.staysInFile(u("file:///Users/me/docs/page.html?x=1#a"), from: page, history: history))
+            #expect(!LocalFile.staysInFile(u("file:///Users/me/page.html#a"), from: page, history: history))
+            #expect(!LocalFile.staysInFile(u("file:///Users/me/docs/sub/../../docs/secret.txt#a"), from: page, history: history))
+            #expect(!LocalFile.staysInFile(u("file://evil.example/Users/me/docs/page.html#a"), from: page, history: history))
+            #expect(!LocalFile.staysInFile(u("https://example.com/Users/me/docs/page.html#a"), from: page, history: history))
+            #expect(!LocalFile.staysInFile(u("file:///Users/me/docs/page.html#a"), from: u("https://example.com/Users/me/docs/page.html"), history: history))
+            #expect(!LocalFile.staysInFile(u("file:///Users/me/docs/#a"), from: u("file:///Users/me/docs/"), history: history))
+            #expect(!LocalFile.staysInFile(u("file:///Users/me/docs/page.html#a"), from: nil, history: history))
+            // Byte for byte, as WebKit decides same-document: nothing decoded or standardized.
+            #expect(!LocalFile.staysInFile(u("file:///Users/me/docs/x%2F..%2Fpage.html#a"), from: page, history: history))
+            #expect(!LocalFile.staysInFile(u("file:///Users/me/docs/./page.html#a"), from: page, history: history))
+            #expect(!LocalFile.staysInFile(u("file:///Users/me/docs//page.html#a"), from: page, history: history))
+            #expect(!LocalFile.staysInFile(u("file:///Users/me/docs/pag%65.html#a"), from: page, history: history))
+            #expect(!LocalFile.staysInFile(u("file:///Users/me/docs/page.html;x#a"), from: page, history: history))
+            #expect(!LocalFile.staysInFile(u("file:///Users/me/docs/Page.html#a"), from: page, history: history))
+            #expect(!LocalFile.staysInFile(u("file://localhost/Users/me/docs/page.html#a"), from: page, history: history))
+            #expect(!LocalFile.staysInFile(u("file:///Users/me/docs/page.html?#a"), from: page, history: history))
+            #expect(!LocalFile.staysInFile(nil, from: page, history: history))
+        }
+    }
 }
