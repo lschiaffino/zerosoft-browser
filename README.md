@@ -292,7 +292,10 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   tool tip; more than 300 characters is a document, not a query, and gets
   no item), so a
   copy a page rewrote, or a password copied a minute ago, is seen before it
-  opens or goes to the search engine. It takes the same path as typing and
+  opens or goes to the search engine. A site made to pass for a well-known
+  one gets the link bubble's warning in the title: "Paste and Go to
+  paypa1.com (⚠︎ looks like paypal.com)" (the selection's "Go to" too).
+  It takes the same path as typing and
   pressing Return (the user-name sheet, tracking IDs removed, HTTPS-only).
   The clipboard is cleaned as Chrome cleans a paste: invisible and bidi
   characters removed, an address wrapped across lines in its path joined

@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2027-01-02 | Paste and Go / Go to titles name a lookalike site: one local Lookalike check when such a menu opens; nothing at launch or on the load path. Against #143 (93.9 / 219.1 MB, 280 ms), flat | 94.1 | 220.7 | — | 284 | 512 |
 | 2027-01-02 | Search the selection (Search DuckDuckGo for “…” in place of the system's Search With Google): work only when a menu with selected text opens (one isolated-world read); nothing at launch or on the load path. Against #142 (93.8 / 220.2 MB, 269 ms), flat | 93.9 | 219.1 | — | 280 | 516 |
 | 2027-01-02 | View ▸ Hide / Show Status Bar (⌘/): one menu item; one cached Bool checked per hover; nothing at launch or on the load path. Against #141 this session (95.1 / 219.5 MB, 270 ms), flat | 93.8 | 220.2 | — | 269 | 497 |
 | 2027-01-02 | Return with ⌘/⇧/⌥ in the address bar opens a new tab or window (one flags read per Return key press in the bar; nothing at launch or on the load path). Against main (#140) measured this session: 94.3 / 219.3 MB, 274 ms, so flat | 95.1 | 219.5 | — | 270 | 516 |

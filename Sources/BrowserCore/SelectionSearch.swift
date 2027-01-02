@@ -42,7 +42,7 @@ public enum SelectionSearch {
             shown?.user = nil
             shown?.password = nil
             return Item(kind: .go, text: text, url: url,
-                        title: "Go to \(PasteAndGo.shownHost(host, port: url.port, scheme: url.scheme))",
+                        title: PasteAndGo.goTitle("Go to", url: url, host: host),
                         toolTip: shown?.url?.absoluteString ?? url.absoluteString)
         }
         let query = cut(text)

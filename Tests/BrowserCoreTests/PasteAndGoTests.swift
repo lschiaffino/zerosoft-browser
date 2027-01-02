@@ -15,7 +15,27 @@ import Testing
         #expect(item("https://paypal.com@evil.example/login")?.title == "Paste and Go to evil.example")
         // International names as the address bar shows them; lookalikes stay xn--.
         #expect(item("https://xn--mnchen-3ya.de/")?.title == "Paste and Go to münchen.de")
-        #expect(item("https://xn--pple-43d.com/")?.title == "Paste and Go to xn--pple-43d.com")
+        #expect(item("https://xn--pple-43d.com/")?.title == "Paste and Go to xn--pple-43d.com (⚠︎ looks like apple.com)")
+    }
+
+    @Test func lookalikeSitesAreNamedInTheTitle() {
+        #expect(item("paypa1.com/login")?.title == "Paste and Go to paypa1.com (⚠︎ looks like paypal.com)")
+        #expect(item("https://paypal.com.account-check.xyz/")?.title == "Paste and Go to paypal.com.account-check.xyz (⚠︎ looks like paypal.com)")
+        // user:password@ can't hide the real host or the warning.
+        #expect(item("https://paypal.com@paypa1.com/")?.title == "Paste and Go to paypa1.com (⚠︎ looks like paypal.com)")
+        // The real site, its subdomains and ordinary sites stay quiet.
+        for s in ["https://www.paypal.com/", "apple.com", "example.com/a", "http://127.0.0.1:8820/x"] {
+            #expect(item(s)?.title.contains("looks like") == false, "\(s)")
+        }
+        // A search is a search: words that happen to name a lookalike don't warn.
+        #expect(item("is paypa1.com a scam")?.title == "Paste and Search for “is paypa1.com a scam”")
+        // Cold review: a percent-encoded or raw Unicode host is checked, and
+        // shown, as the site that opens.
+        #expect(item("https://paypa%31.com/")?.title == "Paste and Go to paypa1.com (⚠︎ looks like paypal.com)")
+        #expect(item("https://\u{0430}pple.com/")?.title == "Paste and Go to xn--pple-43d.com (⚠︎ looks like apple.com)")
+        // A long lookalike host keeps its end and still warns.
+        let long = String(repeating: "secure-login-", count: 6) + "paypal.com.account-check.xyz"
+        #expect(item("https://\(long)/")?.title.hasSuffix("account-check.xyz (⚠︎ looks like paypal.com)") == true)
     }
 
     @Test func longHostsKeepTheirEnd() {

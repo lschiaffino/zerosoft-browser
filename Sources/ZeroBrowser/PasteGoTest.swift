@@ -140,6 +140,10 @@ final class PasteGoTest {
         pb.clearContents()
         pb.setString("\(base)/other.html", forType: .URL)
         check(ours(fieldMenu())?.title == goTitle, "a clipboard with only a link: Paste and Go to it")
+        // A lookalike site is named in the item, as in the link bubble (not chosen: no network).
+        setClipboard("https://paypa1.com/login")
+        let look = ours(fieldMenu())?.title
+        check(look == "Paste and Go to paypa1.com (⚠︎ looks like paypal.com)", "a lookalike site gets the warning in the title (\(look ?? "none"))")
         // Smart substitutions are off in the bar.
         if let ed = field.currentEditor() as? NSTextView {
             check(!ed.isAutomaticDashSubstitutionEnabled && !ed.isAutomaticQuoteSubstitutionEnabled && !ed.isAutomaticTextReplacementEnabled,
