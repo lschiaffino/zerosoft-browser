@@ -164,6 +164,18 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   you click Save, nothing is written. An older file is replaced only by a
   complete one. Web pages only: greyed out on the start page, a crashed or
   frozen tab, or under a sheet.
+- Open File… (⌘O, File menu), as in Safari: a saved web archive or page, a
+  PDF, a text file or an image from disk, in the start-page tab on screen
+  or else a new tab. WebKit gets read access to that one file only: the
+  page's scripts can't read the file next to it (by XMLHttpRequest or
+  through a frame) or files elsewhere, though pictures and styles from its
+  own folder show. A web archive opens with JavaScript off: it's someone
+  else's page, and its scripts would otherwise run on your Mac. A file page
+  can't send its tab or a frame to another file, nor go back or reload on
+  its own (in-page #anchor links don't work in local files yet); your Back,
+  Forward and Reload onto a file load it again with the same one-file
+  grant, as do waking from sleep and recovering from a crash. Local files never go into history or
+  the saved session, and the agent doesn't read them.
 - Share… (File menu, and the share button by the star), as in Safari: the
   system's share menu (Messages, Mail, AirDrop, Notes, Reminders). Only the
   page's address goes, with the tab's title as its preview (cleaned of bidi
@@ -904,6 +916,7 @@ python3 -I scripts/serve-test-pages.py Tests/PrintPages 8799   # in another term
 .build/debug/ZeroBrowser --print-dir /tmp/pdf --print-test out.png http://127.0.0.1:8799/index.html   # ⌘P / Export as PDF…: safe name, clean tab/window title, paginated PDF, print CSS, Print backgrounds off/on, no address printed, greyed out when crashed or under a sheet, window.print(): sheet, prints the page, cooldown, cap of 3
 .build/debug/ZeroBrowser --save-dir /tmp/save --save-test out.png http://127.0.0.1:8799/index.html   # ⌘S Save As…: safe name, Format popup swaps the extension, web archive of the page, Page Source = server bytes (not DOM), .txt for text, quarantined, old file replaced, nothing written if the page changed, greyed out on start page/crash/sheet
 .build/debug/ZeroBrowser --share-test out.png http://127.0.0.1:8799/index.html   # same PrintPages server (it needs serve-test-pages.py for /seen, and the page title "Invoice &#x202E;fdp.app"). File ▸ Share…: greyed out/hidden on the start page and under a sheet, hands over only the address, fbclid/gclid added by replaceState left out (other parameters kept), the page on screen during a load, the real share popover opens with our own preview (cleaned title, globe) and no request reaches the site while it is open
+.build/debug/ZeroBrowser --openfile-test out.png "$PWD/Tests/OpenFilePages"   # no server (an absolute folder path). File ▸ Open File… (⌘O): Cancel changes nothing, a local page opens in the start-page tab and its script reads no other file (the one next to it, /etc/hosts, a frame of it), a web archive opens in a new tab with its scripts off, folders/other kinds/web addresses refused, a file tab wakes from sleep with the file, the page cannot send the tab to another file, the agent refuses to read it, the user's Back/Reload onto a file reissued with the one-file grant (the archive still without scripts) while the page's own history.back()/reload()/#hash are refused, nothing in history
 ```
 
 ## Prompt-injection suite

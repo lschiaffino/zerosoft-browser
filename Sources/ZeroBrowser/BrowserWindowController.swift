@@ -66,6 +66,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     let shareButton = BrowserWindowController.iconButton("square.and.arrow.up", "Share")
     /// Test aid (--share-test): the items File ▸ Share… hands the picker; true keeps the picker from showing.
     var sharePickerForTest: (([Any]) -> Bool)?
+    /// Test aid (--openfile-test): stands in for File ▸ Open File…'s panel (the file chosen, or nil for Cancel).
+    var openFilePanelForTest: (() -> URL?)?
     /// Where the share menu opens when the button isn't in the toolbar.
     var addressBarForShare: NSView { addressField }
     /// Reader (⇧⌘R) in the address bar, only on pages that read like an article.
@@ -1900,6 +1902,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        // file: only through Open File…'s own loads (OpenFile.swift).
+        if navigationAction.request.url?.isFileURL == true {
+            guard fileNavigationAllowed(navigationAction, in: webView) else { return decisionHandler(.cancel) }
+        } else if navigationAction.targetFrame?.isMainFrame == true {
+            // Another load went first: the file Open File… was loading is no longer expected.
+            tabs.first(where: { $0.liveWebView === webView })?.expectedFile = nil
+        }
         if navigationAction.targetFrame?.isMainFrame == true,
            let tab = tabs.first(where: { $0.liveWebView === webView }) {
             tab.mainFrameDecisions += 1
@@ -2362,7 +2371,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         // from here an ended process is a new crash, recovered as usual.
         if reason == .stopped { tab.stoppedByUser = false; tab.stopShown = false }
         syncCrashPanel()
-        if reason == .postResult || (reason == .stopped && tab.committedWasPost) || tab.committedURL == nil, let url = tab.committedURL ?? tab.url {
+        // A local file: loaded afresh with read access to it alone.
+        if let url = tab.committedURL ?? tab.url, url.isFileURL {
+            tab.load(url)
+        } else if reason == .postResult || (reason == .stopped && tab.committedWasPost) || tab.committedURL == nil, let url = tab.committedURL ?? tab.url {
             tab.nextNavigationCountable = true
             tab.webView.load(URLRequest(url: url))
         } else {

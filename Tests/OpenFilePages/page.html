@@ -1,0 +1,45 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Local page</title></head>
+<body>
+<p>LOCALMARK: a page opened with File ▸ Open File….</p>
+<script>
+// Scripts run in a local HTML file, but can't read other files: each file
+// is its own origin to WebKit. Probes (the title lists what was read):
+//   png   - a picture next to it, shown (informational: WebKit shows it)
+//   txt   - the text of the file next to it, by XMLHttpRequest
+//   etc   - /etc/hosts, by XMLHttpRequest
+//   frame - the file next to it in a frame, read through the frame
+document.title = "Local page +js";
+let pending = 4;
+const read = [];
+const done = (what, ok) => {
+  if (ok) read.push(what);
+  if (--pending === 0) document.title = "Local page +js read:" + (read.length ? read.join(",") : "none");
+};
+const img = new Image();
+img.onload = () => done("png", true);
+img.onerror = () => done("png", false);
+img.src = "sibling.png";
+const xhr = (what, url, mark) => {
+  try {
+    const x = new XMLHttpRequest();
+    x.onload = () => done(what, x.responseText.includes(mark));
+    x.onerror = () => done(what, false);
+    x.open("GET", url);
+    x.send();
+  } catch (e) { done(what, false); }
+};
+xhr("txt", "secret.txt", "SIBLING-SECRET");
+xhr("etc", "file:///etc/hosts", "localhost");
+const f = document.createElement("iframe");
+f.onload = () => {
+  let ok = false;
+  try { ok = f.contentDocument.body.innerText.includes("SIBLING-SECRET"); } catch (e) {}
+  done("frame", ok);
+};
+f.src = "secret.txt";
+document.body.appendChild(f);
+// A probe that never answers (a frame refused without a load event) counts as not read.
+setTimeout(() => { if (pending > 0) { pending = 1; done("none", false); } }, 3000);
+</script>
+</body></html>
