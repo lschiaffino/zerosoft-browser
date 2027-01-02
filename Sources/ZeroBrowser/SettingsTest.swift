@@ -112,7 +112,8 @@ final class SettingsTest {
         g.chooseSleep(g.sleep)
         check(TabSuspender.policy.idleTimeout == nil, "Never turns the idle timer off")
         let collapsed = settings.window?.frame.height ?? 0
-        check(collapsed > 150 && collapsed < 330, "the window fits the pane: \(collapsed)")
+        // Four rows above Advanced since Auto-Play (388 pt).
+        check(collapsed > 150 && collapsed < 400, "the window fits the pane: \(collapsed)")
         g.advancedToggle.performClick(nil)
         check(!g.advanced.isHidden && (settings.window?.frame.height ?? 0) > collapsed + 40, "the disclosure shows Advanced and the window grows")
         g.bookmarksBar.performClick(nil)

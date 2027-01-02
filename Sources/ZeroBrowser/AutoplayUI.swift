@@ -10,6 +10,8 @@ extension BrowserWindowController {
     /// page and Site Info offers no choice.
     static let autoplaySetter = NSSelectorFromString("_setAutoplayPolicy:")
     static var canSetAutoplay: Bool { WKWebpagePreferences().responds(to: autoplaySetter) }
+    /// Settings ▸ General ▸ Auto-Play: what sites without their own choice get.
+    static var autoplayDefault: AutoplayPolicy { BrowserSettings.autoplayDefault(in: AppSettings.defaults) }
 
     static func setAutoplay(_ policy: AutoplayPolicy, in preferences: WKWebpagePreferences) {
         guard preferences.responds(to: autoplaySetter) else { return }
@@ -22,7 +24,7 @@ extension BrowserWindowController {
     /// when the page has no site (start page, local file) or WebKit lacks the SPI.
     func autoplayChoice(for tab: Tab) -> AutoplayPolicy? {
         guard Self.canSetAutoplay, AutoplayExceptions.site(tab.committedURL) != nil else { return nil }
-        return exceptions.autoplay.policy(forPage: tab.committedURL)
+        return exceptions.autoplay.policy(forPage: tab.committedURL, fallback: Self.autoplayDefault)
     }
 
     /// Site Info's Auto-Play menu: sets the choice for the site of `page`,
@@ -31,7 +33,7 @@ extension BrowserWindowController {
     /// the site's next page load; a page already playing keeps playing
     /// (mute the tab to silence it now), and nothing reloads under the user.
     func setAutoplay(_ policy: AutoplayPolicy, forPage page: URL?) {
-        guard exceptions.autoplay.set(policy, forPage: page) else { return }
+        guard exceptions.autoplay.set(policy, forPage: page, fallback: Self.autoplayDefault) else { return }
         NotificationCenter.default.post(name: SiteInfo.exceptionsChanged, object: nil)
     }
 }

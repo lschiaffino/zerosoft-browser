@@ -15,7 +15,9 @@ import WebKit
 /// - a redirect to another site follows the site it lands on, both ways;
 /// - the menu sets the site Site Info opened for, even after the tab moved on;
 /// - a private window starts with the same choice, keeps its own, and its
-///   page plays as its own choice says.
+///   page plays as its own choice says;
+/// - Settings ▸ General ▸ Auto-Play sets what sites without a choice get,
+///   and a site's own choice still wins.
 /// Prints PASS/FAIL per check, exits 0 only if all pass.
 final class AutoplayTest {
     let controller: BrowserWindowController
@@ -228,7 +230,56 @@ final class AutoplayTest {
                     load(TestPages.fresh(page)) { [self] in
                         state { [self] s in
                             check(s == "paused,playing", "and the default is back (\(s))")
-                            shoot(suffix: "") { [self] in finish() }
+                            shoot(suffix: "") { [self] in settingsDefault() }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Settings ▸ General ▸ Auto-Play: what sites without their own choice get.
+    private func settingsDefault() {
+        let settings = SettingsWindowController.shared
+        settings.showWindow(nil)
+        let g = settings.general
+        _ = g.view
+        g.refresh()
+        check(g.autoplay.itemTitles == AutoplayPolicy.allCases.map(\.title), "Settings ▸ General has the Auto-Play menu")
+        check(g.autoplay.titleOfSelectedItem == "Stop Media with Sound", "set to Stop Media with Sound (\(g.autoplay.titleOfSelectedItem ?? "-"))")
+        check(g.advanced.isHidden, "in the main part, not behind Advanced")
+        check(g.autoplay.isEnabled, "and it can be changed (WebKit has the per-page call)")
+        g.autoplay.selectItem(withTag: AutoplayPolicy.never.rawValue)
+        g.chooseAutoplay(g.autoplay)
+        check(BrowserSettings.autoplayDefault(in: AppSettings.defaults) == .never, "choosing Never Auto-Play stores it")
+        after(0.5) { [self] in
+            if let w = settings.window {
+                let url = URL(fileURLWithPath: output.deletingPathExtension().path + "-settings.png")
+                print(WindowShot.write(w, to: url) ? "autoplay-test: wrote \(url.path)" : "autoplay-test: settings screenshot failed")
+            }
+            settings.window?.orderOut(nil)
+            guard var c = URLComponents(url: page, resolvingAgainstBaseURL: false) else { return finish() }
+            c.host = "localhost"
+            let other = c.url ?? page
+            load(TestPages.fresh(other)) { [self] in
+                state { [self] s in
+                    check(s == "paused,paused", "a site without its own choice follows the setting: Never (\(s))")
+                    openSiteInfo { [self] p in
+                        check(p?.titleOfSelectedItem == "Never Auto-Play", "Site Info shows what the site gets (\(p?.titleOfSelectedItem ?? "-"))")
+                        p?.choose(.stopWithSound)
+                        check(controller.exceptions.autoplay.hasChoice(forPage: other), "Stop Media with Sound under a Never default is kept as the site's own")
+                        controller.siteInfoPopoverClose()
+                        load(TestPages.fresh(other)) { [self] in
+                            state { [self] s in
+                                check(s == "paused,playing", "and the site plays its muted video again (\(s))")
+                                load(TestPages.fresh(page)) { [self] in
+                                    state { [self] s in
+                                        check(s == "paused,paused", "127.0.0.1, without a choice now, follows Never (\(s))")
+                                        BrowserSettings.setAutoplayDefault(.default, in: AppSettings.defaults)
+                                        finish()
+                                    }
+                                }
+                            }
                         }
                     }
                 }

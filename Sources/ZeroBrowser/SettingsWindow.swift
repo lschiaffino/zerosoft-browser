@@ -22,6 +22,7 @@ enum AppSettings {
         BrowserSettings.setHistoryDays(History.retentionDays, in: suite)
         BrowserSettings.setPrintBackgrounds(false, in: suite)
         BrowserSettings.setSwitchToNewTabs(false, in: suite)
+        BrowserSettings.setAutoplayDefault(.default, in: suite)
         BrowserSettings.setReaderAppearance(.default, in: suite)
     }
 
@@ -175,6 +176,7 @@ final class GeneralSettingsPane: NSViewController {
     private(set) var advancedToggle: NSButton!
     private(set) var advanced: NSView!
     private(set) var sleep: NSPopUpButton!
+    private(set) var autoplay: NSPopUpButton!
 
     override func loadView() {
         restore = SettingsLayout.checkbox("Reopen windows and tabs from last time", id: "restoreSession", target: self, action: #selector(toggleRestore(_:)))
@@ -187,10 +189,23 @@ final class GeneralSettingsPane: NSViewController {
         sleep.target = self
         sleep.action = #selector(chooseSleep(_:))
         sleep.setAccessibilityLabel("Tab sleep")
+        autoplay = NSPopUpButton(frame: .zero, pullsDown: false)
+        autoplay.identifier = NSUserInterfaceItemIdentifier("autoplayDefault")
+        for p in AutoplayPolicy.allCases {
+            autoplay.addItem(withTitle: p.title)
+            autoplay.lastItem?.tag = p.rawValue
+        }
+        autoplay.target = self
+        autoplay.action = #selector(chooseAutoplay(_:))
+        autoplay.setAccessibilityLabel("Auto-Play")
+        // Without WebKit's per-page call only the built-in floor (media
+        // with sound waits for a click) applies: nothing to choose.
+        autoplay.isEnabled = BrowserWindowController.canSetAutoplay
         let main = SettingsLayout.grid([
             ("Startup:", SettingsLayout.stack(restore, note: "Kept on this Mac only. Private windows never come back. Turning this off forgets the last session.")),
             ("Bookmarks:", SettingsLayout.stack(bookmarksBar, note: "Also View ▸ Show Bookmarks Bar (⇧⌘B).")),
             ("Printing:", SettingsLayout.stack(printBackgrounds, note: "Includes the page's background colors and images when you print or export as PDF. Off saves ink.")),
+            ("Auto-Play:", SettingsLayout.stack(autoplay, note: "For sites without their own choice in Site Info (the button before the address). Applies from each page's next load.")),
         ])
         advanced = SettingsLayout.grid([
             ("New tabs:", SettingsLayout.stack(switchToNewTabs, note: "For links you ⌘-click or middle-click, and Open in New Tab from a link's or image's menu. Hold ⇧ as you click to get the other way.")),
@@ -220,6 +235,7 @@ final class GeneralSettingsPane: NSViewController {
         printBackgrounds.state = BrowserSettings.printBackgrounds(in: AppSettings.defaults) ? .on : .off
         switchToNewTabs.state = BrowserSettings.switchToNewTabs(in: AppSettings.defaults) ? .on : .off
         webInspector.state = BrowserSettings.allowsWebInspector(in: AppSettings.defaults) ? .on : .off
+        autoplay.selectItem(withTag: BrowserSettings.autoplayDefault(in: AppSettings.defaults).rawValue)
         let current = BrowserSettings.sleepMinutes(in: AppSettings.defaults)
         sleep.removeAllItems()
         for m in BrowserSettings.sleepMenu(current: current) {
@@ -255,6 +271,14 @@ final class GeneralSettingsPane: NSViewController {
     }
 
     @objc private func barChanged() { bookmarksBar?.state = BookmarksBarSetting.isShown ? .on : .off }
+
+    /// Read at each main-frame navigation decision: applies from the next load.
+    @objc func chooseAutoplay(_ sender: NSPopUpButton) {
+        guard let p = AutoplayPolicy(rawValue: sender.selectedTag()) else { return }
+        BrowserSettings.setAutoplayDefault(p, in: AppSettings.defaults)
+        // An open Site Info shows what its site gets now.
+        NotificationCenter.default.post(name: SiteInfo.exceptionsChanged, object: nil)
+    }
 
     @objc func chooseSleep(_ sender: NSPopUpButton) {
         guard let m = sender.selectedItem?.representedObject as? Double else { return }
