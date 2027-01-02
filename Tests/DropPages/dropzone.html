@@ -1,0 +1,7 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Drop zone</title></head>
+<body style="margin:0"><div style="position:fixed;inset:0;background:#def">Drop files here</div>
+<script>
+addEventListener("dragover", e => e.preventDefault());
+addEventListener("drop", e => { e.preventDefault(); document.title = "Drop zone got:" + e.dataTransfer.files.length; });
+</script></body></html>

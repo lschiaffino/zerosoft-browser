@@ -47,6 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var saveTest: SaveTest?
     var shareTest: ShareTest?
     var openFileTest: OpenFileTest?
+    var dropTest: DropTest?
     var formTest: FormTest?
     var userInfoTest: UserInfoTest?
 
@@ -57,7 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = CommandLine.arguments
-        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--historywindow-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test", "--sitedata-test", "--settings-test", "--print-test", "--save-test", "--share-test", "--openfile-test", "--form-test", "--userinfo-test","--audio-test", "--pin-test", "--tabsearch-test", "--closedwindow-test", "--reorder-test", "--verticaltabs-test", "--tabscroll-test", "--tabgroups-test", "--grouplinks-test", "--blocking-test", "--tracker-bench", "--watchdog-test", "--lookalike-test", "--linktracking-test", "--linkclick-test", "--reader-test", "--fullscreen-test", "--pip-test", "--geo-test"].contains { args.contains($0) }
+        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--historywindow-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test", "--sitedata-test", "--settings-test", "--print-test", "--save-test", "--share-test", "--openfile-test", "--drop-test", "--form-test", "--userinfo-test","--audio-test", "--pin-test", "--tabsearch-test", "--closedwindow-test", "--reorder-test", "--verticaltabs-test", "--tabscroll-test", "--tabgroups-test", "--grouplinks-test", "--blocking-test", "--tracker-bench", "--watchdog-test", "--lookalike-test", "--linktracking-test", "--linkclick-test", "--reader-test", "--fullscreen-test", "--pip-test", "--geo-test"].contains { args.contains($0) }
         // First, before anything reads a setting: tests never see or change
         // the user's real settings.
         if testMode {
@@ -326,6 +327,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openFileTest = OpenFileTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]),
                                         dir: URL(fileURLWithPath: args[i + 2], isDirectory: true))
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.openFileTest?.run() }
+        } else if let i = args.firstIndex(of: "--drop-test"), i + 3 < args.count, let base = URL(string: args[i + 3]) {
+            let wc = BrowserWindowController(initialURL: nil)
+            windows.append(wc)
+            wc.showWindow(nil)
+            dropTest = DropTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]),
+                                dir: URL(fileURLWithPath: args[i + 2], isDirectory: true), base: base)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.dropTest?.run() }
         } else if let i = args.firstIndex(of: "--form-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
             let wc = BrowserWindowController(initialURL: nil)
             windows.append(wc)

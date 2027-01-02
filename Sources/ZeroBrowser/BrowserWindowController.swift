@@ -1902,6 +1902,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        // A file or link the user dropped on the page, which the page didn't
+        // take: reopened by us (DropOpen.swift), never WebKit's own load.
+        if navigationAction.targetFrame?.isMainFrame == true,
+           let tab = tabs.first(where: { $0.liveWebView === webView }),
+           let item = (webView as? BrowserWebView)?.takeDrop(for: navigationAction) {
+            tab.mainFrameDecisions += 1 // supersedes a re-issue still waiting
+            decisionHandler(.cancel)
+            openDropped(item, in: tab, webView: webView)
+            return
+        }
         // file: only through Open File…'s own loads (OpenFile.swift).
         if navigationAction.request.url?.isFileURL == true {
             guard fileNavigationAllowed(navigationAction, in: webView) else { return decisionHandler(.cancel) }
