@@ -681,6 +681,8 @@ enum MainMenu {
         let downloads = view.addItem(withTitle: "Show Downloads", action: #selector(BrowserWindowController.showDownloads(_:)), keyEquivalent: "l")
         downloads.keyEquivalentModifierMask = [.command, .option]
         view.addItem(withTitle: "Show Bookmarks Bar", action: #selector(BrowserWindowController.toggleBookmarksBar(_:)), keyEquivalent: "B")
+        // ⌘/, as in Safari: the bubble that says where a hovered link goes (LinkStatusUI.swift).
+        view.addItem(withTitle: "Hide Status Bar", action: #selector(BrowserWindowController.toggleStatusBar(_:)), keyEquivalent: "/")
         // As in Chrome: the tabs in a column on the left (VerticalTabs.swift).
         view.addItem(withTitle: "Show Tabs Vertically", action: #selector(BrowserWindowController.toggleVerticalTabs(_:)), keyEquivalent: "")
         // ⌃⌘S, Finder's and Mail's Show/Hide Sidebar: the column down to letters.

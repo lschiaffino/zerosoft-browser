@@ -24,6 +24,7 @@ enum AppSettings {
         BrowserSettings.setSwitchToNewTabs(false, in: suite)
         BrowserSettings.setAutoplayDefault(.default, in: suite)
         BrowserSettings.setReaderAppearance(.default, in: suite)
+        BrowserSettings.setShowsStatusBar(true, in: suite)
     }
 
     static func cleanUpTestSuite() {

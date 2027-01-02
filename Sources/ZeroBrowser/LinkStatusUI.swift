@@ -146,7 +146,20 @@ extension BrowserWindowController {
         return hit.value(forKey: "absoluteLinkURL") as? URL
     }
 
+    /// View ▸ Hide / Show Status Bar (⌘/), for every window, remembered.
+    /// Read once per change, not per mouse move.
+    static var showsStatusBar: Bool = BrowserSettings.showsStatusBar(in: AppSettings.defaults)
+
+    @objc func toggleStatusBar(_ sender: Any?) {
+        Self.showsStatusBar.toggle()
+        BrowserSettings.setShowsStatusBar(Self.showsStatusBar, in: AppSettings.defaults)
+        if !Self.showsStatusBar {
+            for w in (NSApp.delegate as? AppDelegate)?.windows ?? [self] { w.hideLinkStatus() }
+        }
+    }
+
     func updateLinkStatus(_ link: URL?, label: String? = nil, keys: LinkStatus.Keys, pointer: NSPoint) {
+        guard Self.showsStatusBar else { return }
         linkStatusHideWork?.cancel()
         linkStatusHideWork = nil
         guard let link else {

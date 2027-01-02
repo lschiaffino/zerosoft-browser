@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2027-01-02 | View ▸ Hide / Show Status Bar (⌘/): one menu item; one cached Bool checked per hover; nothing at launch or on the load path. Against #141 this session (95.1 / 219.5 MB, 270 ms), flat | 93.8 | 220.2 | — | 269 | 497 |
 | 2027-01-02 | Return with ⌘/⇧/⌥ in the address bar opens a new tab or window (one flags read per Return key press in the bar; nothing at launch or on the load path). Against main (#140) measured this session: 94.3 / 219.3 MB, 274 ms, so flat | 95.1 | 219.5 | — | 270 | 516 |
 | 2027-01-02 | Paste and Go / Paste and Search in the address bar menu (the address bar's own field editor; one clipboard read and clean only when its menu opens; nothing at launch or on the load path). A/B back to back against main (#139): main 93.7 / 219.6 MB, 281 ms; this 94.3 / 219.3 MB, 274 ms, so flat. A first branch run under load read 93.9 / 226.3 MB (5-tab runs spread 218.6–230.5) | 94.3 | 219.3 | — | 274 | 560 |
 | 2027-01-02 | The status bubble shows a shortened address whole after a 1.5 s rest (one timer per new hovered link; nothing at launch or on the load path). A/B back to back against main (#138): main 93.7 / 220.6 MB, 278 ms; this 93.6 / 219.8 MB, 276 ms, so flat. A first branch run read 99.1 / 226.7 MB and 491 ms under machine load; the A/B right after showed it was drift | 93.6 | 219.8 | — | 276 | 550 |

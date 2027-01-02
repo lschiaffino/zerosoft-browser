@@ -127,6 +127,19 @@ private func withSuite(_ body: (UserDefaults) -> Void) {
         #expect(!BrowserSettings.switchToNewTabs(in: d))
     }
 
+    @Test func statusBarOnUnlessHidden() {
+        let name = "status-bar-\(UUID().uuidString)"
+        let d = UserDefaults(suiteName: name)!
+        defer { d.removePersistentDomain(forName: name) }
+        #expect(BrowserSettings.showsStatusBar(in: d))
+        #expect(BrowserSettings.statusBarMenuTitle(shown: true) == "Hide Status Bar")
+        BrowserSettings.setShowsStatusBar(false, in: d)
+        #expect(!BrowserSettings.showsStatusBar(in: d))
+        #expect(BrowserSettings.statusBarMenuTitle(shown: false) == "Show Status Bar")
+        BrowserSettings.setShowsStatusBar(true, in: d)
+        #expect(BrowserSettings.showsStatusBar(in: d))
+    }
+
     @Test func webInspectorOffUnlessTurnedOnAndNeverPrivate() {
         let name = "web-inspector-\(UUID().uuidString)"
         let d = UserDefaults(suiteName: name)!

@@ -188,6 +188,7 @@ extension BrowserWindowController: NSMenuItemValidation {
         if item.action == #selector(toggleBookmarksBar(_:)) {
             item.title = BookmarksBarSetting.isShown ? "Hide Bookmarks Bar" : "Show Bookmarks Bar"
         }
+        if item.action == #selector(toggleStatusBar(_:)) { item.title = BrowserSettings.statusBarMenuTitle(shown: Self.showsStatusBar) }
         if item.action == #selector(toggleVerticalTabs(_:)) { item.title = Self.verticalTabsMenuTitle() }
         if item.action == #selector(toggleTabColumnCollapsed(_:)) {
             item.title = Self.collapseTabColumnMenuTitle()
