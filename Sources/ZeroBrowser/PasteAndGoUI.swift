@@ -6,6 +6,18 @@ import BrowserCore
 final class AddressFieldEditor: NSTextView {
     weak var controller: BrowserWindowController?
 
+    /// The modifier keys of the Return being handled (Return or Enter
+    /// pressed with ⌘, ⇧, ⌥…), nil outside such a key press. Read from the
+    /// key event itself: `NSApp.currentEvent` isn't it on every path.
+    private(set) var returnFlags: NSEvent.ModifierFlags?
+
+    override func keyDown(with event: NSEvent) {
+        let isReturn = event.keyCode == 36 || event.keyCode == 76
+        returnFlags = isReturn ? event.modifierFlags : nil
+        defer { returnFlags = nil }
+        super.keyDown(with: event)
+    }
+
     override func menu(for event: NSEvent) -> NSMenu? {
         // A copy: AppKit may hand back a menu it shares with other text
         // views, which must never keep this window's item (or a stale one).

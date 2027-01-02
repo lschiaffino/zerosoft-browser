@@ -1599,10 +1599,20 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             // ⇧⌫ on a highlighted page forgets it (Chrome's gesture).
             guard NSApp.currentEvent?.modifierFlags.contains(.shift) == true else { return false }
             return forgetHighlightedSuggestion()
+        case #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)), #selector(NSResponder.insertLineBreak(_:)):
+            // ⌥Return / ⌃Return; the same commands from other keys (⌃O) stay text edits.
+            guard addressEditor.returnFlags != nil else { return false }
+            return self.control(control, textView: textView, doCommandBy: #selector(NSResponder.insertNewline(_:)))
         case #selector(NSResponder.insertNewline(_:)):
-            if let row = suggestions.selectedRow { pick(row); return true }
-            if let url = Omnibox.url(for: addressField.stringValue) { open(url, typed: true) }
+            // ⌘, ⇧⌘, ⌥ or ⇧ held: a new tab or window (AddressReturn).
+            let target = returnTarget(addressEditor.returnFlags ?? NSApp.currentEvent?.modifierFlags)
+            if let row = suggestions.selectedRow { pick(row, target); return true }
+            if let url = Omnibox.url(for: addressField.stringValue) { go(url, target) }
             return true
+        case NSSelectorFromString("noop:") where addressEditor.returnFlags != nil && !textView.hasMarkedText():
+            // Not while an input method composes: the text isn't typed yet.
+            // ⌘Return has no text binding: AppKit sends noop:, still a Return.
+            return self.control(control, textView: textView, doCommandBy: #selector(NSResponder.insertNewline(_:)))
         default:
             return false
         }
@@ -1653,15 +1663,19 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         open(item.url, typed: true)
     }
 
-    /// Loads `url` in the current tab from the address bar or History menu.
-    func open(_ url: URL, typed: Bool, userInfoApproved: Bool = false) {
+    /// Loads `url` in the current tab from the address bar or History menu,
+    /// or in `target`, a tab behind it (⌘Return), the same way.
+    func open(_ url: URL, typed: Bool, userInfoApproved: Bool = false, in target: Tab? = nil) {
         suggestions.close()
         typedPrefix = ""
-        guard let tab = current else { return }
+        guard let tab = target ?? current else { return }
+        let front = tab === current
         // `paypal.com@evil.com` typed, pasted or picked: asked here, before
         // anything loads (WebKit may move a browser load's user info out of
         // the URL before the policy decision sees it).
         if !userInfoApproved, URLUserInfo.needsConfirmation(to: url, from: tab.committedURL) {
+            // Only the front tab can ask: a tab behind never loads it unasked.
+            guard front else { return }
             askUserInfo(url, in: tab, typed: true)
             address.reset(to: Self.addressText(for: tab))
             syncChrome()
@@ -1685,17 +1699,53 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         tab.openedByPage = false
         // The next main-frame policy decision is this load's own.
         tab.typedAwaitingPolicy = typed
+        guard front else { return syncChrome() }
         window?.makeFirstResponder(tab.webView)
         // Show what the web view actually has, not what was typed.
         address.reset(to: Self.addressText(for: tab))
         syncChrome()
     }
 
-    private func pick(_ row: SuggestionsPopup.Row) {
+    /// Return in the address bar, from the keys held (AddressReturn):
+    /// this tab, a new tab behind or in front, or a new window (private
+    /// from a private window). The same checks as Return for each.
+    func go(_ url: URL, _ target: AddressReturn.Target) {
+        let target = AddressReturn.mustBeInFront(target, hasUserInfo: URLUserInfo.has(url))
+        guard case .currentTab = target else {
+            // This tab's bar shows its own page again, as after Escape.
+            suggestions.close()
+            typedPrefix = ""
+            if let tab = current { address.reset(to: Self.addressText(for: tab)) }
+            addressField.stringValue = address.text
+            window?.makeFirstResponder(current?.liveWebView)
+            if case .newTab(let foreground) = target {
+                let at = (tabs.firstIndex { $0 === current } ?? tabs.count - 1) + 1
+                // Joins this tab's group, as a ⌘-clicked link's tab does.
+                let opener = current
+                let tab = makeTab(selecting: foreground, at: at, openedFrom: opener)
+                open(url, typed: true, in: tab)
+            } else {
+                let w = BrowserWindowController(initialURL: nil, mode: mode)
+                (NSApp.delegate as? AppDelegate)?.show(w)
+                w.open(url, typed: true)
+            }
+            return
+        }
+        open(url, typed: true)
+    }
+
+    /// Where the Return being handled opens, from its modifier keys.
+    func returnTarget(_ flags: NSEvent.ModifierFlags? = NSApp.currentEvent?.modifierFlags) -> AddressReturn.Target {
+        let f = flags ?? []
+        return AddressReturn.target(command: f.contains(.command), shift: f.contains(.shift), option: f.contains(.option),
+                                    control: f.contains(.control), switchToNewTabs: Self.switchesToNewTabs)
+    }
+
+    private func pick(_ row: SuggestionsPopup.Row, _ target: AddressReturn.Target = .currentTab) {
         switch row {
-        case .bookmark(let b): if let url = URL(string: b.url) { open(url, typed: true) }
-        case .page(let e): if let url = URL(string: e.url) { open(url, typed: true) }
-        case .search(let q): if let url = Omnibox.url(for: q) { open(url, typed: true) }
+        case .bookmark(let b): if let url = URL(string: b.url) { go(url, target) }
+        case .page(let e): if let url = URL(string: e.url) { go(url, target) }
+        case .search(let q): if let url = Omnibox.url(for: q) { go(url, target) }
         case .tab(let t): switchToTab(t)
         }
     }
