@@ -81,12 +81,19 @@ final class HiddenItemsManager {
 
     func count(for url: URL?) -> Int { items.count(for: url) }
 
-    /// A picked item in a normal window. Returns whether it was added.
+    /// A picked item in a normal window. Returns its selector when it was
+    /// added.
     @discardableResult
-    func hide(_ path: [HiddenItems.Step], on url: URL?) -> Bool {
-        guard items.hide(path, on: url, at: Date()) != nil else { return false }
+    func hide(_ path: [HiddenItems.Step], on url: URL?) -> String? {
+        guard let sel = items.hide(path, on: url, at: Date()) else { return nil }
         save(); rebuild()
-        return true
+        return sel
+    }
+
+    /// Undo while picking: the engine stops hiding that one item.
+    func unhide(_ selector: String, on url: URL?, then: (() -> Void)? = nil) {
+        guard items.unhide(selector, on: url, at: Date()) else { then?(); return }
+        save(); rebuild(then: then)
     }
 
     func showAll(on url: URL?, then: (() -> Void)? = nil) {
@@ -197,10 +204,16 @@ final class HideMessageHandler: NSObject, WKScriptMessageHandler {
         case "done":
             tab.isHidingItems = false
         case "hide":
-            guard let path = Self.parse(body["path"]) else { return }
+            // One entry per pick the picker counted, so its Undo and ours
+            // stay in step even when nothing was saved.
+            guard let path = Self.parse(body["path"]) else { tab.pickedSelectors.append(nil); return }
             // A private window saves nothing: the item went from this page only.
-            if !tab.isPrivate { HiddenItemsManager.shared.hide(path, on: tab.committedURL) }
+            tab.pickedSelectors.append(tab.isPrivate ? nil : HiddenItemsManager.shared.hide(path, on: tab.committedURL))
             tab.onHiddenItem?(path)
+        case "undo":
+            // Only what this session added: the picker can't name a selector.
+            guard let last = tab.pickedSelectors.popLast() else { return }
+            if let sel = last { HiddenItemsManager.shared.unhide(sel, on: tab.committedURL) { [weak tab] in tab?.onUndoneItem?() } } else { tab.onUndoneItem?() }
         default: break
         }
     }
@@ -259,9 +272,25 @@ extension BrowserWindowController {
         guard canHideItems, let wv = tab.liveWebView else { return NSSound.beep() }
         tab.isHidingItems = true
         window?.makeFirstResponder(wv) // Esc reaches the picker
-        tab.hideCall("return zsHide.start(text, done)", ["text": Self.hideBannerText + " Esc when done.", "done": "Done"]) { [weak tab] ok in
+        tab.hideCall("return zsHide.start(text, done, undo)", ["text": Self.hideBannerText + " Esc when done.", "done": "Done", "undo": "Undo"]) { [weak tab] ok in
             if (ok as? Bool) != true { tab?.isHidingItems = false }
         }
+    }
+
+    static let reloadItemIdentifier = NSUserInterfaceItemIdentifier("WKMenuItemIdentifierReload")
+    static let hideItemsMenuIdentifier = NSUserInterfaceItemIdentifier("zsHideDistractingItems")
+
+    /// Right-click on a page's background (WebKit's menu with Reload: no
+    /// link, image or selection): Hide Distracting Items… after Reload, for
+    /// the tab on screen only.
+    func addHideItemsItem(to menu: NSMenu, webView: WKWebView, inMainFrame: Bool) {
+        guard inMainFrame, webView === current?.liveWebView, current?.isHidingItems == false, canHideItems,
+              let i = menu.items.firstIndex(where: { $0.identifier == Self.reloadItemIdentifier }),
+              !menu.items.contains(where: { $0.identifier == Self.hideItemsMenuIdentifier }) else { return }
+        let item = NSMenuItem(title: "Hide Distracting Items…", action: #selector(toggleHidingItems(_:)), keyEquivalent: "")
+        item.target = self
+        item.identifier = Self.hideItemsMenuIdentifier
+        menu.insertItem(item, at: i + 1)
     }
 
     @objc func showHiddenItems(_ sender: Any?) {

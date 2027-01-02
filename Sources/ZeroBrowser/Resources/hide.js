@@ -7,7 +7,11 @@
 (() => {
   if (window.zsHide) return;
   const post = (m) => { try { window.webkit.messageHandlers.zsHide.postMessage(m); } catch (e) {} };
-  let host = null, box = null, banner = null, target = null, picked = 0;
+  let host = null, box = null, banner = null, undoButton = null, target = null;
+  // This session's picks, newest last: each element and the inline style it
+  // had, so Undo puts it back as it was.
+  let picks = [];
+  const touched = ['transition', 'opacity', 'display'];
 
   // The element under the pointer, or, for inline content (a link, a
   // span of text), the box it sits in: an item is a box, as in Safari.
@@ -65,11 +69,19 @@
 
   function onMove(e) {
     if (!e.isTrusted) return;
+    if (inBanner(e)) return place(null);
     const el = underPoint(e.clientX, e.clientY);
     place(hideable(el) && pathOf(el) ? el : null);
   }
 
-  const inBanner = (e) => e.composedPath().includes(banner);
+  // By position: the host's own listeners can't see into its closed shadow
+  // root (composedPath() stops at the host), so a click on Undo or Done
+  // would otherwise count as a pick of what lies under the banner.
+  const inBanner = (e) => {
+    if (!banner) return false;
+    const r = banner.getBoundingClientRect();
+    return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+  };
 
   function onClick(e) {
     if (inBanner(e)) return; // the Done button
@@ -78,22 +90,65 @@
     const el = underPoint(e.clientX, e.clientY);
     const path = hideable(el) ? pathOf(el) : null;
     if (!path) return;
+    // A second click while it fades (a double-click) is the same pick.
+    if (picks.some((p) => p.el === el || p.el.contains(el))) return;
+    const before = touched.map((p) => [p, el.style.getPropertyValue(p), el.style.getPropertyPriority(p)]);
     el.style.setProperty('transition', 'opacity .2s', 'important');
     el.style.setProperty('opacity', '0', 'important');
-    setTimeout(() => el.style.setProperty('display', 'none', 'important'), 200);
-    picked++;
+    // What we set, as the page reads it back: Undo puts back only those.
+    const ours = { transition: el.style.getPropertyValue('transition'), opacity: el.style.getPropertyValue('opacity') };
+    const pick = { el, before, ours, timer: 0 };
+    pick.timer = setTimeout(() => { el.style.setProperty('display', 'none', 'important'); ours.display = el.style.getPropertyValue('display'); }, 200);
+    picks.push(pick);
+    undoButton.style.display = '';
     place(null);
     post({ type: 'hide', path });
   }
 
-  function onKey(e) {
-    if (e.isTrusted && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); stop(true); }
+  // The last pick comes back (the browser drops its rule too).
+  function undo() {
+    const p = picks.pop();
+    if (!p) return false;
+    clearTimeout(p.timer);
+    for (const [prop, value, prio] of p.before) {
+      // A style the page set since (say it closed that popup) stays.
+      if (!(prop in p.ours) || p.el.style.getPropertyValue(prop) !== p.ours[prop]) continue;
+      if (value) p.el.style.setProperty(prop, value, prio); else p.el.style.removeProperty(prop);
+    }
+    if (!picks.length) undoButton.style.display = 'none';
+    post({ type: 'undo' });
+    return true;
   }
 
-  function start(text, doneTitle) {
-    if (host) return true;
+  function onKey(e) {
+    if (!e.isTrusted) return;
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); stop(true); return; }
+    // Cmd-Z undoes a pick, one per press (a held key doesn't undo them all).
+    // Neither it nor Shift-Cmd-Z reaches the page's own undo while picking
+    // (page listeners registered before ours still see the key).
+    if (e.metaKey && !e.altKey && !e.ctrlKey && (e.key === 'z' || e.key === 'Z')) {
+      e.preventDefault(); e.stopPropagation();
+      if (!e.shiftKey && !e.repeat) undo();
+    }
+  }
+
+  const hostStyle = 'all: initial !important; position: fixed !important; inset: 0 !important; z-index: 2147483647 !important; cursor: crosshair !important;';
+  let guard = null;
+
+  // The page can reach the host element (not inside it): a script that
+  // restyles it (invisible, moved) to trick a click onto Undo or Done gets
+  // its style put back, and the buttons act only while it's visible.
+  const hostIntact = () => !!host && host.isConnected && getComputedStyle(host).opacity === '1' &&
+    getComputedStyle(host).transform === 'none' && getComputedStyle(document.documentElement).opacity === '1';
+
+  function start(text, doneTitle, undoTitle) {
+    // A picker native doesn't know about (it thinks none is running): start afresh.
+    if (host) stop(false);
     host = document.createElement('div');
-    host.style.cssText = 'all: initial !important; position: fixed !important; inset: 0 !important; z-index: 2147483647 !important; cursor: crosshair !important;';
+    host.style.cssText = hostStyle;
+    const canon = host.style.cssText; // as the engine writes it back
+    guard = new MutationObserver(() => { if (host && host.style.cssText !== canon) host.style.cssText = hostStyle; });
+    guard.observe(host, { attributes: true });
     const root = host.attachShadow({ mode: 'closed' });
     const dark = matchMedia('(prefers-color-scheme: dark)').matches;
     root.innerHTML = '<style>' +
@@ -104,17 +159,27 @@
       (dark ? 'background:rgba(40,40,42,.96);color:#eee;' : 'background:rgba(255,255,255,.97);color:#222;') +
       'box-shadow:0 2px 12px rgba(0,0,0,.25)}' +
       'button{font:inherit;padding:3px 12px;border-radius:6px;border:0;background:#007aff;color:#fff;cursor:default}' +
-      '</style><div class="box"></div><div class="bar"><span></span><button></button></div>';
+      'button.undo{background:' + (dark ? 'rgba(255,255,255,.14);color:#eee' : 'rgba(0,0,0,.07);color:#222') + '}' +
+      '</style><div class="box"></div><div class="bar"><span></span><button class="undo"></button><button class="done"></button></div>';
     box = root.querySelector('.box');
     banner = root.querySelector('.bar');
     root.querySelector('span').textContent = text;
-    const done = root.querySelector('button');
+    undoButton = root.querySelector('.undo');
+    undoButton.textContent = undoTitle;
+    undoButton.style.display = 'none';
+    undoButton.addEventListener('click', (e) => { e.stopPropagation(); if (e.isTrusted && hostIntact()) undo(); });
+    const done = root.querySelector('.done');
     done.textContent = doneTitle;
-    done.addEventListener('click', (e) => { e.stopPropagation(); if (e.isTrusted) stop(true); });
+    done.addEventListener('click', (e) => { e.stopPropagation(); if (e.isTrusted && hostIntact()) stop(true); });
     host.addEventListener('mousemove', onMove, true);
     host.addEventListener('click', onClick, true);
     for (const t of ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'auxclick', 'dblclick', 'contextmenu']) {
       host.addEventListener(t, (e) => { if (inBanner(e)) return; e.preventDefault(); e.stopPropagation(); }, true);
+    }
+    // The banner's own events reach its buttons (stopping them at the host's
+    // capture would stop them there too), then go no further up the page.
+    for (const t of ['click', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'auxclick', 'dblclick', 'contextmenu']) {
+      host.addEventListener(t, (e) => { if (inBanner(e)) e.stopPropagation(); }, false);
     }
     window.addEventListener('keydown', onKey, true);
     document.documentElement.appendChild(host);
@@ -124,13 +189,22 @@
   function stop(tell) {
     if (!host) return;
     window.removeEventListener('keydown', onKey, true);
+    if (guard) guard.disconnect();
+    guard = null;
     host.remove();
-    host = box = banner = target = null;
+    host = box = banner = undoButton = target = null;
+    picks = [];
     if (tell) post({ type: 'done' });
   }
+
+  // Leaving the page (it may come back from the back/forward cache): the
+  // picker ends with it, as native's does on the next commit.
+  window.addEventListener('pagehide', () => stop(false));
 
   // Test aid: what the picker would report for the element at (x, y).
   function pathAt(x, y) { const el = underPoint(x, y); return hideable(el) ? pathOf(el) : null; }
 
-  Object.defineProperty(window, 'zsHide', { value: Object.freeze({ start, stop, pathAt, active: () => !!host }) });
+  Object.defineProperty(window, 'zsHide', { value: Object.freeze({ start, stop, pathAt, active: () => !!host, undoShown: () => !!undoButton && undoButton.style.display !== 'none',
+    // Test aid: the center of the Undo or Done button.
+    buttonCenter: (undo) => { if (!banner) return null; const r = (undo ? undoButton : banner.querySelector('.done')).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; } }) });
 })();

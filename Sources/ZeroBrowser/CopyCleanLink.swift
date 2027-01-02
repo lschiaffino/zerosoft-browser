@@ -22,6 +22,7 @@ extension BrowserWindowController {
         addOpenLinkItems(to: menu, link: link, inMainFrame: inMainFrame, webView: webView)
         addOpenImageItems(to: menu, image: Self.hitTestURL(of: element, "absoluteImageURL"), inMainFrame: inMainFrame, webView: webView)
         Self.addCopyWithoutTracking(to: menu, link: link, target: self)
+        addHideItemsItem(to: menu, webView: webView, inMainFrame: inMainFrame)
         // Selected text: our search in place of the system's (SelectionSearchUI).
         replaceSelectionSearch(in: menu, webView: webView, element: element) { [weak self] menu in
             self?.contextMenuForTest?(menu)
