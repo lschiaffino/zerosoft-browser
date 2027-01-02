@@ -117,17 +117,26 @@ extension BrowserWindowController {
     /// WebKit SPI (WKUIDelegatePrivate): the pointer moved over the page, or
     /// held keys changed. `hitTestResult` is a `_WKHitTestResult`; only its
     /// `absoluteLinkURL` and `linkLabel` (the link's text) are read. Called for every web view of this window:
-    /// only the tab in front shows a bubble.
+    /// only the tab in front shows a bubble, from its Reader view while
+    /// Reader is on screen (the page under it is covered then).
     @objc(_webView:mouseDidMoveOverElement:withFlags:userInfo:)
     func pageHover(_ webView: WKWebView, element: AnyObject?, flags: UInt, userInfo: AnyObject?) {
-        guard webView === current?.liveWebView else { return }
+        guard webView === hoverableWebView else { return }
         let link = Self.hoverLink(element)
         let mods = NSEvent.ModifierFlags(rawValue: flags)
+        // Reader has no ⌥-click download (openReaderLink): ⌥ there opens as usual.
+        let inReader = webView === readerViewStorage?.webView
         let keys = LinkStatus.Keys(command: mods.contains(.command), shift: mods.contains(.shift),
-                                   option: mods.contains(.option), control: mods.contains(.control))
+                                   option: mods.contains(.option) && !inReader, control: mods.contains(.control))
         let point = webContainer.convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil)
         updateLinkStatus(link, label: link == nil ? nil : Self.hoverLabel(element), keys: keys,
                          pointer: hoverPointForTest ?? point)
+    }
+
+    /// The web view whose links the bubble names: Reader's when it is up.
+    var hoverableWebView: WKWebView? {
+        if current?.readerHTML != nil, let rv = readerViewStorage, rv.superview != nil { return rv.webView }
+        return current?.liveWebView
     }
 
     /// `_WKHitTestResult.linkLabel`: the link's text.
