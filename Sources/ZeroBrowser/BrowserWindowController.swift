@@ -1142,6 +1142,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
                                        onToggleBlocking: { [weak self, weak tab] in
                                            guard let tab else { return }
                                            self?.toggleBlocking(in: tab)
+                                       },
+                                       autoplay: autoplayChoice(for: tab),
+                                       onAutoplay: { [weak self, page = tab.committedURL] policy in
+                                           self?.setAutoplay(policy, forPage: page)
                                        }) { [weak self, weak tab] host in
             self?.siteInfoPopover?.close()
             self?.exceptions.https.revokeHTTP(for: host)

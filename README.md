@@ -118,6 +118,17 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   one click mutes those tabs. ⌥-click the speaker of a tab that plays to
   mute every other tab and keep this one. Right-click the speaker for Mute
   Tab, Mute Other Tabs and Unmute Other Tabs.
+- Auto-Play, as in Safari: a page can't start media with sound by itself
+  (Stop Media with Sound, the default). A muted video or one without sound
+  still starts, and a click on the page's Play button plays as usual. A
+  page's own `play()` without a click is refused, and a muted player the
+  page unmutes without a click stops. Site Info (the button before the
+  address) has an Auto-Play menu for the site: Allow All Auto-Play, Stop
+  Media with Sound or Never Auto-Play (not even muted video). The choice
+  applies from the site's next page load (nothing reloads under you; mute
+  the tab to silence a page now), is kept until quit, and a private window
+  starts with the same choices and keeps its own changes. Chrome decides
+  by how often you watched a site's videos before; here the site can't earn it.
 - Right-click a tab: Reload Tab, Duplicate Tab (same page and back list, same
   window; a form result keeps only its address), Mute / Unmute Tab, Pin / Unpin Tab, Close Tab, Close Other Tabs
   (also ⌥⌘W), Close Tabs to the Right. ⌘⇧T brings each back in its place;
@@ -922,6 +933,8 @@ python3 -I scripts/serve-test-pages.py Tests/UserInfoPages 8809   # in another t
 python3 -I scripts/serve-test-pages.py Tests/AudioPages 8805   # in another terminal (::1 too: the cross-site step uses localhost)
 .build/debug/ZeroBrowser --blocking-test out.png http://127.0.0.1:8807/index.html   # serve Tests/BlockingPages (localhost must reach it): a test rule blocks localhost's tracker.js and the bundled EasyPrivacy and EasyList (compiled, over 40k rules each) block the page's own /adobe-analytics.js and /jquery.popunder.js (and let them run with blocking off); Site Info counts the blocked script, image and frame load; Turn Off reloads and lets the page and its frames load it; another site, and the excepted site embedded in it, stay blocked; back and a new tab stay unblocked; a private window starts blocked and its exception stays there; Turn On blocks again; View ▸ Reload Without Blocking unblocks this page once (greyed out while unblocked) and ⌘R blocks again; EasyList's element hiding leaves the page's `.ad--300x250` box on 127.0.0.1 (EasyList's own exception for local addresses), hides it on `[::1]`, and Turn Off there shows it; a script and an image at `user:pw@` addresses are blocked (and load with Turn Off), except on a page opened at a `user:pw@` address; first, with the fresh store, the start page shows while the rules compile, a link clicked on a start page waits for them and the newest one loads blocked once they are in
 .build/debug/ZeroBrowser --audio-test out.png http://127.0.0.1:8805/index.html   # tab sound: speaker on tab and address bar, mute by click and tab menu, page can't unmute, kept across sites, sleep, ⌘⇧T and its pop-ups; another window playing: this window's speaker mutes it in one click (and only it), right-click Mute Tab / Mute Other Tabs / Unmute Other Tabs, ⌥-click mutes the others and keeps this one (plays a very quiet tone)
+python3 -I scripts/serve-test-pages.py Tests/AutoplayPages 8841   # in another terminal
+.build/debug/ZeroBrowser --autoplay-test out.png http://127.0.0.1:8841/index.html   # Auto-Play: by default only the muted player starts, the page's play() without a click is refused, unmuting without a click stops it, a click plays; Site Info's menu (three choices, the site's own) doesn't reload the page; Allow All lets sound start, Never stops even muted; localhost keeps the default; a private window copies the choice and keeps its own; Stop Media with Sound forgets the site
 python3 -I scripts/serve-test-pages.py Tests/PinPages 8806   # in another terminal (::1 too: links to localhost)
 .build/debug/ZeroBrowser --closedwindow-test out.png http://127.0.0.1:8820/other.html   # serve Tests/PinPages: a closed window reopens with ⌘⇧T in place, same tabs, order, pinned, asleep, front tab, back history and closed tabs; window vs tab by which closed last, and File ▸ Reopen's title; ⌘W on the last tab; merged and private windows not kept; private ⌘⇧T opens nothing; Clear History forgets them; Search Tabs lists a closed window as one row (never in a private window), Return reopens it, and a list that is up drops them on Clear History
 .build/debug/ZeroBrowser --pin-test out.png http://127.0.0.1:8806/other.html   # pin/unpin from the tab menu, block order, new tabs and Duplicate after it, Close Other / to the Right keep pinned, ⌘⇧T, session keep and reorder, no sleep; links from a pinned tab: real clicks to another site open a tab (as the page's link, muted, within the pop-up budget), same site / script clicks / unpinned tabs stay

@@ -47,6 +47,11 @@ final class SiteExceptionStore {
         set { value.downloads = newValue }
     }
 
+    var autoplay: AutoplayExceptions {
+        get { value.autoplay }
+        set { value.autoplay = newValue }
+    }
+
     var media: MediaConsent {
         get { value.media }
         set { value.media = newValue }

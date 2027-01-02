@@ -375,6 +375,9 @@ extension BrowserWindowController {
                 let off = Self.canTurnOffBlocking && (once || self.exceptions.blocking.isOff(forPage: url))
                 Self.setContentBlockers(enabled: !off, in: preferences)
                 if let site = BlockingExceptions.site(url) { tab.pendingBlocking[site] = off }
+                // Auto-Play for the new document: the site's choice, or
+                // Stop Media with Sound.
+                Self.setAutoplay(self.exceptions.autoplay.policy(forPage: url), in: preferences)
             }
             decisionHandler(policy, preferences)
         }

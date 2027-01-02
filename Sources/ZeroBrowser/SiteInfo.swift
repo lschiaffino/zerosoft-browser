@@ -58,6 +58,8 @@ enum SiteInfo {
                         onClearSiteData: @escaping (String) -> Void = { _ in },
                         blocking: Blocking? = nil,
                         onToggleBlocking: @escaping () -> Void = {},
+                        autoplay: AutoplayPolicy? = nil,
+                        onAutoplay: @escaping (AutoplayPolicy) -> Void = { _ in },
                         onRevoke: @escaping (String) -> Void) -> NSPopover {
         let state = security(of: tab, httpExceptions: httpExceptions)
         let host = SiteSecurity.displayHost(for: tab.committedURL)
@@ -134,6 +136,10 @@ enum SiteInfo {
 
         if let blocking {
             rows.append(blockingRows(blocking, onToggle: onToggleBlocking))
+        }
+
+        if let autoplay {
+            rows.append(autoplayRows(autoplay, onChange: onAutoplay))
         }
 
         if let store = siteDataStore, SiteData.canClear(url: tab.committedURL), !host.isEmpty {
