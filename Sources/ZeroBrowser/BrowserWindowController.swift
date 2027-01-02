@@ -206,7 +206,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     let linkStatus = LinkStatusBubble()
     var linkStatusHideWork: DispatchWorkItem?
     /// The last link described, so moves over it don't rebuild the text.
-    var linkStatusLast: (url: URL, keys: LinkStatus.Keys, line: LinkStatus.Line)?
+    var linkStatusLast: (url: URL, label: String?, keys: LinkStatus.Keys, line: LinkStatus.Line)?
     var linkStatusSize: NSSize?
     /// Tests: the pointer position (webContainer coordinates) to place the
     /// bubble against, and a call each time it's placed.

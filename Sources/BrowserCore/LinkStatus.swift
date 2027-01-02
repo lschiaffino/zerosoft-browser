@@ -59,12 +59,16 @@ public enum LinkStatus {
         }
     }
 
-    public static func line(for url: URL, keys: Keys = Keys(), switchToNewTabs: Bool = false) -> Line {
+    /// `label` is the link's text as the page shows it (see `LinkText`).
+    public static func line(for url: URL, label: String? = nil, keys: Keys = Keys(), switchToNewTabs: Bool = false) -> Line {
         let scheme = url.scheme?.lowercased() ?? ""
         switch scheme {
         case "http", "https":
             var line = web(url, secure: scheme == "https")
             line.action = action(keys: keys, switchToNewTabs: switchToNewTabs, downloads: true)
+            if let says = LinkText.mismatch(label: label, target: url) {
+                line.warning = [line.warning, says].compactMap { $0 }.joined(separator: " · ")
+            }
             return line
         case "javascript":
             return Line(lead: "Runs a script on this page")

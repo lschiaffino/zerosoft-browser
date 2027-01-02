@@ -72,6 +72,23 @@ final class LinkStatusTest {
                     check(bubble.line?.text == "Runs a script on this page", "a script link says so, without its code (\(bubble.line?.text ?? "none"))")
                     hover("mail") { [self] in
                         check(bubble.line?.text == "Email to someone@example.com", "a mailto link (\(bubble.line?.text ?? "none"))")
+                        linkText()
+                    }
+                }
+            }
+        }
+    }
+
+    /// Link text that is an address: warned only when it names another site.
+    private func linkText() {
+        hover("says") { [self] in
+            check(bubble.line?.warning == "link text says paypal.com" && bubble.line?.host == hostPort,
+                  "text paypal.com on a link to another site: warned (\(bubble.line?.text ?? "none"))")
+            shoot(suffix: ".says") { [self] in
+                hover("sayssame") { [self] in
+                    check(bubble.line?.warning == nil, "text naming the site it opens: no warning (\(bubble.line?.text ?? "none"))")
+                    hover("saysfile") { [self] in
+                        check(bubble.line?.warning == nil, "text like report.pdf isn't taken for an address (\(bubble.line?.text ?? "none"))")
                         narrow()
                     }
                 }
