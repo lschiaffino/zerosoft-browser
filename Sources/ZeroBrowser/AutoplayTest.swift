@@ -48,6 +48,9 @@ final class AutoplayTest {
     private func byDefault() {
         state { [self] s in
             check(s == "paused,playing", "default: the player with sound waits, the muted one plays (\(s))")
+            check(!controller.autoplayButton.isHidden, "the address bar shows the Auto-Play button")
+            check(controller.autoplayButton.toolTip == "Auto-Play stopped media with sound on this page. Click to change Auto-Play for this site.",
+                  "it says media with sound was stopped (\(controller.autoplayButton.toolTip ?? "-"))")
             js("tryPlay()") { [self] _ in
                 after(0.6) { [self] in
                     js("lastTry") { [self] r in
@@ -57,7 +60,7 @@ final class AutoplayTest {
                                 state { [self] s in
                                     check(s == "paused,paused",
                                           "a page unmuting its player without a click doesn't get sound (\(s))")
-                                    click()
+                                    tabSwitch()
                                 }
                             }
                         }
@@ -65,6 +68,30 @@ final class AutoplayTest {
                 }
             }
         }
+    }
+
+    /// The button follows the tab in front: a quiet page has none, and
+    /// coming back shows it again.
+    private func tabSwitch() {
+        let first = controller.current
+        guard var c = URLComponents(url: page, resolvingAgainstBaseURL: false) else { return finish() }
+        c.path = "/quiet.html"
+        var done = false
+        controller.onFinishLoad = { [self] _ in
+            guard !done else { return }
+            done = true
+            controller.onFinishLoad = nil
+            after(1.0) { [self] in
+                check(controller.current !== first && controller.autoplayButton.isHidden, "a page without media: no Auto-Play button")
+                if let first { controller.select(first) }
+                after(0.3) { [self] in
+                    check(controller.current === first && !controller.autoplayButton.isHidden, "back on the page: the button is back")
+                    if let quiet = controller.tabs.last, quiet !== first { controller.close(quiet, remember: false) }
+                    after(0.3) { [self] in click() }
+                }
+            }
+        }
+        _ = controller.addTab(url: TestPages.fresh(c.url ?? page))
     }
 
     /// Play, as a click on the page (callAsyncJavaScript counts as one).
@@ -94,8 +121,11 @@ final class AutoplayTest {
     }
 
     private func siteInfo() {
-        openSiteInfo { [self] p in
-            check(p != nil, "Site Info shows the Auto-Play menu")
+        check(!controller.autoplayButton.isHidden, "after a click played it, the button stays for the page")
+        controller.autoplayButton.performClick(nil)
+        after(0.5) { [self] in
+            let p = popUp()
+            check(p != nil, "the Auto-Play button opens Site Info at the Auto-Play menu")
             check(p?.itemTitles == ["Allow All Auto-Play", "Stop Media with Sound", "Never Auto-Play"], "with Safari's three choices")
             check(p?.titleOfSelectedItem == "Stop Media with Sound", "the site's choice: Stop Media with Sound (\(p?.titleOfSelectedItem ?? "-"))")
             shoot(suffix: "-siteinfo") { [self] in
@@ -119,6 +149,7 @@ final class AutoplayTest {
         let tab = controller.current
         state { [self] s in
             check(s == "playing,playing", "Allow All Auto-Play: the player with sound starts by itself (\(s))")
+            check(controller.autoplayButton.isHidden, "nothing stopped: no Auto-Play button")
             waitFor({ tab?.audio.isPlaying == true }, "WebKit reports the sound") { [self] in
                 js("stopAll()") { [self] _ in redirects() }
             }
@@ -173,6 +204,7 @@ final class AutoplayTest {
     private func never() {
         state { [self] s in
             check(s == "paused,paused", "Never Auto-Play: not even the muted player starts (\(s))")
+            check(!controller.autoplayButton.isHidden, "Never Auto-Play: the button shows")
             js("tryPlay()") { [self] _ in
                 after(0.6) { [self] in
                     js("lastTry") { [self] r in
@@ -192,6 +224,7 @@ final class AutoplayTest {
         load(TestPages.fresh(other)) { [self] in
             state { [self] s in
                 check(s == "paused,playing", "another site keeps Stop Media with Sound (\(s))")
+                check(!controller.autoplayButton.isHidden, "and shows the button")
                 privateWindow()
             }
         }

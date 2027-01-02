@@ -72,6 +72,32 @@ import Testing
         #expect(a.policy(forPage: URL(string: "https://s4.example/")!) == .stopWithSound)
     }
 
+    @Test func noticeStartsEmpty() {
+        let n = AutoplayNotice()
+        #expect(!n.stopped && !n.stoppedWithSound)
+    }
+
+    @Test func noticeRecordsOnlyPreventedMedia() {
+        var n = AutoplayNotice()
+        // 1 = played after being prevented, 2 = ended, 3 = user interfered: not a stop.
+        for e in [1, 2, 3, 99, -1] {
+            let changed = n.handle(event: e, flags: AutoplayNotice.hasAudioFlag)
+            #expect(!changed)
+        }
+        #expect(!n.stopped)
+        let silent = n.handle(event: AutoplayNotice.didPreventEvent, flags: 0)
+        #expect(silent && n.stopped && !n.stoppedWithSound)
+        #expect(n.summary == "Auto-Play stopped media on this page. Click to change Auto-Play for this site.")
+        let again = n.handle(event: 0, flags: 1 << 1)
+        #expect(!again) // nothing new to show
+        let sound = n.handle(event: 0, flags: AutoplayNotice.hasAudioFlag | 1 << 2)
+        #expect(sound && n.stoppedWithSound)
+        #expect(n.summary == "Auto-Play stopped media with sound on this page. Click to change Auto-Play for this site.")
+        // A later silent stop doesn't take back "with sound".
+        n.handle(event: 0, flags: 0)
+        #expect(n.stoppedWithSound)
+    }
+
     @Test func privateWindowCopiesAndStaysApart() {
         var s = SiteExceptions()
         s.autoplay.set(.allowAll, forPage: page)

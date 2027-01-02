@@ -199,6 +199,8 @@ final class Tab: NSObject {
     let isPrivate: Bool
     /// Pop-ups this tab's pages asked for: blocked list and click budget.
     var popupGate = PopupGate()
+    /// What Auto-Play stopped on the page on screen (the address bar's button).
+    var autoplayNotice = AutoplayNotice()
     /// Loads the blocking rules stopped since the page in front committed
     /// (WebKit reports each one; see `BrowserWindowController`).
     var blockedOnPage = 0
@@ -463,6 +465,7 @@ final class Tab: NSObject {
         crashNotice = nil
         reloadOnSelect = false
         popupGate.pageChanged()
+        autoplayNotice = AutoplayNotice()
         blockedOnPage = 0
         strippedOnPage = pendingStripped.flatMap { $0.url == committedURL ? $0.removed : nil } ?? []
         openedByClick = false

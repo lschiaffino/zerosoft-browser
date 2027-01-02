@@ -90,3 +90,36 @@ public struct AutoplayExceptions: Equatable, Sendable {
     /// the normal windows' set already does.
     public func forPrivateWindow() -> AutoplayExceptions { self }
 }
+
+/// What Auto-Play stopped on the page on screen, for the address bar's
+/// Auto-Play button (Safari shows the same hint). Fed by WebKit's
+/// autoplay events; reset when a new page commits.
+public struct AutoplayNotice: Equatable, Sendable {
+    /// WebKit's `_WKAutoplayEvent`: 0 = media was prevented from playing.
+    public static let didPreventEvent = 0
+    /// `_WKAutoplayEventFlags`: the prevented media has sound.
+    public static let hasAudioFlag: UInt = 1 << 0
+
+    /// Something was stopped on this page (with sound or without).
+    public private(set) var stopped = false
+    /// At least one of them had sound.
+    public private(set) var stoppedWithSound = false
+
+    public init() {}
+
+    /// Returns true when the button's state changed.
+    @discardableResult
+    public mutating func handle(event: Int, flags: UInt) -> Bool {
+        guard event == Self.didPreventEvent else { return false }
+        let before = self
+        stopped = true
+        if flags & Self.hasAudioFlag != 0 { stoppedWithSound = true }
+        return self != before
+    }
+
+    /// What the button's tooltip (and VoiceOver) says.
+    public var summary: String {
+        (stoppedWithSound ? "Auto-Play stopped media with sound on this page." : "Auto-Play stopped media on this page.")
+            + " Click to change Auto-Play for this site."
+    }
+}

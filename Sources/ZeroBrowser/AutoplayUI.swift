@@ -25,6 +25,29 @@ extension BrowserWindowController {
         return exceptions.autoplay.policy(forPage: tab.committedURL)
     }
 
+    /// The address bar's Auto-Play button: shown while the page in front
+    /// had media stopped (a web page with a site, and the SPI there to
+    /// change it), like Safari's. A click opens Site Info at its menu.
+    func syncAutoplayButton() {
+        guard let tab = current, tab.autoplayNotice.stopped, autoplayChoice(for: tab) != nil else {
+            autoplayButton.isHidden = true
+            return
+        }
+        autoplayButton.isHidden = false
+        autoplayButton.toolTip = tab.autoplayNotice.summary
+        autoplayButton.setAccessibilityLabel(tab.autoplayNotice.summary)
+    }
+
+    /// WebKit SPI (`WKUIDelegatePrivate`): the page's media autoplay
+    /// events. Only "prevented" is used, with its has-audio flag; the
+    /// event carries no address and nothing is kept past the page.
+    @objc(_webView:handleAutoplayEvent:withFlags:)
+    func handleAutoplayEvent(_ webView: WKWebView, event: Int, flags: UInt) {
+        guard let tab = tabs.first(where: { $0.liveWebView === webView }),
+              tab.autoplayNotice.handle(event: event, flags: flags) else { return }
+        if tab === current { syncAutoplayButton() }
+    }
+
     /// Site Info's Auto-Play menu: sets the choice for the site of `page`,
     /// the page Site Info opened for (not wherever the tab is by the time
     /// the user picks), in this window's set. Like Safari, it applies from

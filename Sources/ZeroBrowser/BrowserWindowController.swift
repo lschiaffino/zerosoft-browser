@@ -37,6 +37,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     private let downloadsButton = BrowserWindowController.iconButton("arrow.down.circle", "Downloads (⌥⌘L)")
     /// Shown when the page had pop-ups blocked (or its site is allowed); menu in Popups.swift.
     let popupButton = BrowserWindowController.iconButton("macwindow.badge.plus", "Pop-up blocked")
+    /// Shown when Auto-Play stopped media on the page; opens Site Info (AutoplayUI.swift).
+    let autoplayButton = BrowserWindowController.iconButton("play.slash", "Auto-Play stopped media")
     /// Allowed popups in this window, all tabs together (see PopupBurst).
     var popupBurst = PopupBurst()
     private var downloadsPopover: NSPopover?
@@ -331,6 +333,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         downloadsButton.target = self; downloadsButton.action = #selector(showDownloads(_:))
         popupButton.target = self; popupButton.action = #selector(showPopupMenu(_:))
         popupButton.isHidden = true
+        autoplayButton.target = self; autoplayButton.action = #selector(showSiteInfo(_:))
+        autoplayButton.setAccessibilityIdentifier("autoplayStopped")
+        autoplayButton.isHidden = true
         bookmarkButton.target = self; bookmarkButton.action = #selector(bookmarkPage(_:))
         bookmarkButton.isHidden = true
         shareButton.target = self; shareButton.action = #selector(sharePage(_:))
@@ -450,7 +455,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         tabRow.menu = tabLayoutMenu()
         self.tabRow = tabRow
 
-        let toolbar = NSStackView(views: [backButton, forwardButton, reloadButton, securityButton, addressField, captureButton, audioButton, readerStyleButton, readerButton, zoomButton, bookmarkButton, shareButton, popupButton, shieldLabel, downloadsButton, agentButton])
+        let toolbar = NSStackView(views: [backButton, forwardButton, reloadButton, securityButton, addressField, captureButton, audioButton, autoplayButton, readerStyleButton, readerButton, zoomButton, bookmarkButton, shareButton, popupButton, shieldLabel, downloadsButton, agentButton])
         toolbar.orientation = .horizontal
         toolbar.spacing = 8
         toolbar.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
@@ -1015,6 +1020,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         syncZoomButton()
         syncCaptureButton()
         syncAudioButton()
+        syncAutoplayButton()
         syncShieldLabel()
         syncReaderButton()
     }
