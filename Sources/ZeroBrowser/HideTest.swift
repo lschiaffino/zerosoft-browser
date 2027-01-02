@@ -11,6 +11,12 @@ import WebKit
 /// - real clicks hide an item with an id, a link's card, a second `aside`
 ///   without id (by position), and a box whose id is `x, body` without
 ///   hiding the body or anything else;
+/// - the page background's right-click menu offers it after Reload (a
+///   link's doesn't) and starts picking;
+/// - Undo: a page's synthetic Cmd-Z undoes nothing; Cmd-Z, then the Undo
+///   button, bring back the last two picks (page and engine), and they can
+///   be picked again; in a private window too; a click on the Done button
+///   ends picking and picks nothing under the banner;
 /// - Esc ends picking;
 /// - after a reload the engine hides them (no inline style, and the page
 ///   setting `display: block` can't bring one back); another page of the
@@ -61,7 +67,32 @@ final class HideTest {
         check(item.isEnabled && item.title == "Hide Distracting Items…", "the View menu offers Hide Distracting Items… (\(item.title))")
         check(!menuItem(#selector(BrowserWindowController.showHiddenItems(_:))).isEnabled, "Show Hidden Items is greyed out with nothing hidden")
         controller.current?.onHiddenItem = { [weak self] p in self?.picked.append(p) }
-        controller.toggleHidingItems(nil)
+        contextMenus()
+    }
+
+    // 1b. The page's right-click menu: not on a link; after Reload on the
+    // page's background, and it starts picking.
+    private func contextMenus() {
+        let id = BrowserWindowController.hideItemsMenuIdentifier
+        rightClick(atElement: "lnk") { [self] menu in
+            check(menu != nil && !(menu?.items.contains { $0.identifier == id } ?? true),
+                  "a link's menu has no Hide Distracting Items (\(menu?.items.map(\.title) ?? []))")
+            guard let wv = controller.current?.liveWebView else { return finish() }
+            // The page's background, right of the heading.
+            rightClick(at: CGPoint(x: wv.bounds.width - 30, y: 30)) { [self] menu in
+                let items = menu?.items ?? []
+                let i = items.firstIndex { $0.identifier == id }
+                let afterReload = i.map { $0 > 0 && items[$0 - 1].identifier == BrowserWindowController.reloadItemIdentifier } ?? false
+                check(afterReload && i.map { items[$0].title } == "Hide Distracting Items…",
+                      "the page's menu offers Hide Distracting Items… after Reload (\(items.map(\.title)))")
+                guard let i, let action = items[i].action else { return finish() }
+                NSApp.sendAction(action, to: items[i].target, from: items[i])
+                startedPicking()
+            }
+        }
+    }
+
+    private func startedPicking() {
         waitFor({ [self] in controller.current?.isHidingItems == true }, "picking starts") { [self] in
             after(0.5) { [self] in
                 check(menuItem(#selector(BrowserWindowController.toggleHidingItems(_:))).title == "Done Hiding Items", "the item then says Done Hiding Items")
@@ -139,7 +170,7 @@ final class HideTest {
                 let sels = manager.items.selectors(for: page)
                 check(sels.last == "div#x\\2c \\20 body", "a hostile id is escaped, not a selector list (\(sels.last ?? ""))")
                 check(sels.allSatisfy { !$0.contains(",") }, "no saved selector has a comma")
-                loose()
+                undoSynthetic()
             }
         }
     }
@@ -148,9 +179,88 @@ final class HideTest {
         click(selector: ".loose") { [self] in
             after(0.8) { [self] in
                 js("getComputedStyle(document.querySelector('.loose')).display") { [self] d in
-                    check(picked.count == 4 && (d as? String) == "block" && manager.count(for: page) == 4,
+                    check(picked.count == 6 && (d as? String) == "block" && manager.count(for: page) == 4,
                           "a banner outside body (no anchored selector) isn't picked (\(d ?? "nil"), \(picked.count))")
                     escape()
+                }
+            }
+        }
+    }
+
+    // 3b. Undo, one item at a time, never from the page.
+    private func undoSynthetic() {
+        js("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true })); 1") { [self] _ in
+            after(0.6) { [self] in
+                check(manager.count(for: page) == 4, "a page's synthetic Cmd-Z undoes nothing (\(manager.count(for: page)))")
+                hideJS("return zsHide.undoShown()") { [self] r in
+                    check((r as? Bool) == true, "the banner shows Undo after a pick")
+                    // The page can reach the layer: making it invisible (to
+                    // trick a click onto Undo) doesn't stick.
+                    js("const h = document.documentElement.lastElementChild; h.style.setProperty('opacity', '0', 'important'); h.localName") { [self] _ in
+                        after(0.3) { [self] in
+                            js("getComputedStyle(document.documentElement.lastElementChild).opacity") { [self] o in
+                                check((o as? String) == "1", "a page restyling the picker's layer gets it put back (opacity \(o ?? "nil"))")
+                                shoot("-undo") { [self] in undoKey() }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func undoKey() {
+        guard let wv = controller.current?.liveWebView, let window = controller.window,
+              let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: ProcessInfo.processInfo.systemUptime,
+                                       windowNumber: window.windowNumber, context: nil, characters: "z", charactersIgnoringModifiers: "z",
+                                       isARepeat: false, keyCode: 6) else { return finish() }
+        var undone = 0
+        controller.current?.onUndoneItem = { undone += 1 }
+        window.makeFirstResponder(wv)
+        if !wv.performKeyEquivalent(with: e) { wv.keyDown(with: e) }
+        waitFor({ undone == 1 }, "Cmd-Z undoes a pick") { [self] in
+            after(0.3) { [self] in
+                let sels = manager.items.selectors(for: page)
+                js("getComputedStyle(document.getElementById('x, body')).display") { [self] d in
+                    check(sels.count == 3 && !sels.contains { $0.hasPrefix("div#x") } && (d as? String) == "block",
+                          "Cmd-Z brings back the last item, at once and for the engine (\(d ?? "nil"), \(sels))")
+                    undoButton { undone }
+                }
+            }
+        }
+    }
+
+    private func undoButton(undone: @escaping () -> Int) {
+        hideJS("return zsHide.buttonCenter(true)") { [self] r in
+            let a = (r as? [Double]) ?? [0, 0]
+            send([.mouseMoved, .leftMouseDown, .leftMouseUp], at: CGPoint(x: a.first ?? 0, y: a.last ?? 0), in: controller)
+            waitFor({ undone() == 2 }, "the Undo button undoes a pick") { [self] in
+                after(0.3) { [self] in
+                    let sels = manager.items.selectors(for: page)
+                    display("promo") { [self] p in
+                        js("getComputedStyle(document.querySelector('aside.ad')).display") { [self] d in
+                            check(sels.count == 2 && sels.first == "div#promo" && (d as? String) == "block" && p == "none",
+                                  "the Undo button brings back the one before; the others stay hidden (\(d ?? "nil"), \(sels))")
+                            hideJS("return zsHide.undoShown()") { [self] shown in
+                                check((shown as? Bool) == true, "Undo stays while there is more to undo")
+                                controller.current?.onUndoneItem = nil
+                                repick()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Picked again after the undos, for the checks that follow.
+    private func repick() {
+        click(selector: "aside.ad") { [self] in
+            waitFor({ [self] in manager.count(for: page) == 3 }, "the aside is picked again") { [self] in
+                after(0.3) { [self] in
+                    click(selector: "[id=\"x, body\"]") { [self] in
+                        waitFor({ [self] in manager.count(for: page) == 4 }, "the hostile box is picked again") { [self] in loose() }
+                    }
                 }
             }
         }
@@ -249,10 +359,39 @@ final class HideTest {
                                     manager.flush()
                                     check(d == "none" && manager.count(for: page) == 0 && !(file.map { FileManager.default.fileExists(atPath: $0.path) } ?? true),
                                           "a private window hides it from the page and saves nothing (\(d))")
-                                    pw.toggleHidingItems(nil)
-                                    pw.window?.close()
-                                    clearHistory()
+                                    privateUndoAndDone(pw, picks: { got })
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Undo in a private window brings the item back (nothing was saved);
+    /// the Done button ends picking and hides nothing under the banner.
+    private func privateUndoAndDone(_ pw: BrowserWindowController, picks: @escaping () -> Int) {
+        var undone = 0
+        pw.current?.onUndoneItem = { undone += 1 }
+        let center: (Bool, @escaping (CGPoint) -> Void) -> Void = { undo, then in
+            pw.current?.hideCall("return zsHide.buttonCenter(u)", ["u": undo]) { r in
+                let a = (r as? [Double]) ?? [0, 0]
+                then(CGPoint(x: a.first ?? 0, y: a.last ?? 0))
+            }
+        }
+        center(true) { [self] p in
+            send([.mouseMoved, .leftMouseDown, .leftMouseUp], at: p, in: pw)
+            waitFor({ undone == 1 }, "private Undo") { [self] in
+                after(0.3) { [self] in
+                    display("promo", in: pw) { [self] d in
+                        check(d == "block" && manager.count(for: page) == 0, "Undo in a private window brings it back (\(d))")
+                        center(false) { [self] p in
+                            send([.mouseMoved, .leftMouseDown, .leftMouseUp], at: p, in: pw)
+                            waitFor({ pw.current?.isHidingItems == false }, "the Done button ends picking") { [self] in
+                                check(picks() == 1, "a click on the banner picks nothing under it (\(picks()))")
+                                pw.window?.close()
+                                clearHistory()
                             }
                         }
                     }
@@ -271,6 +410,45 @@ final class HideTest {
     }
 
     // MARK: Helpers
+
+    /// Runs in the picker's own world (the page can't).
+    private func hideJS(_ body: String, _ then: @escaping (Any?) -> Void) {
+        guard let tab = controller.current else { return then(nil) }
+        tab.hideCall(body) { then($0) }
+    }
+
+    private func rightClick(atElement id: String, then: @escaping (NSMenu?) -> Void) {
+        center(id) { [self] p in rightClick(at: p, then: then) }
+    }
+
+    /// A real right-click at a point of the page; the menu WebKit built
+    /// (ours added) is handed over, then closed.
+    private func rightClick(at p: CGPoint, then: @escaping (NSMenu?) -> Void) {
+        guard let wv = controller.current?.liveWebView, let window = controller.window else { return then(nil) }
+        var done = false
+        controller.contextMenuForTest = { [weak self] menu in
+            guard !done else { return }
+            done = true
+            var ticks = 0
+            let t = Timer(timeInterval: 0.2, repeats: true) { timer in
+                menu.cancelTracking()
+                ticks += 1
+                if ticks >= 5 { timer.invalidate() }
+            }
+            RunLoop.main.add(t, forMode: .eventTracking)
+            RunLoop.main.add(t, forMode: .default)
+            self?.after(1.5) { self?.controller.contextMenuForTest = nil; then(menu) }
+        }
+        after(5) { [self] in if !done { done = true; controller.contextMenuForTest = nil; then(nil) } }
+        let loc = wv.convert(NSPoint(x: p.x, y: wv.isFlipped ? p.y : wv.bounds.height - p.y), to: nil)
+        for type in [NSEvent.EventType.rightMouseDown, .rightMouseUp] {
+            if let e = NSEvent.mouseEvent(with: type, location: loc, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                          windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                                          pressure: type == .rightMouseDown ? 1 : 0) {
+                if type == .rightMouseDown { wv.rightMouseDown(with: e) } else { wv.rightMouseUp(with: e) }
+            }
+        }
+    }
 
     private func js(_ js: String, in wc: BrowserWindowController? = nil, _ then: @escaping (Any?) -> Void) {
         guard let wv = (wc ?? controller).current?.liveWebView else { return then(nil) }

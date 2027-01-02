@@ -88,6 +88,32 @@ import Testing
         #expect(!r7)
     }
 
+    /// Undo while picking takes back one item, never another site's.
+    @Test func unhideOne() {
+        var h = HiddenItems()
+        let a = h.hide([Step(tag: "div", id: "promo")], on: page, at: t0)
+        let b = h.hide([Step(tag: "div", id: "ad")], on: page, at: t0)
+        let other = URL(string: "https://news.example.com/")!
+        _ = h.hide([Step(tag: "div", id: "ad")], on: other, at: t0)
+        #expect(a == "div#promo" && b == "div#ad")
+        let later = t0.addingTimeInterval(60)
+        let r1 = h.unhide("div#ad", on: page, at: later)
+        #expect(r1)
+        #expect(h.selectors(for: page) == ["div#promo"])
+        #expect(h.selectors(for: other) == ["div#ad"])
+        #expect(h.sites["example.com"]?.changed == later)
+        let r2 = h.unhide("div#ad", on: page, at: later)
+        #expect(!r2) // already gone
+        let r3 = h.unhide("div#promo", on: URL(string: "file:///a.html"), at: later)
+        #expect(!r3)
+        // The last item takes the site with it.
+        let r4 = h.unhide("div#promo", on: page, at: later)
+        #expect(r4)
+        #expect(h.sites["example.com"] == nil && h.count(for: page) == 0)
+        let r5 = h.unhide("div#ad", on: other, at: later)
+        #expect(r5 && h.isEmpty && h.rulesJSON() == nil)
+    }
+
     @Test func limits() {
         var h = HiddenItems()
         for i in 1...HiddenItems.maxItemsPerSite { let r = h.hide([Step(tag: "div", nth: i), Step(tag: "body")], on: page, at: t0); #expect(r != nil) }

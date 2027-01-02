@@ -192,9 +192,15 @@ final class Tab: NSObject {
     /// search generation they belong to.
     var onFindRects: (([FindGeometry.Rect], [FindGeometry.Rect], Double, Int) -> Void)?
     /// View ▸ Hide Distracting Items is picking on this tab's page (HiddenItemsUI.swift).
-    var isHidingItems = false
+    var isHidingItems = false { didSet { if !isHidingItems { pickedSelectors = [] } } }
+    /// What each pick of this picking session added (nil: nothing saved, as
+    /// in a private window or an item already there), newest last: Undo
+    /// takes back only these.
+    var pickedSelectors: [String?] = []
     /// e2e: an item was picked on this tab's page.
     var onHiddenItem: (([HiddenItems.Step]) -> Void)?
+    /// e2e: an Undo while picking reached the web views.
+    var onUndoneItem: (() -> Void)?
     /// Called for every web view this tab creates (first one and after a resume).
     private var configure: (WKWebView) -> Void
     private let dataStore: WKWebsiteDataStore

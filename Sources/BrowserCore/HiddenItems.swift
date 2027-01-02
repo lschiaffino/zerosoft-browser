@@ -140,6 +140,18 @@ public struct HiddenItems: Equatable, Sendable {
         return sel
     }
 
+    /// Undo while picking: one selector of the URL's site comes back. The
+    /// site goes when it was its last item. Returns whether it was there.
+    @discardableResult
+    public mutating func unhide(_ selector: String, on url: URL?, at date: Date) -> Bool {
+        guard let key = Self.siteKey(url), var e = sites[key],
+              let i = e.selectors.lastIndex(of: selector) else { return false }
+        e.selectors.remove(at: i)
+        e.changed = date
+        sites[key] = e.selectors.isEmpty ? nil : e
+        return true
+    }
+
     /// View ▸ Show Hidden Items: every item of the URL's site comes back.
     @discardableResult
     public mutating func showAll(on url: URL?) -> Bool {
