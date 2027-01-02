@@ -39,6 +39,13 @@ public enum DroppedItem {
         }
     }
 
+    /// What a drop on the tab bar opens in a new tab: its first item. A
+    /// link dragged from a page may (the usual way to open one in a new
+    /// tab), a file dragged from a page may not (a page's `file:` link).
+    public static func tabBarItem(_ urls: [URL], fromPage: Bool) -> URL? {
+        accepted(urls, fromPage: false).first { !(fromPage && $0.isFileURL) }
+    }
+
     /// The dropped item a main-frame load of `url` (with `method`, of a
     /// WebKit "other" type when `isOther`) is WebKit's load for, if it is:
     /// same address, a GET, at most `window` after the drop at `droppedAt`

@@ -48,6 +48,16 @@ import Testing
         #expect(match(URL(string: "https://example.com/Users/me/Downloads/saved.html")!, [page]) == nil)
     }
 
+    @Test func theTabBarOpensTheFirstItemAndPageLinksButNotPageFiles() {
+        let web = URL(string: "https://example.com/a")!
+        #expect(DroppedItem.tabBarItem([URL(string: "javascript:x")!, page, web], fromPage: false) == page)
+        // Dragged from a page: its links open in a new tab, its file: links don't.
+        #expect(DroppedItem.tabBarItem([page, web], fromPage: true) == web)
+        #expect(DroppedItem.tabBarItem([page], fromPage: true) == nil)
+        #expect(DroppedItem.tabBarItem([URL(fileURLWithPath: "/Users/me/a.zip")], fromPage: false) == nil)
+        #expect(DroppedItem.tabBarItem([], fromPage: false) == nil)
+    }
+
     @Test func whereItOpens() {
         #expect(DroppedItem.opensInNewTab(pageKeepsState: true))
         #expect(!DroppedItem.opensInNewTab(pageKeepsState: false))

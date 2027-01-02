@@ -88,4 +88,53 @@ extension BrowserWindowController {
         makeTab().nextNavigationCountable = true
         open(url, typed: false) // in the new tab, now the current one
     }
+
+    // MARK: Drops on the tab bar
+
+    /// A link or file dragged over the tab strip or column, as in Safari
+    /// and Chrome: the insertion bar shows where its new tab will go.
+    /// Nothing while a sheet is up.
+    func tabBarDragUpdated(_ info: NSDraggingInfo) -> NSDragOperation {
+        // What the source allows: a copy, else a link, else anything.
+        let mask = info.draggingSourceOperationMask
+        guard window?.attachedSheet == nil, tabBarItem(info) != nil,
+              let op = [NSDragOperation.copy, .link, .generic].first(where: { mask.contains($0) }) else { showDropMarker(nil); return [] }
+        // Near an end of a scrolled strip or column, it scrolls, as while dragging a tab.
+        autoscrollTabs(atWindowPoint: info.draggingLocation)
+        showDropMarker(tabBarIndex(info))
+        return op
+    }
+
+    /// Let go over the tabs: the item opens in a new tab in front, at the
+    /// insertion bar (never inside the pinned block or a collapsed group).
+    /// A file with Open File…'s rules, a link the address bar's way.
+    func tabBarDrop(_ info: NSDraggingInfo) -> Bool {
+        showDropMarker(nil)
+        guard window?.attachedSheet == nil, let item = tabBarItem(info) else { return false }
+        let tab = makeTab(selecting: true, at: tabBarIndex(info))
+        tabBarDropsForTest += 1
+        if item.isFileURL {
+            tab.load(item)
+            if let wv = tab.liveWebView { window?.makeFirstResponder(wv) }
+        } else {
+            tab.nextNavigationCountable = true // the user's own visit
+            open(item, typed: false)
+        }
+        syncChrome()
+        return true
+    }
+
+    private func tabBarItem(_ info: NSDraggingInfo) -> URL? {
+        let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self]) as? [URL] ?? []
+        return DroppedItem.tabBarItem(urls, fromPage: BrowserWebView.isFromPage(info.draggingSource))
+    }
+
+    /// Where a new tab dropped at the drag's point goes.
+    private func tabBarIndex(_ info: NSDraggingInfo) -> Int {
+        let q = info.draggingLocation // window coordinates
+        if tabButtons.count != tabs.count { renderTabs() }
+        let at = TabReorder.insertionIndex(pointerX: tabAxis.along(x: Double(q.x), y: Double(q.y)), frames: tabFramesInWindow(),
+                                           pinned: tabs.map(\.isPinned), isPinned: false)
+        return TabGroups.outsideCollapsed(at, groups: tabs.map(\.groupID), collapsed: collapsedGroupIDs, own: nil)
+    }
 }
