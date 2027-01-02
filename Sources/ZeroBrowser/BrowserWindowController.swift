@@ -1608,6 +1608,51 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         }
     }
 
+    // MARK: Paste and Go
+
+    private lazy var addressEditor: AddressFieldEditor = {
+        let e = AddressFieldEditor()
+        e.isFieldEditor = true
+        e.isRichText = false
+        e.allowsUndo = true
+        // An address is never "corrected": no smart quotes or dashes
+        // (`--` → `—`), text replacements, spelling fixes or link detection.
+        e.isAutomaticQuoteSubstitutionEnabled = false
+        e.isAutomaticDashSubstitutionEnabled = false
+        e.isAutomaticTextReplacementEnabled = false
+        e.isAutomaticSpellingCorrectionEnabled = false
+        e.isAutomaticLinkDetectionEnabled = false
+        e.isAutomaticDataDetectionEnabled = false
+        e.controller = self
+        return e
+    }()
+
+    /// The address bar edits with its own field editor (its menu has
+    /// Paste and Go); every other field keeps the window's shared one.
+    func windowWillReturnFieldEditor(_ sender: NSWindow, to client: Any?) -> Any? {
+        (client as AnyObject?) === addressField ? addressEditor : nil
+    }
+
+    /// Adds Paste and Go / Paste and Search after the menu's Paste (or at
+    /// the top when there is none), unless a sheet is up.
+    func addPasteAndGo(to menu: NSMenu) {
+        guard window?.attachedSheet == nil, current != nil,
+              !menu.items.contains(where: { $0.identifier == PasteAndGoMenu.identifier }),
+              let item = PasteAndGoMenu.menuItem(target: self) else { return }
+        let paste = menu.items.firstIndex { $0.action == #selector(NSText.paste(_:)) }
+        menu.insertItem(item, at: paste.map { $0 + 1 } ?? 0)
+        if paste == nil, menu.items.count > 1 { menu.insertItem(.separator(), at: 1) }
+    }
+
+    /// Paste and Go: the same path as typing the text and pressing Return
+    /// (user-info sheet, tracking IDs removed, HTTPS-only).
+    @objc func pasteAndGo(_ sender: Any?) {
+        guard window?.attachedSheet == nil, current != nil,
+              let item = PasteAndGoMenu.chosen(sender) else { NSSound.beep(); return }
+        addressField.stringValue = item.text
+        open(item.url, typed: true)
+    }
+
     /// Loads `url` in the current tab from the address bar or History menu.
     func open(_ url: URL, typed: Bool, userInfoApproved: Bool = false) {
         suggestions.close()
