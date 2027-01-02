@@ -47,13 +47,15 @@ enum PageScripts {
 /// view with JavaScript off, no cookies or storage (a non-persistent store
 /// of its own) and the tracker rules attached. Its only navigation is that
 /// HTML; a link clicked in it goes back to the window (`onLink`).
-final class ReaderView: NSView, WKNavigationDelegate {
+final class ReaderView: NSView, WKNavigationDelegate, WKUIDelegate {
     let webView: WKWebView
     private(set) var shownHTML: String?
     private var rulesAttached = false
     private var rulesReady = false
     /// A link the user clicked, with the click's modifiers and mouse button.
     var onLink: ((URL, NSEvent.ModifierFlags, Int) -> Void)?
+    /// The pointer moved over the article (the window's link status bubble).
+    var onHover: ((WKWebView, AnyObject?, UInt) -> Void)?
     /// Test aid (--reader-test): the reader page finished loading.
     var onLoadForTest: (() -> Void)?
     /// The article on screen finished loading, or failed to (find searches it again).
@@ -77,6 +79,8 @@ final class ReaderView: NSView, WKNavigationDelegate {
         super.init(frame: frame)
         handler.reader = self
         webView.navigationDelegate = self
+        // For the hover SPI below only; nothing else of WKUIDelegate is answered.
+        webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = false
         webView.allowsLinkPreview = false
         webView.setAccessibilityLabel("Reader")
@@ -158,6 +162,12 @@ final class ReaderView: NSView, WKNavigationDelegate {
         }
     }
 
+    /// WebKit SPI (WKUIDelegatePrivate), as on a page: where a link goes.
+    @objc(_webView:mouseDidMoveOverElement:withFlags:userInfo:)
+    func readerHover(_ webView: WKWebView, element: AnyObject?, flags: UInt, userInfo: AnyObject?) {
+        onHover?(webView, element, flags)
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         let url = navigationAction.request.url
@@ -236,6 +246,7 @@ extension BrowserWindowController {
         v.translatesAutoresizingMaskIntoConstraints = false
         v.onLink = { [weak self] url, flags, button in self?.openReaderLink(url, modifiers: flags, button: button) }
         v.onLoad = { [weak self] in self?.readerFindLoaded() }
+        v.onHover = { [weak self] wv, element, flags in self?.pageHover(wv, element: element, flags: flags, userInfo: nil) }
         v.onFindRects = { [weak self, weak v] current, others, width, generation in
             guard let self, let v, self.findsInReader else { return }
             self.showFindRects(current, others, viewportWidth: width, generation: generation, in: v.webView)
@@ -320,6 +331,7 @@ extension BrowserWindowController {
             findTargetMayHaveChanged(wasReader: searchedReader)
         }
         readerViewStorage?.removeFromSuperview()
+        hideLinkStatus() // it named a link of what was on screen
         // A crashed or stopped page gets its panel, not the old article over it.
         if let tab = current, tab.crashNotice != nil { tab.readerHTML = nil }
         guard let tab = current, let html = tab.readerHTML, let wv = tab.liveWebView else {

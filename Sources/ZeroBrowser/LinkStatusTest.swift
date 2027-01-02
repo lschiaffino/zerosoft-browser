@@ -13,7 +13,9 @@ import WebKit
 /// - off a link it goes away; ⌘ held says "Open in a new tab";
 /// - it moves to the right when the pointer is in the bottom-left corner;
 /// - it goes when the tab changes or the page navigates, a tab behind
-///   never shows one, and it never takes clicks.
+///   never shows one, and it never takes clicks;
+/// - in Reader (article.html) its links get the same bubble, the page
+///   under it never reports, and closing Reader hides it.
 /// Prints PASS/FAIL per check, exits 0 only if all pass.
 final class LinkStatusTest {
     let controller: BrowserWindowController
@@ -233,13 +235,106 @@ final class LinkStatusTest {
                 controller.toggleStatusBar(nil)
                 hover("plain") { [self] in
                     check(!bubble.isHidden && BrowserWindowController.showsStatusBar, "Show Status Bar brings it back")
-                    finish()
+                    reader()
                 }
             }
         }
     }
 
+    /// Reader view (⇧⌘R): its links get the same bubble, with the same
+    /// link-text warning; the page under it never reports; ⌥ says no
+    /// Download (Reader opens as usual); closing Reader hides the bubble.
+    private func reader() {
+        load(page.deletingLastPathComponent().appendingPathComponent("article.html")) { [self] in
+            waitFor({ [self] in controller.current?.readerAvailable == true }, "Reader offered") { [self] in
+                // A bubble from the page: opening Reader takes it away.
+                if let wv = controller.current?.liveWebView {
+                    controller.pageHover(wv, element: FakeHit(page), flags: 0, userInfo: nil)
+                }
+                check(!bubble.isHidden, "a page link's bubble before opening Reader")
+                var opened = false
+                controller.readerOpenedForTest = { [self] article, _ in
+                    guard !opened else { return }
+                    opened = true
+                    controller.readerOpenedForTest = nil
+                    check(article != nil, "the article opens in Reader")
+                    // Called just before the Reader view goes on screen.
+                    waitFor({ [self] in controller.readerViewStorage?.superview != nil && controller.readerViewStorage?.isLoaded == true },
+                            "Reader loaded") { [self] in
+                        guard let rv = controller.readerViewStorage, let tab = controller.current else {
+                            check(false, "a Reader view"); return finish()
+                        }
+                        check(bubble.isHidden, "opening Reader hides the page's bubble")
+                        check(controller.hoverableWebView === rv.webView, "Reader's web view is the one the bubble follows")
+                        hover(text: "the other page", in: rv.webView) { [self] in
+                            check(bubble.line?.host == hostPort && bubble.line?.rest == "/other.html?r=1",
+                                  "a link in Reader: host then path (\(bubble.line?.text ?? "none"))")
+                            shoot(suffix: ".reader") { [self] in
+                                hover(text: "paypal.com", in: rv.webView) { [self] in
+                                    check(bubble.line?.warning == "link text says paypal.com",
+                                          "Reader: link text naming another site is warned (\(bubble.line?.text ?? "none"))")
+                                    hover(text: "the other page", in: rv.webView, flags: .option,
+                                          until: { $0.rest == "/other.html?r=1" }) { [self] in
+                                        check(bubble.line?.rest == "/other.html?r=1" && bubble.line?.action == nil,
+                                              "Reader: ⌥ held says no Download (\(bubble.line?.text ?? "none"))")
+                                        hover(text: "the other page", in: rv.webView, flags: .command,
+                                              until: { $0.action != nil }) { [self] in
+                                            check(bubble.line?.action == "Open in a new tab: ",
+                                                  "Reader: ⌘ held: Open in a new tab (\(bubble.line?.text ?? "none"))")
+                                            readerClose(rv, tab)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                controller.toggleReader(nil)
+            }
+        }
+    }
+
+    private func readerClose(_ rv: ReaderView, _ tab: Tab) {
+        controller.hideLinkStatus()
+        // The page under Reader reports a hover: nothing shows.
+        controller.pageHover(tab.webView, element: FakeHit(page), flags: 0, userInfo: nil)
+        check(bubble.isHidden, "the page under Reader never shows a bubble")
+        controller.pageHover(rv.webView, element: FakeHit(page), flags: 0, userInfo: nil)
+        check(!bubble.isHidden, "shown from Reader before closing it")
+        controller.toggleReader(nil)
+        check(tab.readerHTML == nil && bubble.isHidden, "closing Reader hides the bubble")
+        controller.pageHover(rv.webView, element: FakeHit(page), flags: 0, userInfo: nil)
+        check(bubble.isHidden, "a closed Reader view never shows one")
+        controller.pageHover(tab.webView, element: FakeHit(page), flags: 0, userInfo: nil)
+        check(!bubble.isHidden, "the page shows it again once Reader is closed")
+        finish()
+    }
+
     // MARK: Helpers
+
+    /// Like `hover(_:)`, for the link whose text is `text` in `wv` (Reader
+    /// runs no page script: this is the browser's own evaluate).
+    /// `until`: the line the hover must bring (held keys alone don't change the line).
+    private func hover(text: String, in wv: WKWebView, flags: NSEvent.ModifierFlags = [],
+                       until: @escaping (LinkStatus.Line) -> Bool = { _ in true }, then: @escaping () -> Void) {
+        let js = "(() => { const a = [...document.querySelectorAll('a')].find(e => e.textContent === '\(text)');"
+            + " if (!a) return ''; const r = a.getBoundingClientRect();"
+            + " return JSON.stringify({x: r.left + r.width / 2, y: r.top + r.height / 2}); })()"
+        wv.evaluateJavaScript(js) { [self] r, _ in
+            guard let s = r as? String, let d = s.data(using: .utf8),
+                  let o = try? JSONSerialization.jsonObject(with: d) as? [String: Double],
+                  let x = o["x"], let y = o["y"] else { check(false, "rect of \(text)"); return then() }
+            let before = bubble.line
+            controller.hoverPointForTest = nil
+            sendMove(to: wv, at: NSPoint(x: x, y: y), flags: flags)
+            waitFor({ [self] in
+                guard !bubble.isHidden, let line = bubble.line else { return false }
+                return (line != before || !flags.isEmpty) && until(line)
+            }, "bubble for \(text)") {
+                self.after(0.1, then)
+            }
+        }
+    }
 
     /// Stands in for `_WKHitTestResult` (the bubble reads only absoluteLinkURL).
     final class FakeHit: NSObject {
