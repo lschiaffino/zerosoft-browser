@@ -192,6 +192,7 @@ final class HistoryManager {
     /// pages leave the disk too.
     func expireOld(now: Date) {
         ZoomManager.shared.expire(now: now)
+        HiddenItemsManager.shared.expire(now: now)
         guard enabled else { return }
         deleteSetAsideCopies(lastSavedBefore: History.cutoff(now: now, keepingDays: Self.keepDays))
         guard loaded else { return }
@@ -224,6 +225,7 @@ final class HistoryManager {
     func clear(since date: Date?) {
         // Which sites you zoomed is history too.
         ZoomManager.shared.clear(since: date)
+        HiddenItemsManager.shared.clear(since: date)
         // History off (or a test mode without its own file): nothing on disk
         // is ours to delete. Without this, a test's Clear History deleted the
         // real history.json, which `file` still points at.

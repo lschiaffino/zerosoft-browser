@@ -191,6 +191,10 @@ final class Tab: NSObject {
     /// matches on screen, the page's viewport width in CSS pixels, and the
     /// search generation they belong to.
     var onFindRects: (([FindGeometry.Rect], [FindGeometry.Rect], Double, Int) -> Void)?
+    /// View ▸ Hide Distracting Items is picking on this tab's page (HiddenItemsUI.swift).
+    var isHidingItems = false
+    /// e2e: an item was picked on this tab's page.
+    var onHiddenItem: (([HiddenItems.Step]) -> Void)?
     /// Called for every web view this tab creates (first one and after a resume).
     private var configure: (WKWebView) -> Void
     private let dataStore: WKWebsiteDataStore
@@ -331,6 +335,8 @@ final class Tab: NSObject {
         config.upgradeKnownHostsToHTTPS = true
         // Find-in-page rectangles: a handler that exists in the find world only.
         config.userContentController.add(FindMessageHandler(tab: self), contentWorld: Tab.findWorld, name: "zsFind")
+        // The hide picker's handler exists in its own world only.
+        config.userContentController.add(HideMessageHandler(tab: self), contentWorld: Tab.hideWorld, name: "zsHide")
         let wv = BrowserWebView(frame: .zero, configuration: config)
         wv.allowsBackForwardNavigationGestures = true
         wv.allowsMagnification = true

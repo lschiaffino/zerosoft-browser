@@ -896,6 +896,25 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   whoever opens it isn't logged either. When the copy could differ from
   where the click goes (two targets in one link, a `+`, a `user@` target,
   a host that only looks like Google's) the item isn't offered.
+- Hide Distracting Items (View menu), as in Safari 18: click the boxes you
+  don't want (a "subscribe" box, a sticky player, a sidebar) and they go;
+  Esc or Done ends it. Clicking a link or some text takes the box it sits
+  in. They stay hidden on every page of that site (not its other
+  subdomains, never another site) until View ▸ Show N Hidden Items brings
+  them all back. The engine hides them (a compiled content rule list, like
+  the blocking lists), so they're gone before the next load paints and the
+  page can't show them again (Reload Without Blocking, or blocking off for
+  the site, shows them too). The picker runs in its own script world, and
+  its layer takes the clicks, so no element of the page gets them and a
+  link isn't followed; a page's synthetic click hides nothing. The page's
+  ids and classes are only data: the browser builds and escapes the
+  selector itself, so an id like `x, body` hides that one box, and every
+  selector starts at the body or an element with an id (a box outside the
+  body can't be picked, rather than hiding every first `div` of the site).
+  Kept like zoom: in `hidden.json` (0600) and its compiled list in a 0700
+  folder next to it, only while history is on (off: in memory, nothing on
+  disk); cleared by Clear History, forgotten with history's period; a
+  private window hides from the page and saves nothing.
 - Reader (⇧⌘R, View ▸ Show Reader, or the page icon in the address bar,
   shown on pages that read like an article), as in Safari: the article
   alone, over the page and full width (not a side panel as in Chrome), with
@@ -1026,6 +1045,7 @@ python3 -I scripts/serve-test-pages.py Tests/LinkStatusPages 8843   # in another
 .build/debug/ZeroBrowser --linkstatus-test out.png http://127.0.0.1:8843/index.html   # link status bubble: real mouse moves (WebKit's _simulateMouseMove:) over links: host bold then path, user:password@ never shown, lookalike xn-- host with a warning, link text naming another site warned (the same site and report.pdf not), script and mailto links described, a long link within half the page with its host whole, shown whole after a 1.5 s rest (and short again on the pointer, the next link, or a tab switch during the wait), gone off a link, ⌘ and ⌥ hints, moves right when the pointer is in the corner, gone on a tab switch and a new page, a tab behind never shows one; View ▸ Hide Status Bar on ⌘/ hides it at once and keeps it away, Show Status Bar brings it back; in Reader (article.html) its links get the same bubble and warning, ⌥ says no Download there, the page under Reader never shows one, and opening or closing Reader hides it; in a pinned tab (pinned.html) another site's link says "Open in a new tab and show it", the same site, a frame's link and ⌘ held don't
 .build/debug/ZeroBrowser --returnkeys-test out.png http://127.0.0.1:8820/links.html   # Return with keys held in the address bar (serve Tests/PinPages): ⌘Return a new tab behind, right after this one, tracking ID removed, this tab and its bar unchanged; ⇧⌘Return and ⌥Return in front; ⌃Return this tab, on a bare name www.<name>.com (the load stopped at once), a live inline completion left out, an accepted one opened as shown; ⇧Return a new window, private from a private window; ⌘Return in a private window stays in it; a user:password@ address comes to the front and asks
 .build/debug/ZeroBrowser --selection-test out.png http://127.0.0.1:8830/index.html   # Search the selection (serve Tests/SelectionPages; the page lies about its selection to its own scripts): a real right-click on selected text has "Search DuckDuckGo for “…”" with the real selection and no system Search With Google, choosing it opens a new tab in front right after this one, javascript: and password-field selections get no item, a text field's and a frame's are searched, a selected address in a private window gets "Go to <host>" and opens in that private window, the address bar's menu too; a page that freezes right after the right-click (hang.html) gets its menu within readTimeout, with no search item, and the item again once it answers
+.build/debug/ZeroBrowser --hide-test out.png http://127.0.0.1:8850/index.html   # Hide Distracting Items (serve Tests/HidePages; a throwaway file unless --hidden-file): the picker is invisible to the page, a synthetic click hides nothing, real clicks hide an id box, a link's card (no navigation, no page click), a second aside by position, an `x, body` id escaped; Esc ends; after a reload the engine hides them and the page can't show them; same site yes, localhost no; Show 4 Hidden Items brings them back and deletes the file; private saves nothing; Clear History clears
 .build/debug/ZeroBrowser --pastego-test out.png http://127.0.0.1:8820/links.html   # Paste and Go (serve Tests/PinPages; a private pasteboard, never the real clipboard): a real right-click on the bar lists "Paste and Go to <host>" after Paste, choosing it opens the clean address, text gets Paste and Search with the query, javascript:/file:/data: get no item, user:password@ never in the title and still asked, the generic item when the clipboard can't be read silently
 python3 -I scripts/serve-test-pages.py Tests/PinPages 8806   # in another terminal (::1 too: links to localhost)
 .build/debug/ZeroBrowser --closedwindow-test out.png http://127.0.0.1:8820/other.html   # serve Tests/PinPages: a closed window reopens with ⌘⇧T in place, same tabs, order, pinned, asleep, front tab, back history and closed tabs; window vs tab by which closed last, and File ▸ Reopen's title; ⌘W on the last tab; merged and private windows not kept; private ⌘⇧T opens nothing; Clear History forgets them; Search Tabs lists a closed window as one row (never in a private window), Return reopens it, and a list that is up drops them on Clear History

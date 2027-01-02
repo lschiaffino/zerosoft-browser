@@ -202,6 +202,7 @@ extension BrowserWindowController: NSMenuItemValidation {
             return isReaderShown || (current.map(canShowReader) ?? false)
         }
         if item.action == #selector(togglePictureInPicture(_:)) { return canTogglePictureInPicture }
+        if item.action == #selector(toggleHidingItems(_:)) || item.action == #selector(showHiddenItems(_:)) { return validateHiddenItems(item) }
         if item.action == #selector(closeOtherTabs(_:)) { return tabs.count > 1 }
         // ⇧⌘T says what it brings back: this window's tab or a closed window.
         if item.action == #selector(reopenClosedTab(_:)) {
