@@ -140,7 +140,14 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   really opens: `https://paypal.com@evil.example/` shows `evil.example`,
   an international name shows as the address bar would (`xn--` when it
   could pass for another site), and a name imitating a well-known site
-  says "looks like apple.com". Script links say "Runs a script on this
+  says "looks like apple.com". A link whose text is itself an address
+  that names another site (text "paypal.com", link to evil.example) says
+  "link text says paypal.com", the oldest phishing trick in email and
+  pages; no other browser checks it on hover. Only text that is plainly an
+  address counts (one word, `http(s)://` or `www.` in front or a common
+  ending, so `report.pdf` never does), sites compare as the same domain
+  (`www.paypal.com` is paypal.com), and a Google or Facebook click-logging
+  redirect is judged by where it leads. Script links say "Runs a script on this
   page" (the code isn't shown), `mailto:` says "Email to …", `data:` links
   and links to other apps say so. Hold ⌘ and it says "Open in a new tab",
   ⌥ "Download". It moves to the right corner when the pointer is in the
@@ -953,7 +960,7 @@ python3 -I scripts/serve-test-pages.py Tests/AudioPages 8805   # in another term
 python3 -I scripts/serve-test-pages.py Tests/AutoplayPages 8841   # in another terminal
 .build/debug/ZeroBrowser --autoplay-test out.png http://127.0.0.1:8841/index.html   # Auto-Play: by default only the muted player starts, the page's play() without a click is refused, unmuting without a click stops it, a click plays; Site Info's menu (three choices, the site's own) doesn't reload the page; Settings ▸ General ▸ Auto-Play sets the default for sites without a choice, a site's own choice wins; Allow All lets sound start, Never stops even muted; localhost keeps the default; a private window copies the choice and keeps its own; Stop Media with Sound forgets the site
 python3 -I scripts/serve-test-pages.py Tests/LinkStatusPages 8843   # in another terminal
-.build/debug/ZeroBrowser --linkstatus-test out.png http://127.0.0.1:8843/index.html   # link status bubble: real mouse moves (WebKit's _simulateMouseMove:) over links: host bold then path, user:password@ never shown, lookalike xn-- host with a warning, script and mailto links described, a long link within half the page with its host whole, gone off a link, ⌘ and ⌥ hints, moves right when the pointer is in the corner, gone on a tab switch and a new page, a tab behind never shows one
+.build/debug/ZeroBrowser --linkstatus-test out.png http://127.0.0.1:8843/index.html   # link status bubble: real mouse moves (WebKit's _simulateMouseMove:) over links: host bold then path, user:password@ never shown, lookalike xn-- host with a warning, link text naming another site warned (the same site and report.pdf not), script and mailto links described, a long link within half the page with its host whole, gone off a link, ⌘ and ⌥ hints, moves right when the pointer is in the corner, gone on a tab switch and a new page, a tab behind never shows one
 python3 -I scripts/serve-test-pages.py Tests/PinPages 8806   # in another terminal (::1 too: links to localhost)
 .build/debug/ZeroBrowser --closedwindow-test out.png http://127.0.0.1:8820/other.html   # serve Tests/PinPages: a closed window reopens with ⌘⇧T in place, same tabs, order, pinned, asleep, front tab, back history and closed tabs; window vs tab by which closed last, and File ▸ Reopen's title; ⌘W on the last tab; merged and private windows not kept; private ⌘⇧T opens nothing; Clear History forgets them; Search Tabs lists a closed window as one row (never in a private window), Return reopens it, and a list that is up drops them on Clear History
 .build/debug/ZeroBrowser --pin-test out.png http://127.0.0.1:8806/other.html   # pin/unpin from the tab menu, block order, new tabs and Duplicate after it, Close Other / to the Right keep pinned, ⌘⇧T, session keep and reorder, no sleep; links from a pinned tab: real clicks to another site open a tab (as the page's link, muted, within the pop-up budget), same site / script clicks / unpinned tabs stay

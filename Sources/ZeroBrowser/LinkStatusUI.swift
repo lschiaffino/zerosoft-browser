@@ -101,7 +101,7 @@ final class LinkStatusBubble: NSView {
 extension BrowserWindowController {
     /// WebKit SPI (WKUIDelegatePrivate): the pointer moved over the page, or
     /// held keys changed. `hitTestResult` is a `_WKHitTestResult`; only its
-    /// `absoluteLinkURL` is read. Called for every web view of this window:
+    /// `absoluteLinkURL` and `linkLabel` (the link's text) are read. Called for every web view of this window:
     /// only the tab in front shows a bubble.
     @objc(_webView:mouseDidMoveOverElement:withFlags:userInfo:)
     func pageHover(_ webView: WKWebView, element: AnyObject?, flags: UInt, userInfo: AnyObject?) {
@@ -111,7 +111,17 @@ extension BrowserWindowController {
         let keys = LinkStatus.Keys(command: mods.contains(.command), shift: mods.contains(.shift),
                                    option: mods.contains(.option), control: mods.contains(.control))
         let point = webContainer.convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil)
-        updateLinkStatus(link, keys: keys, pointer: hoverPointForTest ?? point)
+        updateLinkStatus(link, label: link == nil ? nil : Self.hoverLabel(element), keys: keys,
+                         pointer: hoverPointForTest ?? point)
+    }
+
+    /// `_WKHitTestResult.linkLabel`: the link's text.
+    static func hoverLabel(_ element: AnyObject?) -> String? {
+        guard let hit = element as? NSObject, hit.responds(to: NSSelectorFromString("linkLabel")),
+              let label = hit.value(forKey: "linkLabel") as? String else { return nil }
+        // Whole: LinkText skips invisible padding in one pass and stops
+        // as soon as the text can't be an address.
+        return label
     }
 
     /// `_WKHitTestResult.absoluteLinkURL`, nil when there's no link or this
@@ -121,7 +131,7 @@ extension BrowserWindowController {
         return hit.value(forKey: "absoluteLinkURL") as? URL
     }
 
-    func updateLinkStatus(_ link: URL?, keys: LinkStatus.Keys, pointer: NSPoint) {
+    func updateLinkStatus(_ link: URL?, label: String? = nil, keys: LinkStatus.Keys, pointer: NSPoint) {
         linkStatusHideWork?.cancel()
         linkStatusHideWork = nil
         guard let link else {
@@ -134,12 +144,12 @@ extension BrowserWindowController {
         // The SPI fires on every move: over the same link with the same
         // keys, only the placement is checked again.
         let line: LinkStatus.Line
-        if let last = linkStatusLast, last.url == link, last.keys == keys, !linkStatus.isHidden {
+        if let last = linkStatusLast, last.url == link, last.label == label, last.keys == keys, !linkStatus.isHidden {
             line = last.line
         } else {
-            line = LinkStatus.line(for: link, keys: keys,
+            line = LinkStatus.line(for: link, label: label, keys: keys,
                                    switchToNewTabs: BrowserSettings.switchToNewTabs(in: AppSettings.defaults))
-            linkStatusLast = (link, keys, line)
+            linkStatusLast = (link, label, keys, line)
         }
         placeLinkStatus(line, pointer: pointer)
     }
