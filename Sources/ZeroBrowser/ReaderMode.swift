@@ -472,8 +472,12 @@ extension BrowserWindowController {
     /// click: a new tab, the same way as ⌘-click on the page.
     func openReaderLink(_ url: URL, modifiers: NSEvent.ModifierFlags, button: Int) {
         guard let tab = current, tab.readerHTML != nil, let wv = tab.liveWebView else { return }
-        let pinnedElsewhere = TabPinning.linkOpensNewTab(isPinned: tab.isPinned, userClick: true, method: "GET", fromMainFrame: true,
-                                                         current: tab.committedURL, target: url)
+        // A pinned tab's rule is for a plain click, as on the page (⌥ counts
+        // as plain here: Reader has no ⌥-click download), so the link
+        // bubble says what happens.
+        let plain = modifiers.isDisjoint(with: [.command, .shift, .control]) && button <= 1
+        let pinnedElsewhere = TabPinning.linkOpensNewTab(isPinned: tab.isPinned && plain, userClick: true, method: "GET",
+                                                         fromMainFrame: true, current: tab.committedURL, target: url)
         if modifiers.contains(.command) || button == 4 || pinnedElsewhere {
             PopupGate.userOpenedLink(now: ProcessInfo.processInfo.systemUptime, burst: &popupBurst)
             let foreground = pinnedElsewhere && !modifiers.contains(.command) && button != 4
