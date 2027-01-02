@@ -203,7 +203,38 @@ final class LinkStatusTest {
             check(!bubble.isHidden, "shown again on the first tab")
             load(page.deletingLastPathComponent().appendingPathComponent("other.html")) { [self] in
                 check(bubble.isHidden, "a new page hides it")
-                finish()
+                load(page) { [self] in statusBarToggle() }
+            }
+        }
+    }
+
+    /// View ▸ Hide Status Bar (⌘/): the bubble goes at once and stays away;
+    /// Show Status Bar brings it back. The title follows.
+    private func statusBarToggle() {
+        let item = NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" }?
+            .items.first { $0.action == #selector(BrowserWindowController.toggleStatusBar(_:)) }
+        check(item?.keyEquivalent == "/" && item?.keyEquivalentModifierMask == .command, "View has the status bar item on ⌘/")
+        if let item { _ = controller.validateMenuItem(item) }
+        check(item?.title == "Hide Status Bar", "it says Hide Status Bar while shown (\(item?.title ?? "none"))")
+        hover("plain") { [self] in
+            check(!bubble.isHidden, "shown before hiding")
+            // ⌘/ as a key equivalent through the menu bar.
+            let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+                                     windowNumber: controller.window?.windowNumber ?? 0, context: nil, characters: "/",
+                                     charactersIgnoringModifiers: "/", isARepeat: false, keyCode: 44)
+            let handled = e.map { NSApp.mainMenu?.performKeyEquivalent(with: $0) ?? false } ?? false
+            check(handled && !BrowserWindowController.showsStatusBar, "⌘/ hides the status bar")
+            check(bubble.isHidden, "the bubble goes at once")
+            if let item { _ = controller.validateMenuItem(item) }
+            check(item?.title == "Show Status Bar", "the item then says Show Status Bar")
+            check(!BrowserSettings.showsStatusBar(in: AppSettings.defaults), "the choice is remembered")
+            hover("look", expectLink: false) { [self] in
+                check(bubble.isHidden, "hidden, hovering a link shows nothing")
+                controller.toggleStatusBar(nil)
+                hover("plain") { [self] in
+                    check(!bubble.isHidden && BrowserWindowController.showsStatusBar, "Show Status Bar brings it back")
+                    finish()
+                }
             }
         }
     }

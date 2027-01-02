@@ -42,6 +42,24 @@ public enum BrowserSettings {
         d.set(on, forKey: switchToNewTabsKey)
     }
 
+    // MARK: Status bar
+
+    /// View ▸ Hide / Show Status Bar (⌘/), as in Safari: the bubble that
+    /// says where a hovered link goes. On unless the user hid it (Safari
+    /// starts with it hidden; we show it, since "hover before you click" is
+    /// the oldest anti-phishing advice there is).
+    public static let statusBarKey = "showStatusBar"
+
+    public static func showsStatusBar(in d: UserDefaults) -> Bool {
+        d.object(forKey: statusBarKey) as? Bool ?? true
+    }
+
+    public static func setShowsStatusBar(_ on: Bool, in d: UserDefaults) {
+        d.set(on, forKey: statusBarKey)
+    }
+
+    public static func statusBarMenuTitle(shown: Bool) -> String { shown ? "Hide Status Bar" : "Show Status Bar" }
+
     // MARK: Web Inspector
 
     /// Settings ▸ General ▸ Advanced ▸ "Allow Web Inspector": pages in
