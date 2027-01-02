@@ -12,7 +12,9 @@ import WebKit
 /// - a text field's and a same-site frame's selection are searched;
 /// - in a private window a selected address gets "Go to <host>", which opens
 ///   in a new tab of that private window;
-/// - the address bar's menu gets the same item for its own selection.
+/// - the address bar's menu gets the same item for its own selection;
+/// - a page that freezes right after the right-click (hang.html) still
+///   gets its menu at once, with no search item, and the item once free.
 /// Prints PASS/FAIL per check, exits 0 only if all pass.
 final class SelectionSearchTest {
     let controller: BrowserWindowController
@@ -188,7 +190,41 @@ final class SelectionSearchTest {
         editor.setSelectedRange(NSRange(location: 0, length: 0))
         let none = e.flatMap { editor.menu(for: $0) }
         check(ours(none) == nil, "no selection, no item")
-        finish()
+        busyPage()
+    }
+
+    // 7. A page that freezes right after the right-click (hang.html spins
+    // 3 s from its contextmenu handler): the menu still opens at once,
+    // without waiting for the page, and fails closed (neither our item nor
+    // the system's). Once the page is free again the item is back.
+    private func busyPage() {
+        controller.window?.makeFirstResponder(controller.current?.liveWebView)
+        load(URL(string: base + "/hang.html")!, in: controller) { [self] in
+            let started = ProcessInfo.processInfo.systemUptime
+            rightClick(select: "q", in: controller, onMenu: { [self] menu in
+                let ms = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
+                // The page sets its title when the spin ends: not yet.
+                let stillBusy = controller.current?.liveWebView?.title != "spun"
+                print("selection-test: busy page menu after \(ms) ms: \(describe(menu))")
+                check(stillBusy, "the page is still frozen when the menu opens")
+                // 0.3 s settle + the selection script + readTimeout (0.5 s), not the 3 s spin.
+                check(ms < 1800, "the menu opens without waiting for the frozen page (\(ms) ms)")
+                // And it did wait for the read: an early hand-over (no frame
+                // info, no system item, a failed read) would skip the timeout.
+                let floor = 300 + Int(SelectionSearchMenu.readTimeout * 1000) - 100
+                check(ms >= floor, "it waited readTimeout for the read first (\(ms) ≥ \(floor) ms)")
+            }) { [self] menu in
+                check(menu != nil && ours(menu) == nil, "a frozen page's menu has no search item (fails closed)")
+                check(menu != nil && !hasSystemSearch(menu), "and no system Search With Google either")
+                waitFor({ [self] in controller.current?.liveWebView?.title == "spun" }, "the page free again") { [self] in
+                    rightClick(select: "q", in: controller) { [self] menu in
+                        check(ours(menu)?.title == "Search DuckDuckGo for “flights to rome”",
+                              "once the page answers again the item is back (\(ours(menu)?.title ?? "none"))")
+                        finish()
+                    }
+                }
+            }
+        }
     }
 
     // MARK: helpers
@@ -196,12 +232,16 @@ final class SelectionSearchTest {
     /// Selects the element's text (from the browser's own world: the page's
     /// getSelection lies), right-clicks it for real, and hands over the
     /// menu WebKit built with ours in it, then closes it.
-    private func rightClick(select id: String, in wc: BrowserWindowController, then: @escaping (NSMenu?) -> Void) {
+    /// `onMenu`: called the moment the menu is handed over (before the
+    /// 1.5 s it is left open).
+    private func rightClick(select id: String, in wc: BrowserWindowController, onMenu: ((NSMenu) -> Void)? = nil,
+                            then: @escaping (NSMenu?) -> Void) {
         guard let wv = wc.current?.liveWebView, let window = wc.window else { return then(nil) }
         var done = false
         wc.contextMenuForTest = { [weak self] menu in
             guard !done else { return }
             done = true
+            onMenu?(menu)
             var ticks = 0
             let t = Timer(timeInterval: 0.2, repeats: true) { timer in
                 menu.cancelTracking()
