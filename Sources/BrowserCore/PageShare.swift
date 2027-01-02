@@ -33,6 +33,25 @@ public enum PageShare {
         return out
     }
 
+    /// Characters of the page's title the share preview keeps at most.
+    public static let previewTitleLength = 120
+
+    /// The title for the share menu's own link preview (the browser hands
+    /// the menu a finished preview, so the system never loads the page
+    /// itself to build one: see PageSharing.swift). The title as the tab
+    /// strip shows it, cleaned (no bidi overrides, invisible or stacked
+    /// characters) and capped; the host (as the address bar shows it: IDN in
+    /// Unicode only when safe) when the page has none, or
+    /// when `title` belongs to another address (the tab's title lags a
+    /// load). Nil when there's nothing to share.
+    public static func previewTitle(_ title: String?, titleURL: URL?, for url: URL?) -> String? {
+        guard let shared = address(for: url), let host = shared.host?.lowercased(), !host.isEmpty else { return nil }
+        let site = HostDisplay.displayHost(host)
+        guard let titleURL, address(for: titleURL) == shared,
+              let clean = PageTitle.clean(title, maxLength: previewTitleLength) else { return site }
+        return clean
+    }
+
     /// Whether sharing `url` leaves something out (tracking IDs, sign-in),
     /// for the share button's tool tip.
     public static func removesSomething(from url: URL?) -> Bool {

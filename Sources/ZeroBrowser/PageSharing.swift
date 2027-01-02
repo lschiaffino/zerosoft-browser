@@ -5,10 +5,22 @@ import WebKit
 /// File ▸ Share… and the share button by the star, as in Safari: the
 /// system's share menu (Messages, Mail, AirDrop, Notes, Reminders, Copy
 /// Link…) for the page on screen. What's handed over is only the page's
-/// address, as PageShare cleans it (no tracking IDs, no user:password);
-/// nothing the page supplies goes along, and the page never learns it was
-/// shared. (Messages and Mail may load the address themselves for a link
-/// preview, as with any link pasted there.)
+/// address, as PageShare cleans it (no tracking IDs, no user:password),
+/// with a finished link preview: the page's title as the tab shows it,
+/// cleaned and capped (the site's name when there's none), and a plain
+/// globe. Nothing else the page supplies goes along, and the page never
+/// learns it was shared. (Once a service is picked it may still load the
+/// link itself, as with any link pasted into it; what this stops is the
+/// menu loading it just by opening.)
+///
+/// The preview is why the item is an `NSPreviewRepresentingActivityItem`
+/// rather than the bare URL: handed a bare URL, the system loads the page
+/// itself to draw one the moment the menu opens, before anything is picked
+/// (measured: the page again, then /apple-touch-icon-precomposed.png,
+/// /apple-touch-icon.png and /favicon.ico). That load runs outside the
+/// browser, so none of our blocking applies, a private window's page is
+/// fetched by the system anyway, and a one-time link (a sign-in or password
+/// reset link) can be spent by merely opening the menu.
 extension BrowserWindowController {
     /// The address File ▸ Share… would hand over: the page on screen (the
     /// committed one while a new load is in flight), nil on the start page,
@@ -39,7 +51,10 @@ extension BrowserWindowController {
 
     @objc func sharePage(_ sender: Any?) {
         guard let url = shareableURL, let window, window.isVisible else { NSSound.beep(); return }
-        let items: [Any] = [url]
+        let wv = current?.liveWebView
+        let title = PageShare.previewTitle(wv?.title ?? current?.title, titleURL: wv?.url ?? current?.url, for: url)
+        let item = NSPreviewRepresentingActivityItem(item: url as NSURL, title: title, image: nil, icon: .sharePreviewIcon)
+        let items: [Any] = [item]
         if let hook = sharePickerForTest, hook(items) { return }
         let picker = NSSharingServicePicker(items: items)
         // From the button when it's in the toolbar, otherwise under the address bar.
@@ -47,4 +62,13 @@ extension BrowserWindowController {
         let anchor: NSView = inToolbar ? shareButton : addressBarForShare
         picker.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
     }
+}
+
+extension NSImage {
+    /// The share preview's icon: a plain globe, never the site's own (which
+    /// the system would go and fetch).
+    static let sharePreviewIcon: NSImage = {
+        let image = NSImage(systemSymbolName: "globe", accessibilityDescription: "Web page") ?? NSImage()
+        return image.withSymbolConfiguration(.init(pointSize: 32, weight: .regular)) ?? image
+    }()
 }

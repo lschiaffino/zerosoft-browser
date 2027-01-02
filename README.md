@@ -166,11 +166,17 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   frozen tab, or under a sheet.
 - Share… (File menu, and the share button by the star), as in Safari: the
   system's share menu (Messages, Mail, AirDrop, Notes, Reminders). Only the
-  page's address goes, never text the page supplies, and it goes without
-  the tracking IDs link tracking protection removes (also ones a script
-  put in the address after it loaded) and without a `user:password@` part.
-  A redirect-looking address is never unwrapped: the site shared is the
-  site on screen.
+  page's address goes, with the tab's title as its preview (cleaned of bidi
+  tricks and invisible characters, capped; the site's name if untitled),
+  and it goes without the tracking IDs link tracking protection removes
+  (also ones a script put in the address after it loaded) and without a
+  `user:password@` part. A redirect-looking address is never unwrapped: the
+  site shared is the site on screen.
+  The menu is handed that preview with a plain globe icon, so the system
+  doesn't load the page itself to draw one: handed a bare link, macOS
+  fetches the page, its apple-touch-icons and favicon.ico the moment the
+  menu opens, from outside the browser (no blocking, even from a private
+  window), which can spend a one-time sign-in or reset link before it's sent.
   Safari cleans shared links only in Private Browsing unless its Advanced
   Tracking protection is on everywhere; Chrome never. The button's tool tip
   says when the link is cleaned. While a new page loads, the page still on
@@ -897,7 +903,7 @@ python3 -I scripts/serve-test-pages.py Tests/FullscreenPages 8831   # in another
 python3 -I scripts/serve-test-pages.py Tests/PrintPages 8799   # in another terminal
 .build/debug/ZeroBrowser --print-dir /tmp/pdf --print-test out.png http://127.0.0.1:8799/index.html   # ⌘P / Export as PDF…: safe name, clean tab/window title, paginated PDF, print CSS, Print backgrounds off/on, no address printed, greyed out when crashed or under a sheet, window.print(): sheet, prints the page, cooldown, cap of 3
 .build/debug/ZeroBrowser --save-dir /tmp/save --save-test out.png http://127.0.0.1:8799/index.html   # ⌘S Save As…: safe name, Format popup swaps the extension, web archive of the page, Page Source = server bytes (not DOM), .txt for text, quarantined, old file replaced, nothing written if the page changed, greyed out on start page/crash/sheet
-.build/debug/ZeroBrowser --share-test out.png http://127.0.0.1:8793/index.html   # File ▸ Share…: greyed out/hidden on the start page and under a sheet, hands over only the address, fbclid/gclid added by replaceState left out (other parameters kept), the page on screen during a load, the real share popover opens
+.build/debug/ZeroBrowser --share-test out.png http://127.0.0.1:8799/index.html   # same PrintPages server (it needs serve-test-pages.py for /seen, and the page title "Invoice &#x202E;fdp.app"). File ▸ Share…: greyed out/hidden on the start page and under a sheet, hands over only the address, fbclid/gclid added by replaceState left out (other parameters kept), the page on screen during a load, the real share popover opens with our own preview (cleaned title, globe) and no request reaches the site while it is open
 ```
 
 ## Prompt-injection suite

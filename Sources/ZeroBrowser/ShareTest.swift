@@ -8,13 +8,18 @@ import WebKit
 /// handed to the share menu (the page's address, no tracking IDs a script
 /// put in it with replaceState, the other parameters kept), the page on
 /// screen rather than a load in flight, and the real share menu opening
-/// from the button. Prints PASS/FAIL per check, exits 0 only if all pass.
+/// from the button. The item carries its own link preview (the page's
+/// title cleaned, a plain globe), and while the menu is open nothing else
+/// reaches the test server: the system never loads the page itself to draw
+/// one. Prints PASS/FAIL per check, exits 0 only if all pass.
 final class ShareTest {
     let controller: BrowserWindowController
     let output: URL
     let page: URL
     private var failures = 0
     private var handed: [Any]?
+    /// The preview handed with the last share().
+    private var preview: NSPreviewRepresentingActivityItem?
 
     init(controller: BrowserWindowController, output: URL, page: URL) {
         self.controller = controller
@@ -38,8 +43,11 @@ final class ShareTest {
         controller.sharePickerForTest = { [weak self] items in self?.handed = items; return true }
         controller.sharePage(nil)
         controller.sharePickerForTest = nil
-        guard let items = handed, items.count == 1 else { return nil }
-        return items.first as? URL
+        preview = nil
+        guard let items = handed, items.count == 1,
+              let item = items.first as? NSPreviewRepresentingActivityItem else { return nil }
+        preview = item
+        return item.item as? URL
     }
 
     private func query(_ url: URL?) -> [String] {
@@ -68,6 +76,11 @@ final class ShareTest {
         check(controller.shareButton.toolTip == "Share", "tool tip is plain Share for a clean address")
         let url = share()
         check(url != nil && url == controller.current?.committedURL, "hands over the page's address, as the only item")
+        // The page's title is "Invoice \u{202E}fdp.app" (a bidi override).
+        let title = preview?.title ?? ""
+        check(title.hasPrefix("Invoice") && title.contains("fdp.app") && !title.unicodeScalars.contains { $0.value == 0x202E },
+              "the preview's title is the page's, without its bidi override (\(title.debugDescription))")
+        check(preview?.iconProvider != nil, "the preview has its own icon (the globe)")
         // A script adds tracking IDs to the address on screen (as share
         // and ad scripts do with replaceState).
         controller.current?.liveWebView?.evaluateJavaScript("history.replaceState(null, '', location.href + '&fbclid=abc123&gclid=zz&utm_source=news'); location.href") { [self] result, _ in
@@ -120,6 +133,9 @@ final class ShareTest {
         let shared = share()
         if wv?.isLoading == true {
             check(shared == before.flatMap { PageShare.address(for: $0) } && shared?.path != next.path, "a load in flight: shares the page on screen")
+            // The page on screen's title, or its host: never the next page's.
+            let t = preview?.title ?? "nil"
+            check(t == "Invoice fdp.app" || t == page.host, "a load in flight: the preview's title is the page on screen's or its host (\(t))")
         } else {
             check(false, "the load was in flight when checked")
         }
@@ -136,14 +152,47 @@ final class ShareTest {
         guard let window = controller.window else { check(false, "window"); return finish() }
         if WindowShot.write(window, to: output) { print("share-test: wrote \(output.path)") }
         let before = Set(NSApp.windows.map { ObjectIdentifier($0) })
+        // Control first: the server's list works (a GET made now shows up).
+        fetchAll(["/seen?clear", "/notes.txt?control", "/seen", "/seen?clear"]) { [self] answers in
+            check(answers.allSatisfy(\.ok) && answers[2].text.contains("/notes.txt?control"), "control: the server lists what reaches it")
+            openMenu(before)
+        }
+    }
+
+    /// What reaches the server once the menu is open: nothing (with a bare
+    /// URL, the system fetched the page, its apple-touch-icons and favicon.ico).
+    private func openMenu(_ before: Set<ObjectIdentifier>) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [self] in
             let menus = NSApp.windows.filter { !before.contains(ObjectIdentifier($0)) && $0.isVisible }
             check(menus.contains { String(describing: type(of: $0)).contains("Popover") }, "it's the system share popover")
             // Its content draws in another process (it caches as a blank
             // gradient), and a screen grab needs screen recording: not drawn.
-            finish()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [self] in
+            fetch("/seen") { [self] answer in
+                let paths = answer.text.split(separator: "\n").filter { !$0.isEmpty && !$0.hasPrefix("/seen") }
+                check(answer.ok && paths.isEmpty, "the share menu loaded nothing from the site itself (\(paths))")
+                finish()
+            }
         }
         controller.sharePage(controller.shareButton)
+    }
+
+    /// A GET to the test server from outside the browser; ok is a 200 answer.
+    private func fetch(_ path: String, then: @escaping ((ok: Bool, text: String)) -> Void) {
+        var req = URLRequest(url: URL(string: path, relativeTo: page)!.absoluteURL)
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        URLSession.shared.dataTask(with: req) { data, response, error in
+            let ok = error == nil && (response as? HTTPURLResponse)?.statusCode == 200
+            let text = data.map { String(decoding: $0, as: UTF8.self) } ?? ""
+            DispatchQueue.main.async { then((ok, text)) }
+        }.resume()
+    }
+
+    /// GETs one after another; the answers in order.
+    private func fetchAll(_ paths: [String], _ done: [(ok: Bool, text: String)] = [], then: @escaping ([(ok: Bool, text: String)]) -> Void) {
+        guard let first = paths.first else { return then(done) }
+        fetch(first) { [self] answer in fetchAll(Array(paths.dropFirst()), done + [answer], then: then) }
     }
 
     private func finish() {
