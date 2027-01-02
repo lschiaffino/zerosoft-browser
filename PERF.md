@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2027-01-02 | Drop a file or link on the page to open it (a WKWebView subclass that notes a drop; one nil check per main-frame policy decision; the unsent-input probe only after a drop). Against #129: +0.6 / −1.1 MB, startup +2 ms, so flat | 94.7 | 218.5 | — | 280 | 525 |
 | 2027-01-02 | File ▸ Open File… (⌘O): one menu item; one extension check per main-frame policy decision; nothing at launch or on the web load path. Against #128: +0.7 / −0.4 MB, startup +4 ms, so flat | 94.1 | 219.6 | — | 278 | 554 |
 | 2027-01-02 | The share menu gets its own link preview (title, globe icon) instead of the system fetching the page: one title clean per Share press, nothing at launch or on the load path. Against #125: −1.2 / +2.0 MB, startup +6 ms, so flat. Network: opening the share menu now sends 0 requests to the site (was 4: the page, two apple-touch-icons, favicon.ico) | 93.4 | 220.0 | — | 274 | 550 |
 | 2027-01-01 | File ▸ Share… and the share button (one more toolbar button; a URL clean per toolbar sync, nothing on the page-load path). Against #124: +0.4 / −0.3 MB, startup −15 ms (within the spread), so flat | 94.6 | 218.0 | — | 268 | 496 |

@@ -176,6 +176,14 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   Forward and Reload onto a file load it again with the same one-file
   grant, as do waking from sleep and recovering from a crash. Local files never go into history or
   the saved session, and the agent doesn't read them.
+- Drop a file or a link on the page (from Finder, Mail or another app) and
+  it opens, as in Safari and Chrome, when the page doesn't take the drop
+  itself (an upload box still gets the file). A file opens with Open
+  File…'s rules (the same kinds, read access to that one file); a link
+  goes the address bar's way (tracking IDs left out, `user:pw@` asked).
+  On a page where you've typed something not yet sent, the drop opens in
+  a new tab and your text stays (Safari and Chrome replace the page and
+  the text is gone). A drag that starts in a page opens nothing.
 - Share… (File menu, and the share button by the star), as in Safari: the
   system's share menu (Messages, Mail, AirDrop, Notes, Reminders). Only the
   page's address goes, with the tab's title as its preview (cleaned of bidi
@@ -917,6 +925,8 @@ python3 -I scripts/serve-test-pages.py Tests/PrintPages 8799   # in another term
 .build/debug/ZeroBrowser --save-dir /tmp/save --save-test out.png http://127.0.0.1:8799/index.html   # ⌘S Save As…: safe name, Format popup swaps the extension, web archive of the page, Page Source = server bytes (not DOM), .txt for text, quarantined, old file replaced, nothing written if the page changed, greyed out on start page/crash/sheet
 .build/debug/ZeroBrowser --share-test out.png http://127.0.0.1:8799/index.html   # same PrintPages server (it needs serve-test-pages.py for /seen, and the page title "Invoice &#x202E;fdp.app"). File ▸ Share…: greyed out/hidden on the start page and under a sheet, hands over only the address, fbclid/gclid added by replaceState left out (other parameters kept), the page on screen during a load, the real share popover opens with our own preview (cleaned title, globe) and no request reaches the site while it is open
 .build/debug/ZeroBrowser --openfile-test out.png "$PWD/Tests/OpenFilePages"   # no server (an absolute folder path). File ▸ Open File… (⌘O): Cancel changes nothing, a local page opens in the start-page tab and its script reads no other file (the one next to it, /etc/hosts, a frame of it), a web archive opens in a new tab with its scripts off, folders/other kinds/web addresses refused, a file tab wakes from sleep with the file, the page cannot send the tab to another file, the agent refuses to read it, the user's Back/Reload onto a file reissued with the one-file grant (the archive still without scripts) while the page's own history.back()/reload()/#hash are refused, nothing in history
+python3 -I scripts/serve-test-pages.py Tests/DropPages 8822   # in another terminal
+.build/debug/ZeroBrowser --drop-test out.png "$PWD/Tests/DropPages" http://127.0.0.1:8822/   # drops handed to the web view as AppKit does: a file on the start page opens in that tab, a link on a page opens there, on a page with typed text both open a new tab and the text stays, a drop zone gets the file and nothing opens, a drag from a page and a .zip open nothing, the page's own load to the file stays refused
 ```
 
 ## Prompt-injection suite

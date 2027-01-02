@@ -327,7 +327,7 @@ final class Tab: NSObject {
         config.upgradeKnownHostsToHTTPS = true
         // Find-in-page rectangles: a handler that exists in the find world only.
         config.userContentController.add(FindMessageHandler(tab: self), contentWorld: Tab.findWorld, name: "zsFind")
-        let wv = WKWebView(frame: .zero, configuration: config)
+        let wv = BrowserWebView(frame: .zero, configuration: config)
         wv.allowsBackForwardNavigationGestures = true
         wv.allowsMagnification = true
         applyInspectable(to: wv)
