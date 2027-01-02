@@ -1922,7 +1922,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             guard fileNavigationAllowed(navigationAction, in: webView) else { return decisionHandler(.cancel) }
         } else if navigationAction.targetFrame?.isMainFrame == true {
             // Another load went first: the file Open File… was loading is no longer expected.
-            tabs.first(where: { $0.liveWebView === webView })?.expectedFile = nil
+            let tab = tabs.first(where: { $0.liveWebView === webView })
+            tab?.expectedFile = nil
+            tab?.sameFileJump = nil // nor does an earlier #fragment jump's guard apply
         }
         if navigationAction.targetFrame?.isMainFrame == true,
            let tab = tabs.first(where: { $0.liveWebView === webView }) {
@@ -2187,6 +2189,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         dismissPageDialog(for: tab) // the page is leaving
         dismissResubmitQuestion(for: tab) // another load started: the question no longer applies
         tab.pendingVisit = nil
+        fileJumpStartedLoad(in: tab, webView: webView) // a #fragment jump that became a load (OpenFile.swift)
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {

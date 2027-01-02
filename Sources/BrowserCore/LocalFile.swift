@@ -46,4 +46,26 @@ public enum LocalFile {
     /// The read access WebKit is given: the file itself (WebKit adds its
     /// folder's pictures and styles for display, see above).
     public static func readAccess(for url: URL) -> URL { url.standardizedFileURL }
+
+    /// Whether a main-frame navigation to `target` stays in the file on
+    /// screen (`current`, the committed file: URL), so it needs no new read
+    /// access: the same file and query, only the #fragment may differ.
+    /// `history` (Back/Forward) may land on the entry with no fragment; a
+    /// link or `location.hash` must carry one, since a link to the file
+    /// itself without a fragment loads it again.
+    ///
+    /// The addresses must match byte for byte up to the `#`, as WebKit's own
+    /// same-document test does (it has already resolved dot segments): no
+    /// decoding or standardizing, so `x%2F..%2Fpage.html`, `page.html;x` or
+    /// `file://localhost/` never pass for the file on screen.
+    public static func staysInFile(_ target: URL?, from current: URL?, history: Bool) -> Bool {
+        guard let target, let current, canOpen(target), canOpen(current),
+              history || target.fragment != nil else { return false }
+        return withoutFragment(target) == withoutFragment(current)
+    }
+
+    private static func withoutFragment(_ url: URL) -> Substring {
+        let s = url.absoluteString
+        return s[..<(s.firstIndex(of: "#") ?? s.endIndex)]
+    }
 }

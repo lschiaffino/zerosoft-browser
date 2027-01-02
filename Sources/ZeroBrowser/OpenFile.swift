@@ -52,19 +52,40 @@ extension BrowserWindowController {
     /// file) is reissued through `loadFile`, so WebKit never loads a file
     /// with read access it picks itself. Anything else is refused: a file
     /// page sending the tab or a frame to another file, a link, window.open,
-    /// a page's own history.back() or reload(), and (for now) #fragment
-    /// jumps within a local page.
+    /// a page's own history.back() or reload() onto a file.
+    ///
+    /// What stays in the file on screen goes ahead, as in Safari and Chrome:
+    /// a #fragment link or `location.hash` in the main frame
+    /// (`LocalFile.staysInFile`), a scroll within the document. Back/Forward
+    /// between a document's own anchors never asks this policy (WebKit
+    /// handles it in the page); one that does ask is a load of an earlier
+    /// document, and goes the Back/Forward way above. While one of our file
+    /// loads still waits for its decision, a jump is refused and the load
+    /// keeps that decision. Should WebKit start a load for a jump after all,
+    /// `fileJumpStartedLoad` stops it.
     func fileNavigationAllowed(_ action: WKNavigationAction, in webView: WKWebView) -> Bool {
         guard let url = action.request.url, let tab = tabs.first(where: { $0.liveWebView === webView }) else { return false }
         let isMain = action.targetFrame?.isMainFrame == true
         let file = LocalFile.readAccess(for: url)
         let expected = tab.expectedFile
-        // One decision per expected load: whatever comes first uses it up.
-        if isMain { tab.expectedFile = nil }
-        if isMain, let expected, expected == file { return true }
+        let type = action.navigationType
         let mark = tab.userResend
         let byUser = mark?.matches(Self.resubmissionKind(action.navigationType), now: ProcessInfo.processInfo.systemUptime) == true
             && (action.navigationType == .reload || mark?.isFor(url) == true)
+        if isMain { tab.sameFileJump = nil }
+        if isMain, expected == nil, type == .linkActivated || type == .other,
+           let shown = tab.committedURL, webView.url.map({ LocalFile.staysInFile($0, from: shown, history: true) }) == true,
+           LocalFile.staysInFile(url, from: shown, history: false) {
+            tab.fileFragmentJumpsForTest += 1
+            tab.sameFileJump = url
+            return true
+        }
+        // A jump while our own file load waits: refused, and the load keeps its decision.
+        if isMain, expected != nil, type == .linkActivated || type == .other,
+           LocalFile.staysInFile(url, from: tab.committedURL, history: false) { return false }
+        // One decision per expected load: whatever comes first uses it up.
+        if isMain { tab.expectedFile = nil }
+        if isMain, let expected, expected == file { return true }
         if isMain, byUser, action.navigationType == .backForward || action.navigationType == .reload, LocalFile.canOpen(url) {
             tab.userResend = nil
             tab.fileReissuesForTest += 1
@@ -74,5 +95,17 @@ extension BrowserWindowController {
             }
         }
         return false
+    }
+
+    /// A main-frame load started (didStartProvisionalNavigation). A jump the
+    /// policy let through as staying in the file never starts one; if one
+    /// does (WebKit took it for a new document), it is stopped, as a page's
+    /// own reload() is refused: only `loadFile` loads a file.
+    func fileJumpStartedLoad(in tab: Tab, webView: WKWebView) {
+        guard let jump = tab.sameFileJump else { return }
+        tab.sameFileJump = nil
+        guard let url = webView.url, LocalFile.staysInFile(url, from: jump, history: true) else { return }
+        webView.stopLoading()
+        tab.fileJumpLoadsStoppedForTest += 1
     }
 }

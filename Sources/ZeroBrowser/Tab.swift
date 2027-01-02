@@ -820,6 +820,14 @@ final class Tab: NSObject {
     var expectedFile: URL?
     /// Test aid (--openfile-test): file navigations the policy reissued through loadFile.
     var fileReissuesForTest = 0
+    /// Test aid (--openfile-test): #fragment jumps and Back/Forward let through within the file on screen.
+    var fileFragmentJumpsForTest = 0
+    /// Test aid (--openfile-test): such jumps that started a load after all, stopped.
+    var fileJumpLoadsStoppedForTest = 0
+    /// The last main-frame file navigation let through as staying in the
+    /// file on screen (OpenFile.swift), until the next main-frame decision
+    /// or load start.
+    var sameFileJump: URL?
 
     /// The start page (local HTML, nothing from the network: its CSP allows
     /// no loads) shows at once, also while the blocker's rules compile; it
