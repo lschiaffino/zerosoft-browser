@@ -1,0 +1,180 @@
+import AppKit
+import BrowserCore
+import WebKit
+
+/// The bubble in the page's bottom corner that says where the link under
+/// the pointer goes (see `LinkStatus` for what it says and why). Drawn in
+/// `draw(_:)`, so window captures show it as it is; never takes clicks, so
+/// the page under it stays usable.
+final class LinkStatusBubble: NSView {
+    private(set) var line: LinkStatus.Line?
+    private var text = NSAttributedString()
+    /// Whether the text had to wrap (the fixed part alone doesn't fit).
+    private var wraps = false
+    static let inset: CGFloat = 6
+    static let padding = NSSize(width: 8, height: 4)
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
+    override func accessibilityValue() -> Any? { line?.text }
+
+    /// The font size and the bold host, as in Chrome's bubble.
+    private static let font = NSFont.systemFont(ofSize: 12)
+    private static let bold = NSFont.systemFont(ofSize: 12, weight: .semibold)
+
+    func show(_ line: LinkStatus.Line) {
+        self.line = line
+        let s = NSMutableAttributedString()
+        func add(_ part: String, _ font: NSFont, _ color: NSColor) {
+            guard !part.isEmpty else { return }
+            s.append(NSAttributedString(string: part, attributes: [.font: font, .foregroundColor: color]))
+        }
+        // The warning first: neither truncation nor wrapping can hide it.
+        if let w = line.warning { add("⚠︎ \(w) · ", Self.bold, .systemOrange) }
+        add(line.action ?? "", Self.font, .secondaryLabelColor)
+        add(line.lead, Self.font, .labelColor)
+        add(line.host, Self.bold, .labelColor)
+        add(line.rest, Self.font, .secondaryLabelColor)
+        text = s
+        isHidden = false
+        setAccessibilityLabel(line.text)
+        needsDisplay = true
+    }
+
+    func hide() {
+        line = nil
+        isHidden = true
+    }
+
+    /// Size for at most `maxWidth`: one truncated line when the part before
+    /// the path fits, else wrapped on as many lines as it takes (the path
+    /// dropped) so the host is always whole.
+    func fit(maxWidth: CGFloat) -> NSSize {
+        guard let line else { return .zero }
+        let avail = max(40, maxWidth - 2 * Self.padding.width)
+        let fixedLength = text.length - (line.rest as NSString).length
+        let fixed = text.attributedSubstring(from: NSRange(location: 0, length: fixedLength))
+        let lineHeight = ceil(Self.bold.ascender - Self.bold.descender + Self.bold.leading)
+        wraps = ceil(fixed.size().width) > avail
+        if wraps {
+            let r = Self.styled(fixed, wraps: true).boundingRect(with: NSSize(width: avail, height: .greatestFiniteMagnitude),
+                                                                 options: [.usesLineFragmentOrigin])
+            return NSSize(width: ceil(min(r.width, avail)) + 2 * Self.padding.width,
+                          height: ceil(r.height) + 2 * Self.padding.height)
+        }
+        return NSSize(width: ceil(min(text.size().width, avail)) + 2 * Self.padding.width,
+                      height: lineHeight + 2 * Self.padding.height)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let r = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let path = NSBezierPath(roundedRect: r, xRadius: 5, yRadius: 5)
+        NSColor.windowBackgroundColor.withAlphaComponent(0.97).setFill()
+        path.fill()
+        NSColor.separatorColor.setStroke()
+        path.lineWidth = 1
+        path.stroke()
+        let textRect = bounds.insetBy(dx: Self.padding.width, dy: Self.padding.height)
+        let drawn: NSAttributedString
+        if wraps, let line {
+            let fixedLength = text.length - (line.rest as NSString).length
+            drawn = text.attributedSubstring(from: NSRange(location: 0, length: fixedLength))
+        } else {
+            drawn = text
+        }
+        Self.styled(drawn, wraps: wraps).draw(with: textRect, options: wraps ? [.usesLineFragmentOrigin]
+                                                  : [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+    }
+
+    private static func styled(_ s: NSAttributedString, wraps: Bool) -> NSAttributedString {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = wraps ? .byCharWrapping : .byTruncatingTail
+        let out = NSMutableAttributedString(attributedString: s)
+        out.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: out.length))
+        return out
+    }
+}
+
+extension BrowserWindowController {
+    /// WebKit SPI (WKUIDelegatePrivate): the pointer moved over the page, or
+    /// held keys changed. `hitTestResult` is a `_WKHitTestResult`; only its
+    /// `absoluteLinkURL` is read. Called for every web view of this window:
+    /// only the tab in front shows a bubble.
+    @objc(_webView:mouseDidMoveOverElement:withFlags:userInfo:)
+    func pageHover(_ webView: WKWebView, element: AnyObject?, flags: UInt, userInfo: AnyObject?) {
+        guard webView === current?.liveWebView else { return }
+        let link = Self.hoverLink(element)
+        let mods = NSEvent.ModifierFlags(rawValue: flags)
+        let keys = LinkStatus.Keys(command: mods.contains(.command), shift: mods.contains(.shift),
+                                   option: mods.contains(.option), control: mods.contains(.control))
+        let point = webContainer.convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil)
+        updateLinkStatus(link, keys: keys, pointer: hoverPointForTest ?? point)
+    }
+
+    /// `_WKHitTestResult.absoluteLinkURL`, nil when there's no link or this
+    /// WebKit doesn't have it.
+    static func hoverLink(_ element: AnyObject?) -> URL? {
+        guard let hit = element as? NSObject, hit.responds(to: NSSelectorFromString("absoluteLinkURL")) else { return nil }
+        return hit.value(forKey: "absoluteLinkURL") as? URL
+    }
+
+    func updateLinkStatus(_ link: URL?, keys: LinkStatus.Keys, pointer: NSPoint) {
+        linkStatusHideWork?.cancel()
+        linkStatusHideWork = nil
+        guard let link else {
+            // A short grace so moving between two links doesn't flicker.
+            let work = DispatchWorkItem { [weak self] in self?.hideLinkStatus() }
+            linkStatusHideWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+            return
+        }
+        // The SPI fires on every move: over the same link with the same
+        // keys, only the placement is checked again.
+        let line: LinkStatus.Line
+        if let last = linkStatusLast, last.url == link, last.keys == keys, !linkStatus.isHidden {
+            line = last.line
+        } else {
+            line = LinkStatus.line(for: link, keys: keys,
+                                   switchToNewTabs: BrowserSettings.switchToNewTabs(in: AppSettings.defaults))
+            linkStatusLast = (link, keys, line)
+        }
+        placeLinkStatus(line, pointer: pointer)
+    }
+
+    /// Bottom-left of the page, or bottom-right when the pointer is in the
+    /// way there (Chrome does the same).
+    private func placeLinkStatus(_ line: LinkStatus.Line, pointer: NSPoint) {
+        let bubble = linkStatus
+        guard let wv = current?.liveWebView else { return }
+        if bubble.superview !== webContainer || webContainer.subviews.last !== bubble {
+            bubble.removeFromSuperview()
+            bubble.translatesAutoresizingMaskIntoConstraints = true
+            webContainer.addSubview(bubble, positioned: .above, relativeTo: nil)
+        }
+        let changed = bubble.line != line || bubble.isHidden
+        if changed { bubble.show(line) }
+        let page = wv.frame
+        let inset = LinkStatusBubble.inset
+        let maxWidth = max(160, min(page.width / 2, 640))
+        let size = changed || linkStatusSize == nil ? bubble.fit(maxWidth: min(maxWidth, page.width - 2 * inset)) : linkStatusSize!
+        linkStatusSize = size
+        let y = webContainer.isFlipped ? page.maxY - inset - size.height : page.minY + inset
+        var frame = NSRect(x: page.minX + inset, y: y, width: size.width, height: size.height)
+        if frame.insetBy(dx: -8, dy: -8).contains(pointer) {
+            frame.origin.x = page.maxX - inset - size.width
+        }
+        bubble.frame = frame
+        linkStatusShownForTest?(bubble)
+    }
+
+    func hideLinkStatus() {
+        linkStatusHideWork?.cancel()
+        linkStatusHideWork = nil
+        linkStatusLast = nil
+        linkStatusSize = nil
+        linkStatus.hide()
+    }
+}

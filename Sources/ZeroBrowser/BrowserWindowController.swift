@@ -202,6 +202,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// Find in page (⌘F): bar under the toolbar, native highlights over the page.
     let findBar = FindBar()
     let findOverlay = FindOverlay()
+    /// Where the link under the pointer goes (LinkStatusUI.swift).
+    let linkStatus = LinkStatusBubble()
+    var linkStatusHideWork: DispatchWorkItem?
+    /// The last link described, so moves over it don't rebuild the text.
+    var linkStatusLast: (url: URL, keys: LinkStatus.Keys, line: LinkStatus.Line)?
+    var linkStatusSize: NSSize?
+    /// Tests: the pointer position (webContainer coordinates) to place the
+    /// bubble against, and a call each time it's placed.
+    var hoverPointForTest: NSPoint?
+    var linkStatusShownForTest: ((LinkStatusBubble) -> Void)?
     private var findBarHeight: NSLayoutConstraint?
     private(set) var find = FindSession()
     /// Bumped on every search so a late answer for an older query is ignored.
@@ -820,6 +830,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         if let shown = current, shown !== tab { shown.lastLinkTab = nil }
         siteInfoPopover?.close()
         suggestions.close()
+        hideLinkStatus() // it named a link of the tab that was in front
         tabSearch?.close() // what it lists is stale once another tab is in front
         switchTabItems = nil // so are the address bar's "Switch to Tab" rows
         switchTabs = [:]
@@ -1762,9 +1773,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         addressField.stringValue = address.text
     }
 
-    func windowDidResignKey(_ notification: Notification) { suggestions.close(); tabSearch?.close() }
+    func windowDidResignKey(_ notification: Notification) { suggestions.close(); tabSearch?.close(); hideLinkStatus() }
     func windowDidResize(_ notification: Notification) {
         suggestions.close()
+        hideLinkStatus() // placed for the old size
         // Once per resize, not per frame of a live one (windowDidEndLiveResize).
         if window?.inLiveResize != true { keepCurrentTabInViewAfterResize() }
     }
@@ -2201,6 +2213,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard let tab = tabs.first(where: { $0.liveWebView === webView }) else { return }
         tab.committedURL = webView.url
+        if tab === current { hideLinkStatus() } // its link was on the page that left
         readerPageCommitted(tab)
         ZoomManager.shared.pageCommitted(in: tab)
         tab.blockingCommitted()
@@ -2300,6 +2313,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard let tab = tabs.first(where: { $0.liveWebView === webView }) else { return }
         Tab.postAudioChanged() // its sound stopped with its process
+        if tab === current { hideLinkStatus() } // its page is gone
         dismissResubmitQuestion(for: tab) // the page it asked about is gone
         tab.unresponsive.becameResponsive()
         // The user stopped it (hung page): a panel, never an automatic reload,

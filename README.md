@@ -133,6 +133,19 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   get (Safari's "When visiting other websites"), kept across quits; a site's
   own choice wins, and choosing the same as the setting for a site makes it
   follow the setting again.
+- Where a link goes, before you click: hover a link and a bubble in the
+  page's bottom-left corner shows its address, as in Chrome (Safari hides
+  its status bar by default). The host comes first, in bold, and is never
+  cut off; only the path after it is shortened. It is the host the click
+  really opens: `https://paypal.com@evil.example/` shows `evil.example`,
+  an international name shows as the address bar would (`xn--` when it
+  could pass for another site), and a name imitating a well-known site
+  says "looks like apple.com". Script links say "Runs a script on this
+  page" (the code isn't shown), `mailto:` says "Email to …", `data:` links
+  and links to other apps say so. Hold ⌘ and it says "Open in a new tab",
+  ⌥ "Download". It moves to the right corner when the pointer is in the
+  way, goes away off a link, on a tab switch or a new page, and never
+  takes clicks
 - Right-click a tab: Reload Tab, Duplicate Tab (same page and back list, same
   window; a form result keeps only its address), Mute / Unmute Tab, Pin / Unpin Tab, Close Tab, Close Other Tabs
   (also ⌥⌘W), Close Tabs to the Right. ⌘⇧T brings each back in its place;
@@ -939,6 +952,8 @@ python3 -I scripts/serve-test-pages.py Tests/AudioPages 8805   # in another term
 .build/debug/ZeroBrowser --audio-test out.png http://127.0.0.1:8805/index.html   # tab sound: speaker on tab and address bar, mute by click and tab menu, page can't unmute, kept across sites, sleep, ⌘⇧T and its pop-ups; another window playing: this window's speaker mutes it in one click (and only it), right-click Mute Tab / Mute Other Tabs / Unmute Other Tabs, ⌥-click mutes the others and keeps this one (plays a very quiet tone)
 python3 -I scripts/serve-test-pages.py Tests/AutoplayPages 8841   # in another terminal
 .build/debug/ZeroBrowser --autoplay-test out.png http://127.0.0.1:8841/index.html   # Auto-Play: by default only the muted player starts, the page's play() without a click is refused, unmuting without a click stops it, a click plays; Site Info's menu (three choices, the site's own) doesn't reload the page; Settings ▸ General ▸ Auto-Play sets the default for sites without a choice, a site's own choice wins; Allow All lets sound start, Never stops even muted; localhost keeps the default; a private window copies the choice and keeps its own; Stop Media with Sound forgets the site
+python3 -I scripts/serve-test-pages.py Tests/LinkStatusPages 8843   # in another terminal
+.build/debug/ZeroBrowser --linkstatus-test out.png http://127.0.0.1:8843/index.html   # link status bubble: real mouse moves (WebKit's _simulateMouseMove:) over links: host bold then path, user:password@ never shown, lookalike xn-- host with a warning, script and mailto links described, a long link within half the page with its host whole, gone off a link, ⌘ and ⌥ hints, moves right when the pointer is in the corner, gone on a tab switch and a new page, a tab behind never shows one
 python3 -I scripts/serve-test-pages.py Tests/PinPages 8806   # in another terminal (::1 too: links to localhost)
 .build/debug/ZeroBrowser --closedwindow-test out.png http://127.0.0.1:8820/other.html   # serve Tests/PinPages: a closed window reopens with ⌘⇧T in place, same tabs, order, pinned, asleep, front tab, back history and closed tabs; window vs tab by which closed last, and File ▸ Reopen's title; ⌘W on the last tab; merged and private windows not kept; private ⌘⇧T opens nothing; Clear History forgets them; Search Tabs lists a closed window as one row (never in a private window), Return reopens it, and a list that is up drops them on Clear History
 .build/debug/ZeroBrowser --pin-test out.png http://127.0.0.1:8806/other.html   # pin/unpin from the tab menu, block order, new tabs and Duplicate after it, Close Other / to the Right keep pinned, ⌘⇧T, session keep and reorder, no sleep; links from a pinned tab: real clicks to another site open a tab (as the page's link, muted, within the pop-up budget), same site / script clicks / unpinned tabs stay

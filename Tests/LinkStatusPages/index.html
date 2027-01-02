@@ -1,0 +1,33 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Link status test page</title>
+<style>
+  body { font: 15px -apple-system, sans-serif; margin: 0; padding: 24px; height: 100vh; box-sizing: border-box; }
+  a { display: inline-block; margin: 6px 0; padding: 4px; }
+  #empty { margin-top: 24px; width: 200px; height: 60px; background: #eee; }
+  #corner { position: fixed; left: 4px; bottom: 4px; }
+</style>
+</head>
+<body>
+<h1>Link status</h1>
+<div><a id="plain" href="other.html?x=1">A plain link</a></div>
+<div><a id="userinfo" href="#">A link with a user name in front of its host</a></div>
+<div><a id="look" href="https://xn--pple-43d.com/signin">Apple sign-in (not really)</a></div>
+<div><a id="js" href="javascript:void(document.title='clicked')">A script link</a></div>
+<div><a id="long" href="#">A very long link</a></div>
+<div><a id="longhost" href="https://login.paypal.com.account-verify-session-renewal-center-secure-update-0000000000.evil.example/x">A long host</a></div>
+<div><a id="mail" href="mailto:someone@example.com">Email someone</a></div>
+<div id="empty">No link here</div>
+<a id="corner" href="other.html?corner=1">A link in the bottom-left corner</a>
+<script>
+  document.getElementById('userinfo').href = location.protocol + '//paypal.com:secret@' + location.host + '/other.html';
+  document.getElementById('long').href = 'other.html?q=' + 'a'.repeat(900);
+  function rect(id) {
+    const r = document.getElementById(id).getBoundingClientRect();
+    return JSON.stringify({x: r.left + r.width / 2, y: r.top + r.height / 2});
+  }
+</script>
+</body>
+</html>
