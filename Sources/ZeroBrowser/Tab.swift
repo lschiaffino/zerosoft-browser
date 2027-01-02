@@ -323,6 +323,10 @@ final class Tab: NSObject {
         config.preferences.isElementFullscreenEnabled = true
         // Picture in Picture (a player's button, View ▸ Picture in Picture).
         Tab.allowPictureInPicture(in: config.preferences)
+        // Media with sound waits for a click (public API, in case the
+        // per-page Auto-Play SPI is missing); each main-frame navigation
+        // then sets the site's own choice.
+        config.mediaTypesRequiringUserActionForPlayback = .audio
         config.defaultWebpagePreferences.preferredContentMode = .desktop
         config.upgradeKnownHostsToHTTPS = true
         // Find-in-page rectangles: a handler that exists in the find world only.

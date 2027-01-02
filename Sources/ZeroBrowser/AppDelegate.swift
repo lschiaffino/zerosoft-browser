@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var bookmarkTest: BookmarkTest?
     var zoomTest: ZoomTest?
     var audioTest: AudioTest?
+    var autoplayTest: AutoplayTest?
     var blockingTest: BlockingTest?
     var watchdogTest: WatchdogTest?
     var lookalikeTest: LookalikeTest?
@@ -58,7 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = CommandLine.arguments
-        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--historywindow-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test", "--sitedata-test", "--settings-test", "--print-test", "--save-test", "--share-test", "--openfile-test", "--drop-test", "--form-test", "--userinfo-test","--audio-test", "--pin-test", "--tabsearch-test", "--closedwindow-test", "--reorder-test", "--verticaltabs-test", "--tabscroll-test", "--tabgroups-test", "--grouplinks-test", "--blocking-test", "--tracker-bench", "--watchdog-test", "--lookalike-test", "--linktracking-test", "--linkclick-test", "--reader-test", "--fullscreen-test", "--pip-test", "--geo-test"].contains { args.contains($0) }
+        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--historywindow-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test", "--sitedata-test", "--settings-test", "--print-test", "--save-test", "--share-test", "--openfile-test", "--drop-test", "--form-test", "--userinfo-test","--audio-test", "--pin-test", "--tabsearch-test", "--closedwindow-test", "--reorder-test", "--verticaltabs-test", "--tabscroll-test", "--tabgroups-test", "--grouplinks-test", "--blocking-test", "--tracker-bench", "--watchdog-test", "--lookalike-test", "--linktracking-test", "--linkclick-test", "--reader-test", "--fullscreen-test", "--pip-test", "--geo-test", "--autoplay-test"].contains { args.contains($0) }
         // First, before anything reads a setting: tests never see or change
         // the user's real settings.
         if testMode {
@@ -280,6 +281,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             wc.showWindow(nil)
             watchdogTest = WatchdogTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.watchdogTest?.run() }
+        } else if let i = args.firstIndex(of: "--autoplay-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
+            let wc = BrowserWindowController(initialURL: nil)
+            windows.append(wc)
+            wc.showWindow(nil)
+            autoplayTest = AutoplayTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.autoplayTest?.run() }
         } else if let i = args.firstIndex(of: "--audio-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
             let wc = BrowserWindowController(initialURL: nil)
             windows.append(wc)

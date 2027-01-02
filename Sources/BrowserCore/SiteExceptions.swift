@@ -17,6 +17,8 @@ public struct SiteExceptions: Sendable {
     /// Location grants; like the camera, never copied into a private window.
     public var location = LocationConsent()
     public var blocking: BlockingExceptions
+    /// Auto-Play choices; copied into a private window.
+    public var autoplay = AutoplayExceptions()
 
     public init(https: HTTPSOnlyPolicy = HTTPSOnlyPolicy(), popups: PopupExceptions = PopupExceptions(),
                 downloads: DownloadConsent = DownloadConsent(), media: MediaConsent = MediaConsent(),
@@ -38,8 +40,11 @@ public struct SiteExceptions: Sendable {
     ///   window asks again before a site can see or hear you or know where you are.
     /// - Blocking starts on everywhere: a site where you turned it off is
     ///   blocked again until you turn it off in the private window too.
+    /// - Auto-Play choices are copied, like pop-ups.
     public func forPrivateWindow() -> SiteExceptions {
-        SiteExceptions(https: HTTPSOnlyPolicy(enabled: https.enabled), popups: popups, downloads: downloads,
-                       media: MediaConsent(), blocking: blocking.forPrivateWindow())
+        var copy = SiteExceptions(https: HTTPSOnlyPolicy(enabled: https.enabled), popups: popups, downloads: downloads,
+                                  media: MediaConsent(), blocking: blocking.forPrivateWindow())
+        copy.autoplay = autoplay.forPrivateWindow()
+        return copy
     }
 }

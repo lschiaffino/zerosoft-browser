@@ -13,7 +13,8 @@ other.html. Only 127.0.0.1 and ::1 are bound, never the network
 (http.server's `--bind ::` listens on every interface). A POST to any path
 answers with a page counting the POSTs that reached that path.
 `/redirect?to=/path` answers 302 to that path on this server (nothing
-else); `/seen` lists every GET path with its query that reached the server
+else; with `&host=localhost` or `&host=127.0.0.1`, to that path at that
+loopback name on this port, for a redirect to another site); `/seen` lists every GET path with its query that reached the server
 since the last `/seen?clear` (--linktracking-test: what left the browser).
 """
 import errno
@@ -67,6 +68,13 @@ class NoStoreHandler(http.server.SimpleHTTPRequestHandler):
                     or any(c <= " " or c == "\\" or c == "\x7f" for c in to)):
                 self.send_error(400)
                 return
+            host = urllib.parse.parse_qs(query).get("host", [""])[0]
+            if host:
+                # Only the two loopback names, on this same port.
+                if host not in ("localhost", "127.0.0.1"):
+                    self.send_error(400)
+                    return
+                to = "http://%s:%d%s" % (host, self.server.server_address[1], to)
             self.send_response(302)
             self.send_header("Location", to)
             self.send_header("Content-Length", "0")
