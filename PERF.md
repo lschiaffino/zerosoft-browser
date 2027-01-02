@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2027-01-02 | Several files dropped on the tab bar each open (one pasteboard read and a filter per drop; nothing at launch or on the load path). Against #132: −4.2 / −4.6 MB, startup +29 ms (machine drift, within the 20% rule), so flat | 90.0 | 214.9 | — | 307 | 537 |
 | 2027-01-02 | #anchor links in local files (one string compare per main-frame policy decision for a file: URL, one nil check per load start; nothing at launch or on the web load path). Against #131: +0.2 / +0.3 MB, startup +1 ms, so flat | 94.2 | 219.5 | — | 278 | 506 |
 | 2027-01-02 | Drop a link or file on the tabs to open it in a new tab there (two views registered for drags; work only while something is dragged over the tabs). Against #130: −0.7 / +0.7 MB, startup −3 ms, so flat | 94.0 | 219.2 | — | 277 | 565 |
 | 2027-01-02 | Drop a file or link on the page to open it (a WKWebView subclass that notes a drop; one nil check per main-frame policy decision; the unsent-input probe only after a drop). Against #129: +0.6 / −1.1 MB, startup +2 ms, so flat | 94.7 | 218.5 | — | 280 | 525 |

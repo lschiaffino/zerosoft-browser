@@ -185,11 +185,17 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   goes the address bar's way (tracking IDs left out, `user:pw@` asked).
   On a page where you've typed something not yet sent, the drop opens in
   a new tab and your text stays (Safari and Chrome replace the page and
-  the text is gone). A drag that starts in a page opens nothing.
+  the text is gone). A drag that starts in a page opens nothing. Several
+  files dropped on the page at once open nothing yet (WebKit starts no
+  load for them): drop them on the tabs.
 - Drop a link or a file on the tabs (the strip or the column) and it opens
   in a new tab where the insertion bar shows, as in Safari and Chrome
   (never inside the pinned tabs or a collapsed group). A link dragged
-  from a page may go there; a page's `file:` link may not.
+  from a page may go there; a page's `file:` link may not. Several files
+  picked in Finder each open, as in Safari and Chrome: the first at the
+  bar, in front, the others in tabs of their own right behind it, in
+  order, each with its own one-file grant (up to 10 per drop, so a folder's
+  worth dropped by mistake stays cheap; links open one per drop).
 - Share… (File menu, and the share button by the star), as in Safari: the
   system's share menu (Messages, Mail, AirDrop, Notes, Reminders). Only the
   page's address goes, with the tab's title as its preview (cleaned of bidi

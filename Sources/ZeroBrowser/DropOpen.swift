@@ -34,6 +34,9 @@ final class BrowserWebView: WKWebView {
     /// The dropped item a main-frame navigation is WebKit's load for. The
     /// first main-frame decision after a drop uses the drop up, matching or
     /// not (a drop the page took leaves nothing a later load could claim).
+    /// Several files dropped at once start no load at all (WebKit
+    /// navigates for one item only), so nothing opens from the page; the
+    /// tab bar opens them all.
     func takeDrop(for action: WKNavigationAction) -> URL? {
         guard let drop = lastDrop, let url = action.request.url else { return nil }
         lastDrop = nil
@@ -84,6 +87,14 @@ extension BrowserWindowController {
         if let wv = current?.liveWebView { window?.makeFirstResponder(wv) }
     }
 
+    /// A drop's other files, behind the tab in front, in the order dropped.
+    private func openMoreDroppedFiles(_ files: [URL]) {
+        let files = files.filter { LocalFile.canOpen($0) }
+        guard !files.isEmpty else { return }
+        openInBackgroundTabs(files)
+        droppedFilesOpenedForTest += files.count
+    }
+
     private func openDroppedLinkInNewTab(_ url: URL) {
         makeTab().nextNavigationCountable = true
         open(url, typed: false) // in the new tab, now the current one
@@ -111,6 +122,7 @@ extension BrowserWindowController {
     func tabBarDrop(_ info: NSDraggingInfo) -> Bool {
         showDropMarker(nil)
         guard window?.attachedSheet == nil, let item = tabBarItem(info) else { return false }
+        let more = DroppedItem.moreFiles(Self.draggedURLs(info), opened: item, fromPage: BrowserWebView.isFromPage(info.draggingSource))
         let tab = makeTab(selecting: true, at: tabBarIndex(info))
         tabBarDropsForTest += 1
         if item.isFileURL {
@@ -120,13 +132,17 @@ extension BrowserWindowController {
             tab.nextNavigationCountable = true // the user's own visit
             open(item, typed: false)
         }
+        openMoreDroppedFiles(more)
         syncChrome()
         return true
     }
 
+    private static func draggedURLs(_ info: NSDraggingInfo) -> [URL] {
+        info.draggingPasteboard.readObjects(forClasses: [NSURL.self]) as? [URL] ?? []
+    }
+
     private func tabBarItem(_ info: NSDraggingInfo) -> URL? {
-        let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self]) as? [URL] ?? []
-        return DroppedItem.tabBarItem(urls, fromPage: BrowserWebView.isFromPage(info.draggingSource))
+        DroppedItem.tabBarItem(Self.draggedURLs(info), fromPage: BrowserWebView.isFromPage(info.draggingSource))
     }
 
     /// Where a new tab dropped at the drag's point goes.
