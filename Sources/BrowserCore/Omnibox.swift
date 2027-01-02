@@ -11,6 +11,26 @@ public enum Omnibox {
         return c.url
     }
 
+    /// ⌃Return's address for a bare site name, as in Chrome and Firefox:
+    /// `example` → `https://www.example.com/`, `example/docs?x=1` →
+    /// `https://www.example.com/docs?x=1`. Nil (a plain Return) for
+    /// anything else: text with a dot, a space, a scheme or a port, a name
+    /// that is all digits, letters outside ASCII, or a punycode `xn--`
+    /// name (no lookalike `.com` is ever made up from them).
+    public static func dotCom(_ input: String) -> URL? {
+        let s = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let slash = s.firstIndex { $0 == "/" || $0 == "?" || $0 == "#" } ?? s.endIndex
+        let name = s[..<slash].lowercased()
+        let rest = s[slash...]
+        let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789-")
+        guard !name.isEmpty, name.count <= 63, name.allSatisfy(allowed.contains),
+              !name.hasPrefix("-"), !name.hasSuffix("-"), !name.allSatisfy(\.isNumber), !name.hasPrefix("xn--"),
+              !rest.contains(where: \.isWhitespace) else { return nil }
+        let tail = rest.isEmpty ? "/" : (rest.hasPrefix("/") ? String(rest) : "/" + rest)
+        guard let url = URL(string: "https://www.\(name).com\(tail)"), url.host == "www.\(name).com" else { return nil }
+        return url
+    }
+
     /// The web address `input` names, or nil when Return would search for it.
     public static func address(_ input: String) -> URL? {
         let s = input.trimmingCharacters(in: .whitespacesAndNewlines)

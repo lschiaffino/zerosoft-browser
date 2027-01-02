@@ -9,7 +9,7 @@ import WebKit
 ///   address with its tracking IDs removed; this tab and its bar unchanged;
 /// - ⇧⌘Return and ⌥Return: a new tab in front;
 /// - ⇧Return: a new window; from a private window, a private one;
-/// - ⌃Return: this tab, as plain Return;
+/// - ⌃Return: this tab, as plain Return; on a bare name, www.<name>.com;
 /// - ⌘Return on a `user:password@` address: the tab comes to the front
 ///   and asks first.
 /// Prints PASS/FAIL per check, exits 0 only if all pass.
@@ -102,8 +102,47 @@ final class ReturnKeysTest {
         type("\(base)/links.html?plain=1", .control)
         check(controller.tabs.count == before && controller.current === tab, "⌃Return: this tab, no new one")
         waitFor({ tab?.url?.absoluteString.hasSuffix("links.html?plain=1") == true }, "⌃Return loads in this tab") { [self] in
-            controlO()
+            controlDotCom()
         }
+    }
+
+    // ⌃Return on a bare name: www.<name>.com in this tab (stopped at once:
+    // only the address asked for is checked).
+    private func controlDotCom() {
+        let before = controller.tabs.count
+        let tab = controller.current
+        type("example", .control)
+        let asked = tab?.webView.url?.absoluteString
+        tab?.webView.stopLoading()
+        check(controller.tabs.count == before && asked == "https://www.example.com/", "⌃Return on a bare name opens www.<name>.com in this tab (\(asked ?? "nil"))")
+        // A plain Return on the same word searches instead.
+        type("example", [])
+        let plain = tab?.webView.url
+        tab?.webView.stopLoading()
+        check(plain?.host == "duckduckgo.com", "plain Return on the same word still searches (\(plain?.absoluteString ?? "nil"))")
+        // Cold review: an inline completion. While still selected after
+        // what was typed, ⌃Return uses the typed part; once accepted (→),
+        // the bar's text, which has a dot, so a plain Return to it.
+        let field = controller.addressFieldForTest
+        controller.window?.makeFirstResponder(field)
+        if let editor = field.currentEditor() as? NSTextView {
+            editor.selectAll(nil)
+            editor.insertText("exam", replacementRange: editor.selectedRange())
+            editor.string = "example.org/"
+            editor.setSelectedRange(NSRange(location: 4, length: 8))
+            check(controller.barTextWithoutCompletion(editor) == "exam", "a live inline completion is left out (\(controller.barTextWithoutCompletion(editor)))")
+            editor.setSelectedRange(NSRange(location: 12, length: 0))
+            check(controller.barTextWithoutCompletion(editor) == "example.org/", "an accepted completion is the text itself")
+            if let win = controller.window, let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .control, timestamp: ProcessInfo.processInfo.systemUptime,
+                                                                  windowNumber: win.windowNumber, context: nil, characters: "\r",
+                                                                  charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) {
+                win.sendEvent(e)
+            }
+            let accepted = tab?.webView.url
+            tab?.webView.stopLoading()
+            check(accepted?.host == "example.org", "⌃Return after accepting a completion opens what the bar shows (\(accepted?.absoluteString ?? "nil"))")
+        }
+        load(URL(string: "\(base)/links.html")!) { [self] in controlO() }
     }
 
     // ⌃O (Emacs' insertNewlineIgnoringFieldEditor:) is not a Return.

@@ -1605,7 +1605,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             return self.control(control, textView: textView, doCommandBy: #selector(NSResponder.insertNewline(_:)))
         case #selector(NSResponder.insertNewline(_:)):
             // ⌘, ⇧⌘, ⌥ or ⇧ held: a new tab or window (AddressReturn).
-            let target = returnTarget(addressEditor.returnFlags ?? NSApp.currentEvent?.modifierFlags)
+            let flags = addressEditor.returnFlags ?? NSApp.currentEvent?.modifierFlags
+            // ⌃Return on a bare name: www.<name>.com. Only a real Return key
+            // press, never while an input method composes, and a highlighted
+            // suggestion row still wins; anything else stays a plain Return.
+            if let f = addressEditor.returnFlags, AddressReturn.completesDotCom(Self.returnKeys(f)),
+               !textView.hasMarkedText(), suggestions.selectedRow == nil,
+               let url = Omnibox.dotCom(barTextWithoutCompletion(textView)) {
+                go(url, .currentTab)
+                return true
+            }
+            let target = returnTarget(flags)
             if let row = suggestions.selectedRow { pick(row, target); return true }
             if let url = Omnibox.url(for: addressField.stringValue) { go(url, target) }
             return true
@@ -1732,6 +1742,21 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
             return
         }
         open(url, typed: true)
+    }
+
+    /// What the bar shows, minus an inline completion still selected after
+    /// what was typed. An accepted completion (→, End) is the text itself.
+    func barTextWithoutCompletion(_ editor: NSTextView) -> String {
+        let text = editor.string as NSString
+        let typed = (typedPrefix as NSString).length
+        let sel = editor.selectedRange()
+        let live = typed > 0 && sel.length > 0 && sel.location == typed && NSMaxRange(sel) == text.length
+            && (editor.string).hasPrefix(typedPrefix)
+        return live ? typedPrefix : editor.string
+    }
+
+    static func returnKeys(_ f: NSEvent.ModifierFlags) -> AddressReturn.Keys {
+        AddressReturn.Keys(command: f.contains(.command), shift: f.contains(.shift), option: f.contains(.option), control: f.contains(.control))
     }
 
     /// Where the Return being handled opens, from its modifier keys.

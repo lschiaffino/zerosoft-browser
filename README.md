@@ -279,7 +279,13 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   "Switch to new tabs right away"), ⇧⌘Return the other way, ⌥Return in a
   new tab in front (Chrome's and Firefox's), ⇧Return in a new window (a
   private one from a private window). This tab keeps its page, and its
-  bar shows that page again. Other mixes (⌃, ⌘⌥) are a plain Return. Each
+  bar shows that page again. ⌃Return on a bare name adds www. and .com
+  (`example` or `example/docs` opens `https://www.example.com/…` in this
+  tab, as in Chrome and Firefox): only what the bar shows, minus an inline
+  completion still selected; a highlighted suggestion row still wins; a
+  name with a dot, a port, letters outside ASCII or an `xn--` name stays a
+  plain Return, so no lookalike `.com` is made up. Other mixes (⌘⌥) are a
+  plain Return. Each
   new tab loads the way Return does (tracking IDs removed, HTTPS-only); a
   `user:password@` address comes to the front to ask first, since a tab
   behind can't ask.
@@ -1017,7 +1023,7 @@ python3 -I scripts/serve-test-pages.py Tests/AutoplayPages 8841   # in another t
 .build/debug/ZeroBrowser --autoplay-test out.png http://127.0.0.1:8841/index.html   # Auto-Play: by default only the muted player starts, the page's play() without a click is refused, unmuting without a click stops it, a click plays; Site Info's menu (three choices, the site's own) doesn't reload the page; Settings ▸ General ▸ Auto-Play sets the default for sites without a choice, a site's own choice wins; Allow All lets sound start, Never stops even muted; localhost keeps the default; a private window copies the choice and keeps its own; Stop Media with Sound forgets the site
 python3 -I scripts/serve-test-pages.py Tests/LinkStatusPages 8843   # in another terminal
 .build/debug/ZeroBrowser --linkstatus-test out.png http://127.0.0.1:8843/index.html   # link status bubble: real mouse moves (WebKit's _simulateMouseMove:) over links: host bold then path, user:password@ never shown, lookalike xn-- host with a warning, link text naming another site warned (the same site and report.pdf not), script and mailto links described, a long link within half the page with its host whole, shown whole after a 1.5 s rest (and short again on the pointer, the next link, or a tab switch during the wait), gone off a link, ⌘ and ⌥ hints, moves right when the pointer is in the corner, gone on a tab switch and a new page, a tab behind never shows one; View ▸ Hide Status Bar on ⌘/ hides it at once and keeps it away, Show Status Bar brings it back
-.build/debug/ZeroBrowser --returnkeys-test out.png http://127.0.0.1:8820/links.html   # Return with keys held in the address bar (serve Tests/PinPages): ⌘Return a new tab behind, right after this one, tracking ID removed, this tab and its bar unchanged; ⇧⌘Return and ⌥Return in front; ⌃Return this tab; ⇧Return a new window, private from a private window; ⌘Return in a private window stays in it; a user:password@ address comes to the front and asks
+.build/debug/ZeroBrowser --returnkeys-test out.png http://127.0.0.1:8820/links.html   # Return with keys held in the address bar (serve Tests/PinPages): ⌘Return a new tab behind, right after this one, tracking ID removed, this tab and its bar unchanged; ⇧⌘Return and ⌥Return in front; ⌃Return this tab, on a bare name www.<name>.com (the load stopped at once), a live inline completion left out, an accepted one opened as shown; ⇧Return a new window, private from a private window; ⌘Return in a private window stays in it; a user:password@ address comes to the front and asks
 .build/debug/ZeroBrowser --selection-test out.png http://127.0.0.1:8830/index.html   # Search the selection (serve Tests/SelectionPages; the page lies about its selection to its own scripts): a real right-click on selected text has "Search DuckDuckGo for “…”" with the real selection and no system Search With Google, choosing it opens a new tab in front right after this one, javascript: and password-field selections get no item, a text field's and a frame's are searched, a selected address in a private window gets "Go to <host>" and opens in that private window, the address bar's menu too
 .build/debug/ZeroBrowser --pastego-test out.png http://127.0.0.1:8820/links.html   # Paste and Go (serve Tests/PinPages; a private pasteboard, never the real clipboard): a real right-click on the bar lists "Paste and Go to <host>" after Paste, choosing it opens the clean address, text gets Paste and Search with the query, javascript:/file:/data: get no item, user:password@ never in the title and still asked, the generic item when the clipboard can't be read silently
 python3 -I scripts/serve-test-pages.py Tests/PinPages 8806   # in another terminal (::1 too: links to localhost)
