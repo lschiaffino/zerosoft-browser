@@ -887,15 +887,3 @@ final class Tab: NSObject {
     }
 }
 
-/// Address bar input: URL if it looks like one, otherwise a private search.
-enum Omnibox {
-    static func url(for input: String) -> URL? {
-        let s = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !s.isEmpty else { return nil }
-        if let u = URL(string: s), let scheme = u.scheme, ["http", "https"].contains(scheme.lowercased()), u.host != nil { return u }
-        if !s.contains(" "), s.contains("."), let u = URL(string: "https://" + s), u.host != nil { return u }
-        var c = URLComponents(string: "https://duckduckgo.com/")!
-        c.queryItems = [URLQueryItem(name: "q", value: s)]
-        return c.url
-    }
-}
