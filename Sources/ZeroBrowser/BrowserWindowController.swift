@@ -208,6 +208,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     /// The last link described, so moves over it don't rebuild the text.
     var linkStatusLast: (url: URL, label: String?, keys: LinkStatus.Keys, line: LinkStatus.Line)?
     var linkStatusSize: NSSize?
+    var linkStatusExpandWork: DispatchWorkItem?
+    var linkStatusPointer: NSPoint?
     /// Tests: the pointer position (webContainer coordinates) to place the
     /// bubble against, and a call each time it's placed.
     var hoverPointForTest: NSPoint?

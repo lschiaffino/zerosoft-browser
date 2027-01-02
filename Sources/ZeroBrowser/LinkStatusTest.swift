@@ -122,7 +122,32 @@ final class LinkStatusTest {
             let page = controller.current?.liveWebView?.frame ?? .zero
             check(bubble.frame.width <= max(160, page.width / 2) + 1, "a long link stays within half the page (\(bubble.frame.width) of \(page.width))")
             check(bubble.line?.host == hostPort && (bubble.line?.rest.hasSuffix("…") ?? false), "its host is whole, its path cut")
-            shoot(suffix: ".long") { [self] in offLink() }
+            let short = bubble.frame
+            check(!bubble.expanded, "not expanded at first")
+            shoot(suffix: ".long") { [self] in
+                after(BrowserWindowController.linkStatusExpandDelay + 0.4) { [self] in
+                    check(bubble.expanded && bubble.frame.width > short.width + 100 && bubble.frame.height > short.height,
+                          "held on the link, it shows the whole address (\(short.size) → \(bubble.frame.size))")
+                    check(bubble.frame.maxX <= page.maxX && bubble.frame.minY >= page.minY, "the wide bubble stays inside the page")
+                    shoot(suffix: ".expanded") { [self] in
+                        // The pointer onto the wide bubble (same link): it shrinks back.
+                        if let last = controller.linkStatusLast {
+                            controller.updateLinkStatus(last.url, label: last.label, keys: last.keys,
+                                                        pointer: NSPoint(x: bubble.frame.midX, y: bubble.frame.midY))
+                        }
+                        check(!bubble.expanded && bubble.frame.width <= page.width / 2 + 1, "the pointer on the wide bubble shrinks it")
+                        // Another link: back to the short form.
+                        hover("plain") { [self] in
+                            check(!bubble.expanded && bubble.frame.height < 30, "the next link starts short again")
+                            // A link that fits never expands.
+                            after(BrowserWindowController.linkStatusExpandDelay + 0.4) { [self] in
+                                check(!bubble.expanded, "a link that fits is left as it is")
+                                offLink()
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -150,7 +175,8 @@ final class LinkStatusTest {
     }
 
     private func tabSwitch() {
-        hover("plain") { [self] in
+        // A long link, so the switch lands inside its expand wait.
+        hover("long") { [self] in
             guard let first = controller.current else { check(false, "a tab"); return finish() }
             let other = controller.addTab(url: nil)
             check(bubble.isHidden, "switching tabs hides it")
@@ -163,7 +189,8 @@ final class LinkStatusTest {
             controller.pageHover(other.webView, element: FakeHit(page), flags: 0, userInfo: nil)
             check(!bubble.isHidden && bubble.line?.host == hostPort, "the same hover from the tab in front shows one")
             controller.hideLinkStatus()
-            after(0.5) { [self] in
+            after(BrowserWindowController.linkStatusExpandDelay + 0.3) { [self] in
+                check(bubble.isHidden && !bubble.expanded, "a switch during the expand wait: nothing expands later")
                 controller.select(first)
                 _ = other
                 navigation()

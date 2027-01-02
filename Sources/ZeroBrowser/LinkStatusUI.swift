@@ -11,6 +11,11 @@ final class LinkStatusBubble: NSView {
     private var text = NSAttributedString()
     /// Whether the text had to wrap (the fixed part alone doesn't fit).
     private var wraps = false
+    /// Held on one link for a moment: the whole address, wrapped (Chrome
+    /// widens its bubble the same way). Reset by every new line.
+    var expanded = false
+    /// Whether the last fit had to shorten the address.
+    private(set) var isTruncated = false
     static let inset: CGFloat = 6
     static let padding = NSSize(width: 8, height: 4)
 
@@ -39,6 +44,7 @@ final class LinkStatusBubble: NSView {
         add(line.host, Self.bold, .labelColor)
         add(line.rest, Self.font, .secondaryLabelColor)
         text = s
+        expanded = false
         isHidden = false
         setAccessibilityLabel(line.text)
         needsDisplay = true
@@ -46,6 +52,7 @@ final class LinkStatusBubble: NSView {
 
     func hide() {
         line = nil
+        expanded = false
         isHidden = true
     }
 
@@ -59,6 +66,14 @@ final class LinkStatusBubble: NSView {
         let fixed = text.attributedSubstring(from: NSRange(location: 0, length: fixedLength))
         let lineHeight = ceil(Self.bold.ascender - Self.bold.descender + Self.bold.leading)
         wraps = ceil(fixed.size().width) > avail
+        isTruncated = wraps ? !line.rest.isEmpty : ceil(text.size().width) > avail
+        if expanded {
+            wraps = true
+            let r = Self.styled(text, wraps: true).boundingRect(with: NSSize(width: avail, height: .greatestFiniteMagnitude),
+                                                                options: [.usesLineFragmentOrigin])
+            return NSSize(width: ceil(min(r.width, avail)) + 2 * Self.padding.width,
+                          height: ceil(r.height) + 2 * Self.padding.height)
+        }
         if wraps {
             let r = Self.styled(fixed, wraps: true).boundingRect(with: NSSize(width: avail, height: .greatestFiniteMagnitude),
                                                                  options: [.usesLineFragmentOrigin])
@@ -79,7 +94,7 @@ final class LinkStatusBubble: NSView {
         path.stroke()
         let textRect = bounds.insetBy(dx: Self.padding.width, dy: Self.padding.height)
         let drawn: NSAttributedString
-        if wraps, let line {
+        if wraps, !expanded, let line {
             let fixedLength = text.length - (line.rest as NSString).length
             drawn = text.attributedSubstring(from: NSRange(location: 0, length: fixedLength))
         } else {
@@ -165,11 +180,22 @@ extension BrowserWindowController {
             webContainer.addSubview(bubble, positioned: .above, relativeTo: nil)
         }
         let changed = bubble.line != line || bubble.isHidden
-        if changed { bubble.show(line) }
+        if changed {
+            bubble.show(line)
+            scheduleLinkStatusExpand()
+        }
+        linkStatusPointer = pointer
         let page = wv.frame
         let inset = LinkStatusBubble.inset
-        let maxWidth = max(160, min(page.width / 2, 640))
-        let size = changed || linkStatusSize == nil ? bubble.fit(maxWidth: min(maxWidth, page.width - 2 * inset)) : linkStatusSize!
+        var refit = changed || linkStatusSize == nil
+        // The pointer went onto the wide bubble: back to the short one.
+        if bubble.expanded, bubble.frame.insetBy(dx: -8, dy: -8).contains(pointer) {
+            bubble.expanded = false
+            bubble.needsDisplay = true
+            refit = true
+        }
+        let maxWidth = bubble.expanded ? page.width - 2 * inset : Self.shortBubbleWidth(page)
+        let size = refit ? bubble.fit(maxWidth: maxWidth) : linkStatusSize!
         linkStatusSize = size
         let y = webContainer.isFlipped ? page.maxY - inset - size.height : page.minY + inset
         var frame = NSRect(x: page.minX + inset, y: y, width: size.width, height: size.height)
@@ -180,9 +206,47 @@ extension BrowserWindowController {
         linkStatusShownForTest?(bubble)
     }
 
+    /// After `linkStatusExpandDelay` on the same shortened link, show the
+    /// whole address, unless the wider bubble would sit under the pointer.
+    private func scheduleLinkStatusExpand() {
+        linkStatusExpandWork?.cancel()
+        let shown = linkStatus.line
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, let line = self.linkStatus.line, line == shown, !self.linkStatus.isHidden,
+                  self.linkStatus.isTruncated, let wv = self.current?.liveWebView else { return }
+            let pointer = self.linkStatusPointer ?? .zero
+            self.linkStatus.expanded = true
+            let page = wv.frame
+            let inset = LinkStatusBubble.inset
+            let size = self.linkStatus.fit(maxWidth: page.width - 2 * inset)
+            let y = self.webContainer.isFlipped ? page.maxY - inset - size.height : page.minY + inset
+            let frame = NSRect(x: page.minX + inset, y: y, width: size.width, height: size.height)
+            guard !frame.insetBy(dx: -8, dy: -8).contains(pointer) else {
+                self.linkStatus.expanded = false
+                _ = self.linkStatus.fit(maxWidth: Self.shortBubbleWidth(page))
+                return
+            }
+            self.linkStatus.frame = frame
+            self.linkStatusSize = size
+            self.linkStatus.needsDisplay = true
+            self.linkStatusShownForTest?(self.linkStatus)
+        }
+        linkStatusExpandWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.linkStatusExpandDelay, execute: work)
+    }
+
+    static let linkStatusExpandDelay: TimeInterval = 1.5
+
+    /// The short bubble: half the page (160 to 640 pt), never past its edges.
+    static func shortBubbleWidth(_ page: NSRect) -> CGFloat {
+        min(max(160, min(page.width / 2, 640)), page.width - 2 * LinkStatusBubble.inset)
+    }
+
     func hideLinkStatus() {
         linkStatusHideWork?.cancel()
         linkStatusHideWork = nil
+        linkStatusExpandWork?.cancel()
+        linkStatusExpandWork = nil
         linkStatusLast = nil
         linkStatusSize = nil
         linkStatus.hide()
