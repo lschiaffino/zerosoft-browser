@@ -27,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var pasteGoTest: PasteGoTest?
     var returnKeysTest: ReturnKeysTest?
     var selectionTest: SelectionSearchTest?
+    var hideTest: HideTest?
     var blockingTest: BlockingTest?
     var watchdogTest: WatchdogTest?
     var lookalikeTest: LookalikeTest?
@@ -63,7 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = CommandLine.arguments
-        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--historywindow-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test", "--sitedata-test", "--settings-test", "--print-test", "--save-test", "--share-test", "--openfile-test", "--drop-test", "--form-test", "--userinfo-test","--audio-test", "--pin-test", "--tabsearch-test", "--closedwindow-test", "--reorder-test", "--verticaltabs-test", "--tabscroll-test", "--tabgroups-test", "--grouplinks-test", "--blocking-test", "--tracker-bench", "--watchdog-test", "--lookalike-test", "--linktracking-test", "--linkclick-test", "--reader-test", "--fullscreen-test", "--pip-test", "--geo-test", "--autoplay-test", "--linkstatus-test", "--pastego-test", "--returnkeys-test", "--selection-test"].contains { args.contains($0) }
+        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--historywindow-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test", "--sitedata-test", "--settings-test", "--print-test", "--save-test", "--share-test", "--openfile-test", "--drop-test", "--form-test", "--userinfo-test","--audio-test", "--pin-test", "--tabsearch-test", "--closedwindow-test", "--reorder-test", "--verticaltabs-test", "--tabscroll-test", "--tabgroups-test", "--grouplinks-test", "--blocking-test", "--tracker-bench", "--watchdog-test", "--lookalike-test", "--linktracking-test", "--linkclick-test", "--reader-test", "--fullscreen-test", "--pip-test", "--geo-test", "--autoplay-test", "--linkstatus-test", "--pastego-test", "--returnkeys-test", "--selection-test", "--hide-test"].contains { args.contains($0) }
         // First, before anything reads a setting: tests never see or change
         // the user's real settings.
         if testMode {
@@ -153,6 +154,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The zoom test starts from an empty throwaway file every run.
         if args.contains("--zoom-test"), let zoomFile { try? FileManager.default.removeItem(at: zoomFile) }
         ZoomManager.shared.configure(testMode: testMode, customFile: zoomFile)
+        // --hide-test without --hidden-file uses a throwaway file.
+        let hiddenFile = args.firstIndex(of: "--hidden-file").flatMap { $0 + 1 < args.count ? URL(fileURLWithPath: args[$0 + 1]) : nil }
+            ?? (args.contains("--hide-test") ? FileManager.default.temporaryDirectory.appendingPathComponent("zerosoft-hide-test.json") : nil)
+        if let hiddenFile, hiddenFile.standardizedFileURL.resolvingSymlinksInPath() == HiddenItemsManager.defaultURL.standardizedFileURL.resolvingSymlinksInPath() {
+            print("refusing to use the real hidden-items file in a test"); exit(2)
+        }
+        if args.contains("--hide-test"), let hiddenFile { try? FileManager.default.removeItem(at: hiddenFile) }
+        HiddenItemsManager.shared.configure(testMode: testMode, customFile: hiddenFile)
         // Test aid for light/dark screenshots: --appearance dark|light.
         if let i = args.firstIndex(of: "--appearance"), i + 1 < args.count {
             NSApp.appearance = NSAppearance(named: args[i + 1] == "dark" ? .darkAqua : .aqua)
@@ -303,6 +312,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             wc.showWindow(nil)
             returnKeysTest = ReturnKeysTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.returnKeysTest?.run() }
+        } else if let i = args.firstIndex(of: "--hide-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
+            let wc = BrowserWindowController(initialURL: nil)
+            windows.append(wc)
+            wc.showWindow(nil)
+            hideTest = HideTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page, file: hiddenFile)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.hideTest?.run() }
         } else if let i = args.firstIndex(of: "--selection-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
             let wc = BrowserWindowController(initialURL: nil)
             windows.append(wc)
@@ -496,6 +511,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         HistoryManager.shared.saveNow(wait: true)
         BookmarkManager.shared.flush()
         ZoomManager.shared.flush()
+        HiddenItemsManager.shared.flush()
         DownloadManager.shared.cancelAll()
     }
 
@@ -684,6 +700,9 @@ enum MainMenu {
         let readerLook = NSMenu(title: "Reader Appearance")
         for i in BrowserWindowController.readerAppearanceItems() { readerLook.addItem(i) }
         view.addItem(withTitle: "Reader Appearance", action: nil, keyEquivalent: "").submenu = readerLook
+        // As in Safari 18: click items away, per site (HiddenItemsUI.swift).
+        view.addItem(withTitle: "Hide Distracting Items…", action: #selector(BrowserWindowController.toggleHidingItems(_:)), keyEquivalent: "")
+        view.addItem(withTitle: "Show Hidden Items", action: #selector(BrowserWindowController.showHiddenItems(_:)), keyEquivalent: "")
         view.addItem(withTitle: "Toggle Agent", action: #selector(BrowserWindowController.toggleAgent(_:)), keyEquivalent: "e")
         let downloads = view.addItem(withTitle: "Show Downloads", action: #selector(BrowserWindowController.showDownloads(_:)), keyEquivalent: "l")
         downloads.keyEquivalentModifierMask = [.command, .option]

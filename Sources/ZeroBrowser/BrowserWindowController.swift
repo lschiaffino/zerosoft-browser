@@ -2338,6 +2338,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         if tab === current { hideLinkStatus() } // its link was on the page that left
         readerPageCommitted(tab)
         ZoomManager.shared.pageCommitted(in: tab)
+        hiddenItemsPageCommitted(tab)
         tab.blockingCommitted()
         // A new page is up: crash panel, pending reload and fallbacks go.
         let hadPanel = tab.crashNotice != nil

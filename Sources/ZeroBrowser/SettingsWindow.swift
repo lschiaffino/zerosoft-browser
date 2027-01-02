@@ -439,6 +439,7 @@ final class PrivacySettingsPane: NSViewController {
         BrowserSettings.set(.saveHistory, on, in: AppSettings.defaults)
         HistoryManager.shared.userChangedSaving()
         ZoomManager.shared.userChangedSaving()
+        HiddenItemsManager.shared.userChangedSaving()
         history.state = on ? .on : .off
         keepFor.isEnabled = on
     }

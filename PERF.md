@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2027-01-02 | View ▸ Hide Distracting Items: one more compiled rule list per web view only when something is hidden (a few rules; none by default), one store call at launch, one dictionary touch per commit. Against #148 (93.8 / 219.1 MB, 280 ms), flat | 93.5 | 218.1 | — | 280 | 771 |
 | 2027-01-02 | Link bubble names a pinned tab's new tab: one KVC frame lookup and one host compare per hovered link; nothing at launch or on the load path. Against #146 (94.9 / 220.9 MB, 272 ms), flat | 93.8 | 219.1 | — | 280 | 518 |
 | 2027-01-02 | Link status bubble in Reader: Reader's web view forwards WebKit's hover callback; nothing at launch or on the load path. Against #145 (94.3 / 220.2 MB, 279 ms), flat | 94.9 | 220.9 | — | 272 | 591 |
 | 2027-01-02 | ⌃Return adds www. and .com to a bare name: one string check per ⌃Return in the bar; nothing at launch or on the load path. Against #144 (94.1 / 220.7 MB, 284 ms), flat | 94.3 | 220.2 | — | 279 | 537 |

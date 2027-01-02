@@ -284,7 +284,7 @@ final class ContentBlocker {
 
     private func finish() {
         finished = true
-        let lists = allLists
+        let lists = attachedLists
         print("content blocker: \(ruleList != nil ? "ready" : "failed"), \(totalRuleCount) rules")
         for (controller, then) in pending {
             for list in lists { controller.add(list) }
@@ -295,6 +295,9 @@ final class ContentBlocker {
 
     /// The starter list (with the test rules in a test run) and the filter lists.
     var allLists: [WKContentRuleList] { (ruleList.map { [$0] } ?? []) + filterRuleLists }
+    /// What a web view gets: the blocking lists and the user's hidden items
+    /// (HiddenItemsUI.swift). The shield looks at `allLists` only.
+    var attachedLists: [WKContentRuleList] { allLists + (HiddenItemsManager.shared.ruleList.map { [$0] } ?? []) }
 
     /// Rules in every list that compiled.
     var totalRuleCount: Int {
@@ -305,7 +308,7 @@ final class ContentBlocker {
     /// nothing slips through while they compile.
     func attach(to controller: WKUserContentController, then: @escaping () -> Void) {
         if finished {
-            for list in allLists { controller.add(list) }
+            for list in attachedLists { controller.add(list) }
             then()
         } else {
             pending.append((controller, then))
