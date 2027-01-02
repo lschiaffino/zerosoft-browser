@@ -23,6 +23,7 @@ final class AddressFieldEditor: NSTextView {
         // views, which must never keep this window's item (or a stale one).
         let menu = (super.menu(for: event)?.copy() as? NSMenu) ?? NSMenu()
         controller?.addPasteAndGo(to: menu)
+        controller?.replaceSelectionSearch(in: menu, editor: self)
         return menu
     }
 }

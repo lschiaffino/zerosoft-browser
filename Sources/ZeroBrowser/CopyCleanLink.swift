@@ -22,8 +22,11 @@ extension BrowserWindowController {
         addOpenLinkItems(to: menu, link: link, inMainFrame: inMainFrame, webView: webView)
         addOpenImageItems(to: menu, image: Self.hitTestURL(of: element, "absoluteImageURL"), inMainFrame: inMainFrame, webView: webView)
         Self.addCopyWithoutTracking(to: menu, link: link, target: self)
-        contextMenuForTest?(menu)
-        completionHandler(menu)
+        // Selected text: our search in place of the system's (SelectionSearchUI).
+        replaceSelectionSearch(in: menu, webView: webView, element: element) { [weak self] menu in
+            self?.contextMenuForTest?(menu)
+            completionHandler(menu)
+        }
     }
 
     /// The link under the pointer: `_WKContextMenuElementInfo.hitTestResult.absoluteLinkURL`.

@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var linkStatusTest: LinkStatusTest?
     var pasteGoTest: PasteGoTest?
     var returnKeysTest: ReturnKeysTest?
+    var selectionTest: SelectionSearchTest?
     var blockingTest: BlockingTest?
     var watchdogTest: WatchdogTest?
     var lookalikeTest: LookalikeTest?
@@ -62,7 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = CommandLine.arguments
-        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--historywindow-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test", "--sitedata-test", "--settings-test", "--print-test", "--save-test", "--share-test", "--openfile-test", "--drop-test", "--form-test", "--userinfo-test","--audio-test", "--pin-test", "--tabsearch-test", "--closedwindow-test", "--reorder-test", "--verticaltabs-test", "--tabscroll-test", "--tabgroups-test", "--grouplinks-test", "--blocking-test", "--tracker-bench", "--watchdog-test", "--lookalike-test", "--linktracking-test", "--linkclick-test", "--reader-test", "--fullscreen-test", "--pip-test", "--geo-test", "--autoplay-test", "--linkstatus-test", "--pastego-test", "--returnkeys-test"].contains { args.contains($0) }
+        let testMode = ["--selftest", "--keytest", "--bench", "--session-shot", "--injection-suite", "--history-test", "--historywindow-test", "--download-test", "--find-test", "--dialog-test", "--crash-test", "--popup-test", "--hang-test", "--bookmark-test", "--zoom-test", "--private-test", "--media-test", "--sitedata-test", "--settings-test", "--print-test", "--save-test", "--share-test", "--openfile-test", "--drop-test", "--form-test", "--userinfo-test","--audio-test", "--pin-test", "--tabsearch-test", "--closedwindow-test", "--reorder-test", "--verticaltabs-test", "--tabscroll-test", "--tabgroups-test", "--grouplinks-test", "--blocking-test", "--tracker-bench", "--watchdog-test", "--lookalike-test", "--linktracking-test", "--linkclick-test", "--reader-test", "--fullscreen-test", "--pip-test", "--geo-test", "--autoplay-test", "--linkstatus-test", "--pastego-test", "--returnkeys-test", "--selection-test"].contains { args.contains($0) }
         // First, before anything reads a setting: tests never see or change
         // the user's real settings.
         if testMode {
@@ -302,6 +303,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             wc.showWindow(nil)
             returnKeysTest = ReturnKeysTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.returnKeysTest?.run() }
+        } else if let i = args.firstIndex(of: "--selection-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
+            let wc = BrowserWindowController(initialURL: nil)
+            windows.append(wc)
+            wc.showWindow(nil)
+            selectionTest = SelectionSearchTest(controller: wc, output: URL(fileURLWithPath: args[i + 1]), page: page)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.selectionTest?.run() }
         } else if let i = args.firstIndex(of: "--pastego-test"), i + 2 < args.count, let page = URL(string: args[i + 2]) {
             let wc = BrowserWindowController(initialURL: nil)
             windows.append(wc)
