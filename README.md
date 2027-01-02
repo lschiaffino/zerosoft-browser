@@ -306,6 +306,23 @@ Swift + AppKit + WKWebView. Preview builds only (see [Install a preview](#instal
   menu opens could show the system's paste alert (the app set to Ask or
   Deny, or the default from macOS 27), the item just says "Paste and Go"
   and reads the clipboard only when chosen.
+- Selected text's right-click menu (on a page, in a text field, a frame,
+  or the address bar) says "Search DuckDuckGo for “flights to rome”" (the
+  whole query in the tool tip), or "Go to example.com" for a selected
+  address, in place of the system's "Search With Google". That one hands
+  the text to a system service, which searches in the default browser with
+  the system's engine, so a selection made in a private window left for
+  another app's normal window. Ours opens a new tab in front, right after
+  this one, in this window (private stays private), the way ⌥Return does.
+  The selection is read from the clicked frame in the browser's own script
+  world, without a user gesture, so a page can't fake it or gain a click;
+  it is cleaned like a paste, a password field's selection (also in a
+  shadow root, or a field drawn as dots) and a `javascript:`/`data:`/`file:`
+  selection get no item, more than 300 characters is searched by its start,
+  cut at a word, and more than 64 KB gets no item. "Go to" shows the whole
+  address in its tool tip. A page that doesn't answer within half a second,
+  a click WebKit can't place in a frame, or a menu that opens after another
+  tab came to the front gets no item.
 - International domain names read as written (`españa.es`, `münchen.de`,
   `пример.рф`, `日本語.jp`) in the address bar, tab tooltips, sheets, Site
   Info, history suggestions (typing `münch` completes `münchen.de`; a pasted
@@ -998,6 +1015,7 @@ python3 -I scripts/serve-test-pages.py Tests/AutoplayPages 8841   # in another t
 python3 -I scripts/serve-test-pages.py Tests/LinkStatusPages 8843   # in another terminal
 .build/debug/ZeroBrowser --linkstatus-test out.png http://127.0.0.1:8843/index.html   # link status bubble: real mouse moves (WebKit's _simulateMouseMove:) over links: host bold then path, user:password@ never shown, lookalike xn-- host with a warning, link text naming another site warned (the same site and report.pdf not), script and mailto links described, a long link within half the page with its host whole, shown whole after a 1.5 s rest (and short again on the pointer, the next link, or a tab switch during the wait), gone off a link, ⌘ and ⌥ hints, moves right when the pointer is in the corner, gone on a tab switch and a new page, a tab behind never shows one; View ▸ Hide Status Bar on ⌘/ hides it at once and keeps it away, Show Status Bar brings it back
 .build/debug/ZeroBrowser --returnkeys-test out.png http://127.0.0.1:8820/links.html   # Return with keys held in the address bar (serve Tests/PinPages): ⌘Return a new tab behind, right after this one, tracking ID removed, this tab and its bar unchanged; ⇧⌘Return and ⌥Return in front; ⌃Return this tab; ⇧Return a new window, private from a private window; ⌘Return in a private window stays in it; a user:password@ address comes to the front and asks
+.build/debug/ZeroBrowser --selection-test out.png http://127.0.0.1:8830/index.html   # Search the selection (serve Tests/SelectionPages; the page lies about its selection to its own scripts): a real right-click on selected text has "Search DuckDuckGo for “…”" with the real selection and no system Search With Google, choosing it opens a new tab in front right after this one, javascript: and password-field selections get no item, a text field's and a frame's are searched, a selected address in a private window gets "Go to <host>" and opens in that private window, the address bar's menu too
 .build/debug/ZeroBrowser --pastego-test out.png http://127.0.0.1:8820/links.html   # Paste and Go (serve Tests/PinPages; a private pasteboard, never the real clipboard): a real right-click on the bar lists "Paste and Go to <host>" after Paste, choosing it opens the clean address, text gets Paste and Search with the query, javascript:/file:/data: get no item, user:password@ never in the title and still asked, the generic item when the clipboard can't be read silently
 python3 -I scripts/serve-test-pages.py Tests/PinPages 8806   # in another terminal (::1 too: links to localhost)
 .build/debug/ZeroBrowser --closedwindow-test out.png http://127.0.0.1:8820/other.html   # serve Tests/PinPages: a closed window reopens with ⌘⇧T in place, same tabs, order, pinned, asleep, front tab, back history and closed tabs; window vs tab by which closed last, and File ▸ Reopen's title; ⌘W on the last tab; merged and private windows not kept; private ⌘⇧T opens nothing; Clear History forgets them; Search Tabs lists a closed window as one row (never in a private window), Return reopens it, and a list that is up drops them on Clear History
