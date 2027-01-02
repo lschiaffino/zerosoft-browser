@@ -32,6 +32,31 @@ import Testing
         #expect(t(true, true, true, true) == .currentTab)
     }
 
+    @Test func controlReturnCompletesABareName() {
+        #expect(Omnibox.dotCom("example")?.absoluteString == "https://www.example.com/")
+        #expect(Omnibox.dotCom("  Example ")?.absoluteString == "https://www.example.com/")
+        #expect(Omnibox.dotCom("example/docs?x=1#top")?.absoluteString == "https://www.example.com/docs?x=1#top")
+        #expect(Omnibox.dotCom("example?q=1")?.absoluteString == "https://www.example.com/?q=1")
+        #expect(Omnibox.dotCom("my-site2")?.absoluteString == "https://www.my-site2.com/")
+    }
+
+    @Test func controlReturnLeavesEverythingElse() {
+        for s in ["example.org", "www.example", "two words", "https://example", "example:8080", "localhost:3000",
+                  "1234", "-example", "example-", "\u{0430}pple", "münchen", "", "  ", "/path", "user@example",
+                  "example/a b", String(repeating: "a", count: 64), "xn--80ak6aa92e", "XN--pple-43d"] {
+            #expect(Omnibox.dotCom(s) == nil, "\(s)")
+        }
+    }
+
+    @Test func onlyControlAloneCompletes() {
+        let k = { (c: Bool, s: Bool, o: Bool, ctl: Bool) in AddressReturn.Keys(command: c, shift: s, option: o, control: ctl) }
+        #expect(AddressReturn.completesDotCom(k(false, false, false, true)))
+        #expect(!AddressReturn.completesDotCom(k(false, false, false, false)))
+        #expect(!AddressReturn.completesDotCom(k(true, false, false, true)))
+        #expect(!AddressReturn.completesDotCom(k(false, true, false, true)))
+        #expect(!AddressReturn.completesDotCom(k(false, false, true, true)))
+    }
+
     @Test func userInfoAddressesAskInFront() {
         #expect(AddressReturn.mustBeInFront(.newTab(foreground: false), hasUserInfo: true) == .newTab(foreground: true))
         #expect(AddressReturn.mustBeInFront(.newTab(foreground: false), hasUserInfo: false) == .newTab(foreground: false))
