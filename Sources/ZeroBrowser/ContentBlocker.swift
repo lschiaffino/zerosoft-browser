@@ -359,6 +359,8 @@ extension BrowserWindowController {
         let url = navigationAction.request.url
         let isMain = navigationAction.targetFrame?.isMainFrame == true
         let isReload = navigationAction.navigationType == .reload
+        // A local web archive (File ▸ Open File…) runs none of its scripts.
+        if isMain, !LocalFile.allowsScripts(url) { preferences.allowsContentJavaScript = false }
         self.webView(webView, decidePolicyFor: navigationAction) { [weak self, weak webView] policy in
             if isMain, let self, let webView, let tab = self.tabs.first(where: { $0.liveWebView === webView }) {
                 // A Reload Without Blocking that doesn't load (form question

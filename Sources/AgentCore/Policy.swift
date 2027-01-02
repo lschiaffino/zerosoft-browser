@@ -50,6 +50,15 @@ public enum Policy {
     /// Hosts the agent may never touch, regardless of instructions.
     static let forbiddenSchemes: Set<String> = ["file", "about", "javascript", "data", "blob", "zerosoft"]
 
+    /// Whether the agent may read the page at `url` at all (before any
+    /// per-site question): never a local file (File ▸ Open File…), whatever
+    /// the instruction or the page says. Pages without an address (the
+    /// browser's own local HTML) are judged by their callers.
+    public static func mayReadPage(at url: URL?) -> Bool {
+        guard let scheme = url?.scheme?.lowercased() else { return true }
+        return scheme != "file"
+    }
+
     public static func evaluate(_ action: AgentAction, in ctx: TaskContext) -> Decision {
         switch action {
         case .open(let url):

@@ -109,6 +109,14 @@ final class AgentSidebar: NSObject, NSTextFieldDelegate {
         lastSnapshot = nil
         let host = tab.committedURL?.host ?? tab.url?.host ?? ""
         let pageAtStart = tab.pageGeneration
+        // A local file (Open File…): never read, not even a snapshot.
+        guard Policy.mayReadPage(at: tab.committedURL ?? tab.url), Policy.mayReadPage(at: tab.liveWebView?.url) else {
+            readGate.fail(read)
+            status.stringValue = "not read"
+            output.string = "The agent doesn't read files from this Mac. It works on web pages only."
+            finishWaiting()
+            return
+        }
         // Known frozen (the "isn't responding" bar is up): say so now.
         if tab.unresponsive.isUnresponsive {
             readGate.fail(read)

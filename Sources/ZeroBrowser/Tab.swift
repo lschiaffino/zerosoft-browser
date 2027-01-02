@@ -442,7 +442,8 @@ final class Tab: NSObject {
     func recoverAfterCrash() {
         flushSuppressedDialogs() // answers to the dead page
         dialogThrottle.reset() // the reloaded page starts unpaced
-        if committedURL == nil { load(url) } else { webView.reload() }
+        // A local file loads afresh, with read access to it alone.
+        if committedURL == nil || committedURL?.isFileURL == true { load(committedURL ?? url) } else { webView.reload() }
     }
 
     /// A new page committed: the fallbacks from a crash or a resume no longer
@@ -773,11 +774,16 @@ final class Tab: NSObject {
         savedState = nil
         // Local HTML (start page) has no URL to come back to: show the start page.
         let isWebPage = url.map { ["http", "https"].contains($0.scheme?.lowercased() ?? "") } ?? false
-        showsStartPage = !isWebPage
-        guard isWebPage else { showStartPage(in: wv); return wv }
+        // A file from Open File… comes back loaded afresh with read access
+        // to it alone (a saved back list would hand WebKit a file: entry
+        // without it): its back list is lost, the page isn't.
+        let isFile = LocalFile.canOpen(url)
+        showsStartPage = !isWebPage && !isFile
+        guard isWebPage || isFile else { showStartPage(in: wv); return wv }
         ContentBlocker.shared.attach(to: wv.configuration.userContentController) { [weak self, weak wv] in
             guard let self, let wv, self.liveWebView === wv else { return }
-            if let state { wv.interactionState = state }
+            if isFile, let url { self.loadFile(url, in: wv) }
+            else if let state { wv.interactionState = state }
             else if let url { wv.load(URLRequest(url: url)) }
         }
         return wv
@@ -786,15 +792,34 @@ final class Tab: NSObject {
     func load(_ url: URL?) {
         flushSuppressedDialogs() // WebKit holds the load behind a waiting dialog
         let wv = webView
+        // A file: URL Open File… doesn't open shows the start page.
+        let url = url.flatMap { $0.isFileURL && !LocalFile.canOpen($0) ? nil : $0 }
         showsStartPage = url == nil
         guard let url else { return showStartPage(in: wv) }
         navigationTicket += 1
         let ticket = navigationTicket
         ContentBlocker.shared.attach(to: wv.configuration.userContentController) { [weak self, weak wv] in
             guard let self, let wv, self.liveWebView === wv, self.navigationTicket == ticket else { return }
-            wv.load(URLRequest(url: url))
+            if url.isFileURL { self.loadFile(url, in: wv) } else { wv.load(URLRequest(url: url)) }
         }
     }
+
+    /// A local file (Open File…), with read access to it alone; any other
+    /// file: URL loads nothing. The only way a file: page commits: the
+    /// navigation policy lets through just the file named here
+    /// (`expectedFile`) and reissues Back/Forward and Reload to a file
+    /// through this (OpenFile.swift).
+    func loadFile(_ url: URL, in wv: WKWebView) {
+        guard LocalFile.canOpen(url) else { return }
+        let file = LocalFile.readAccess(for: url)
+        expectedFile = file
+        wv.loadFileURL(file, allowingReadAccessTo: file)
+    }
+
+    /// The file `loadFile` is loading, until its policy decision.
+    var expectedFile: URL?
+    /// Test aid (--openfile-test): file navigations the policy reissued through loadFile.
+    var fileReissuesForTest = 0
 
     /// The start page (local HTML, nothing from the network: its CSP allows
     /// no loads) shows at once, also while the blocker's rules compile; it

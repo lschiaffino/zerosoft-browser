@@ -215,6 +215,7 @@ extension BrowserWindowController: NSMenuItemValidation {
         if item.action == #selector(reloadWithoutBlocking(_:)) { return current.map(canReloadWithoutBlocking) ?? false }
         if item.action == #selector(savePageAs(_:)) { return savableWebView != nil }
         if item.action == #selector(sharePage(_:)) { return shareableURL != nil }
+        if item.action == #selector(openFile(_:)) { return window?.attachedSheet == nil }
         if item.action == #selector(printPage(_:)) || item.action == #selector(exportPDF(_:)) {
             return printableWebView != nil
         }
