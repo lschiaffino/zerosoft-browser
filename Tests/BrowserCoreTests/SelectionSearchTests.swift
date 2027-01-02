@@ -26,12 +26,17 @@ import Testing
         #expect(a?.title == "Go to example.com")
         // user:password@ never shows: the title names the real site.
         #expect(item("https://paypal.com@evil.example/login")?.title == "Go to evil.example")
-        #expect(item("https://xn--pple-43d.com/")?.title == "Go to xn--pple-43d.com")
+        #expect(item("https://xn--pple-43d.com/")?.title == "Go to xn--pple-43d.com (⚠︎ looks like apple.com)")
         #expect(item("http://127.0.0.1:8820/x")?.title == "Go to 127.0.0.1:8820")
         // The whole address in the tool tip (a path the page hid in the
         // selection shows), never its user:password@ part.
         #expect(item("bank.example/transfer?to=x")?.toolTip == "https://bank.example/transfer?to=x")
         #expect(item("https://me:pw@bank.example/a")?.toolTip == "https://bank.example/a")
+    }
+
+    @Test func lookalikeSitesAreNamed() {
+        #expect(item("paypa1.com")?.title == "Go to paypa1.com (⚠︎ looks like paypal.com)")
+        #expect(item("www.paypal.com")?.title == "Go to www.paypal.com")
     }
 
     @Test func selectionIsCleanedLikeAPaste() {

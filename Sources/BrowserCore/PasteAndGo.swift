@@ -47,7 +47,7 @@ public enum PasteAndGo {
               let text = cleaned(clipboard), !isRefused(text) else { return nil }
         if let url = Omnibox.address(text) {
             guard let host = url.host, !host.isEmpty else { return nil }
-            return Item(kind: .go, text: text, url: url, title: "Paste and Go to \(shownHost(host, port: url.port, scheme: url.scheme))")
+            return Item(kind: .go, text: text, url: url, title: goTitle("Paste and Go to", url: url, host: host))
         }
         guard text.count <= maxSearch, let url = Omnibox.url(for: text) else { return nil }
         return Item(kind: .search, text: text, url: url, title: "Paste and Search for “\(shownQuery(text))”")
@@ -114,6 +114,16 @@ public enum PasteAndGo {
         let standard = scheme?.lowercased() == "http" ? 80 : 443
         if let port, port != standard { h += ":\(port)" }
         return h
+    }
+
+    /// "<verb> <host>", and when the site is made to pass for a well-known
+    /// one, the same warning the link bubble gives: "Paste and Go to
+    /// xn--pple-43d.com (⚠︎ looks like apple.com)". The menu is the last
+    /// look before the page loads.
+    static func goTitle(_ verb: String, url: URL, host: String) -> String {
+        let title = "\(verb) \(shownHost(host, port: url.port, scheme: url.scheme))"
+        guard let m = Lookalike.match(url: url) else { return title }
+        return "\(title) (⚠︎ looks like \(m.site ?? m.name))"
     }
 
     static func shownQuery(_ text: String) -> String {
