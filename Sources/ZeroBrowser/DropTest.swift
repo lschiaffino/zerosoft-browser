@@ -209,9 +209,140 @@ final class DropTest {
                         check(pinned.liveWebView?.url == page("plain.html"), "the pinned tab stays on its page")
                         waitTitle("Form page") { [self] in
                             check(controller.current !== pinned && controller.current?.liveWebView?.url == page("form.html"), "the new tab shows the link")
-                            shoot()
+                            step6()
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /// Drags over the tab bar (`target`: the strip's scroller or the
+    /// column's) at a window point, then drops; `mid` runs while it hovers.
+    private func dropOnTabBar(_ urls: [URL], at p: NSPoint, on target: NSView, fromPage: Bool = false, shot: URL? = nil,
+                              mid: @escaping (NSDragOperation) -> Void = { _ in }, then: @escaping () -> Void) {
+        let info = FakeDrag(urls: urls, at: p, in: controller.window, source: fromPage ? controller.current?.liveWebView : nil)
+        // AppKit's pick: the view under the point, or its first ancestor registered for drags.
+        let routed = dragDestination(at: p)
+        check(routed === target, "AppKit routes a drag at that point to the tab bar (\(routed.map { String(describing: type(of: $0)) } ?? "nil"))")
+        _ = target.draggingEntered(info)
+        let op = target.draggingUpdated(info)
+        mid(op)
+        let release = { [self] in
+            let took = target.performDragOperation(info)
+            if took { check(controller.dropMarker == nil, "the drop itself takes the insertion bar away") }
+            target.draggingEnded(info)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: then)
+        }
+        // A picture of the insertion bar mid-drag (the proof screenshot).
+        guard let shot else { return release() }
+        SelfTest.writeWindowPNG(of: controller, to: shot) { _ in release() }
+    }
+
+    /// The view a drag at window point `p` goes to: the deepest view there
+    /// (the frame view's hit test, as AppKit does under a transparent
+    /// title bar) or its first ancestor registered for dragged types.
+    private func dragDestination(at p: NSPoint) -> NSView? {
+        guard let frameView = controller.window?.contentView?.superview else { return nil }
+        var v = frameView.hitTest(frameView.convert(p, from: nil))
+        while let cur = v, cur.registeredDraggedTypes.isEmpty { v = cur.superview }
+        return v
+    }
+
+    /// A window point on the tab bar just past tab `i` (past the last one: the end).
+    private func pointAfterTab(_ i: Int) -> NSPoint {
+        let f = controller.tabFramesInWindow()
+        let strip = controller.tabAreaInWindow
+        if controller.tabAxis == .vertical {
+            // Along the column is top to bottom (TabStripAxis: -y).
+            return NSPoint(x: strip.midX, y: CGFloat(-(f[i].maxX + 1)))
+        }
+        return NSPoint(x: CGFloat(f[i].maxX + 1), y: strip.midY)
+    }
+
+    /// Links and files dropped on the tab bar open in a new tab where the
+    /// insertion bar showed, never in the pinned block; a page's file
+    /// dragged there opens nothing.
+    private func step6() {
+        let strip = controller.tabStripScroll
+        let area = controller.tabAreaInWindow
+        check(dragDestination(at: NSPoint(x: area.maxX - 4, y: area.midY)) === strip, "AppKit routes a drag past the last tab to the strip")
+        let before = controller.tabs.count
+        let shown = controller.dropMarkerShownForTest
+        // Past tab 1 (tabs: pinned, form, file, plain, form, ...).
+        let tab1 = controller.tabs[1], tab2 = controller.tabs[2]
+        let barShot = output.deletingLastPathComponent().appendingPathComponent(output.deletingPathExtension().lastPathComponent + "-bar.png")
+        dropOnTabBar([URL(string: "plain.html?bar=1", relativeTo: base)!.absoluteURL], at: pointAfterTab(1), on: strip, shot: barShot, mid: { [self] op in
+            check(op == .copy, "a link over the tab bar: copy")
+            check(controller.dropMarker != nil && controller.dropMarker?.isHidden == false && controller.dropMarkerShownForTest > shown,
+                  "the insertion bar shows while a link is over the tabs")
+        }) { [self] in
+            check(controller.dropMarker == nil, "the insertion bar goes away after the drop")
+            check(controller.tabs.count == before + 1, "a link dropped on the tab bar opens a new tab")
+            check(controller.tabs.firstIndex { $0 === tab1 } == 1 && controller.tabs.firstIndex { $0 === tab2 } == 3, "at the insertion bar (between tabs 2 and 3)")
+            check(controller.tabs.firstIndex { $0 === controller.current } == 2, "the new tab is in front")
+            waitTitle("Plain page") { [self] in
+                check(controller.current?.liveWebView?.url == URL(string: "plain.html?bar=1", relativeTo: base)?.absoluteURL, "it shows the link")
+                // Before the pinned tab: lands right after the pinned block.
+                let f = controller.tabFramesInWindow()
+                let p0 = NSPoint(x: CGFloat(f[0].minX), y: controller.tabAreaInWindow.midY)
+                let count = controller.tabs.count
+                dropOnTabBar([file], at: p0, on: strip) { [self] in
+                    check(controller.tabs.count == count + 1 && controller.tabs[0].isPinned && !controller.tabs[1].isPinned
+                          && controller.tabs[1] === controller.current, "a file dropped before a pinned tab lands after the pinned block")
+                    waitTitle("Dropped file") { [self] in
+                        check(controller.current?.liveWebView?.url?.standardizedFileURL == file.standardizedFileURL, "the file opens there, with Open File…'s rules")
+                        let count = controller.tabs.count
+                        dropOnTabBar([file], at: pointAfterTab(1), on: strip, fromPage: true, mid: { [self] op in
+                            check(op == [], "a page's file over the tab bar: refused")
+                        }) { [self] in
+                            check(controller.tabs.count == count, "a page's file dropped on the tab bar opens nothing")
+                            dropOnTabBar([page("plain.html")], at: pointAfterTab(1), on: strip, fromPage: true, mid: { [self] op in
+                                check(op == .copy, "a page's link over the tab bar: copy")
+                            }) { [self] in
+                                check(controller.tabs.count == count + 1, "a page's link dropped on the tab bar opens a new tab")
+                                underSheet()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Under a sheet the tab bar takes nothing.
+    private func underSheet() {
+        guard let window = controller.window else { check(false, "window"); return finish() }
+        let alert = NSAlert()
+        alert.messageText = "Drop test sheet"
+        alert.beginSheetModal(for: window) { _ in }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
+            let count = controller.tabs.count
+            dropOnTabBar([page("form.html")], at: pointAfterTab(1), on: controller.tabStripScroll, mid: { [self] op in
+                check(op == [] && controller.dropMarker == nil, "under a sheet: refused, no insertion bar")
+            }) { [self] in
+                check(controller.tabs.count == count, "under a sheet: nothing opens")
+                if let sheet = window.attachedSheet { window.endSheet(sheet) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in step7() }
+            }
+        }
+    }
+
+    /// The same in the column (View ▸ Show Tabs Vertically).
+    private func step7() {
+        VerticalTabsSetting.isOn = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
+            check(controller.tabAxis == .vertical, "vertical tabs on")
+            let count = controller.tabs.count
+            let tab2 = controller.tabs[2]
+            dropOnTabBar([URL(string: "form.html?column=1", relativeTo: base)!.absoluteURL], at: pointAfterTab(1), on: controller.tabColumnScroll, mid: { [self] op in
+                check(op == .copy, "a link over the tab column: copy")
+            }) { [self] in
+                check(controller.tabs.count == count + 1 && controller.tabs.firstIndex { $0 === controller.current } == 2
+                      && controller.tabs.firstIndex { $0 === tab2 } == 3, "a link dropped in the column opens a new tab at the bar")
+                waitTitle("Form page") { [self] in
+                    VerticalTabsSetting.isOn = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in shoot() }
                 }
             }
         }

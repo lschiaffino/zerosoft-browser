@@ -7,6 +7,18 @@ import BrowserCore
 /// scroller ("Show scroll bars: Always") would cover the titles. A plain
 /// wheel scrolls it, as does a sideways swipe.
 final class TabStripScrollView: NSScrollView {
+
+    // MARK: Drops (DropOpen.swift)
+
+    /// Links and files dropped here open in a new tab at the drop place.
+    weak var dropController: BrowserWindowController? {
+        didSet { registerForDraggedTypes([.URL, .fileURL]) }
+    }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { dropController?.tabBarDragUpdated(sender) ?? [] }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { dropController?.tabBarDragUpdated(sender) ?? [] }
+    override func draggingExited(_ sender: NSDraggingInfo?) { dropController?.showDropMarker(nil) }
+    override func draggingEnded(_ sender: NSDraggingInfo) { dropController?.showDropMarker(nil) }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { dropController?.tabBarDrop(sender) ?? false }
     override func scrollWheel(with event: NSEvent) {
         let clip = contentView
         guard let o = TabStripScroll.originAfterScroll(
@@ -67,6 +79,18 @@ final class TabStripScrollView: NSScrollView {
 /// scrolled out of view, as the strip's ends do (Firefox fades its
 /// vertical pinned tabs the same way). The scroller stays as it was.
 final class TabColumnScrollView: NSScrollView {
+
+    // MARK: Drops (DropOpen.swift)
+
+    /// Links and files dropped here open in a new tab at the drop place.
+    weak var dropController: BrowserWindowController? {
+        didSet { registerForDraggedTypes([.URL, .fileURL]) }
+    }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { dropController?.tabBarDragUpdated(sender) ?? [] }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { dropController?.tabBarDragUpdated(sender) ?? [] }
+    override func draggingExited(_ sender: NSDraggingInfo?) { dropController?.showDropMarker(nil) }
+    override func draggingEnded(_ sender: NSDraggingInfo) { dropController?.showDropMarker(nil) }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { dropController?.tabBarDrop(sender) ?? false }
     private let fade = ScrollEdgeFade(vertical: true)
     /// The stops now shown, top to bottom (nil: no fade).
     var fadeStopsShown: [(location: Double, opacity: Double)]? { fade.stops }

@@ -440,6 +440,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
         // The strip goes into its scroller (or the column) in syncTabLayout.
         buildTabStripScroll()
+        // Links and files dropped on the tabs open in a new tab there (DropOpen.swift).
+        tabStripScroll.dropController = self
+        tabColumnScroll.dropController = self
         let tabRow = NSStackView(views: [tabStripScroll, newTabButton, privateBadge])
         tabRow.orientation = .horizontal
         tabRow.spacing = 6
@@ -890,6 +893,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     var dropMarker: NSView?
     /// Test aid (--reorder-test): times the insertion bar was placed.
     var dropMarkerShownForTest = 0
+    /// Test aid (--drop-test): links and files dropped on the tab bar that opened a tab.
+    var tabBarDropsForTest = 0
     /// Runs each time the insertion bar is placed (e2e looks at it mid-drag).
     var onDropMarkerForTest: (() -> Void)?
     /// Test aid (--reorder-test): called when a dragged tab is lifted or set down.
