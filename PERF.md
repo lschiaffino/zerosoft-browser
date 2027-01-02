@@ -13,6 +13,7 @@ startup grows > 20% without a reason written here.
 
 | Date | Change | 1 tab MB | 5 tabs MB | 5 tabs, 4 suspended MB | startupMs | firstLoadMs (1 tab) |
 |---|---|---|---|---|---|---|
+| 2027-01-02 | Auto-Play (one configuration flag per web view; one dictionary lookup and one SPI set per main-frame navigation decision; nothing at launch). A/B back to back against main (#133): main 93.6 / 220.0 MB, startup 343 ms (5-tab runs: 285); this 93.6 / 218.0 MB, 283 ms (5-tab runs: 280), so flat. The bench pages play no media, so this measures the code path, not stopped media | 93.6 | 218.0 | — | 283 | 575 |
 | 2027-01-02 | Several files dropped on the tab bar each open (one pasteboard read and a filter per drop; nothing at launch or on the load path). Against #132: −4.2 / −4.6 MB, startup +29 ms (machine drift, within the 20% rule), so flat | 90.0 | 214.9 | — | 307 | 537 |
 | 2027-01-02 | #anchor links in local files (one string compare per main-frame policy decision for a file: URL, one nil check per load start; nothing at launch or on the web load path). Against #131: +0.2 / +0.3 MB, startup +1 ms, so flat | 94.2 | 219.5 | — | 278 | 506 |
 | 2027-01-02 | Drop a link or file on the tabs to open it in a new tab there (two views registered for drags; work only while something is dragged over the tabs). Against #130: −0.7 / +0.7 MB, startup −3 ms, so flat | 94.0 | 219.2 | — | 277 | 565 |
