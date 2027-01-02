@@ -60,12 +60,23 @@ public enum LinkStatus {
     }
 
     /// `label` is the link's text as the page shows it (see `LinkText`).
-    public static func line(for url: URL, label: String? = nil, keys: Keys = Keys(), switchToNewTabs: Bool = false) -> Line {
+    /// `pinnedAt`: the page's address when the tab is pinned and the link
+    /// is in its main frame. A plain click on a link to another site opens
+    /// it in a new tab in front then (`TabPinning.linkOpensNewTab`). Two
+    /// cases a hover can't see: a click over the pop-up budget (a pop-up
+    /// allowed in the last second) stays in the tab, and so does a link
+    /// whose `target` names a frame.
+    public static func line(for url: URL, label: String? = nil, keys: Keys = Keys(), switchToNewTabs: Bool = false,
+                            pinnedAt: URL? = nil) -> Line {
         let scheme = url.scheme?.lowercased() ?? ""
         switch scheme {
         case "http", "https":
             var line = web(url, secure: scheme == "https")
             line.action = action(keys: keys, switchToNewTabs: switchToNewTabs, downloads: true)
+            if keys == Keys(), TabPinning.linkOpensNewTab(isPinned: pinnedAt != nil, userClick: true, method: "GET",
+                                                          fromMainFrame: true, current: pinnedAt, target: url) {
+                line.action = "Open in a new tab and show it: "
+            }
             if let says = LinkText.mismatch(label: label, target: url) {
                 line.warning = [line.warning, says].compactMap { $0 }.joined(separator: " · ")
             }

@@ -1,0 +1,29 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Pinned tab links</title>
+<style>
+  body { font: 15px -apple-system, sans-serif; margin: 0; padding: 24px; }
+  a { display: inline-block; margin: 6px 0; padding: 4px; }
+  iframe { width: 420px; height: 80px; border: 1px solid #888; }
+</style>
+</head>
+<body>
+<h1>Pinned tab links</h1>
+<div><a id="away" href="https://www.example.com/news">Another site</a></div>
+<div><a id="same" href="other.html?pinned=1">This site</a></div>
+<iframe id="f" srcdoc="<a id='t' href='https://www.example.com/framed' style='font:15px -apple-system;padding:4px'>Another site, in a frame</a>"></iframe>
+<script>
+  function rect(id) {
+    let ox = 0, oy = 0, e = document.getElementById(id);
+    if (id === 'f') {
+      const fr = e.getBoundingClientRect(); ox = fr.left + 1; oy = fr.top + 1;
+      e = e.contentDocument.getElementById('t');
+    }
+    const r = e.getBoundingClientRect();
+    return JSON.stringify({x: ox + r.left + r.width / 2, y: oy + r.top + r.height / 2});
+  }
+</script>
+</body>
+</html>

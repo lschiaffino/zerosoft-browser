@@ -115,4 +115,28 @@ import Testing
         // Only web addresses download with ⌥.
         #expect(line("file:///tmp/x", .init(option: true)).action == nil)
     }
+
+    /// A pinned tab opens another site's link in a new tab in front
+    /// (TabPinning.linkOpensNewTab): the bubble says so, only then.
+    @Test func pinnedTabNamesTheNewTab() {
+        func pinned(_ target: String, at page: String? = "https://mail.example.com/inbox",
+                    _ keys: LinkStatus.Keys = .init()) -> String? {
+            LinkStatus.line(for: URL(string: target)!, keys: keys, pinnedAt: page.map { URL(string: $0)! }).action
+        }
+        #expect(pinned("https://news.example.org/a") == "Open in a new tab and show it: ")
+        #expect(pinned("http://evil.example/x") == "Open in a new tab and show it: ")
+        // The same site (www. ignored, as the click rule) stays in the tab.
+        #expect(pinned("https://mail.example.com/other") == nil)
+        #expect(pinned("https://www.mail.example.com/") == nil)
+        // Not pinned, or a frame's link (the caller passes nil): as usual.
+        #expect(pinned("https://news.example.org/a", at: nil) == nil)
+        // A pinned tab on a non-web page has no site to keep.
+        #expect(pinned("https://news.example.org/a", at: "file:///tmp/x.html") == nil)
+        // Held keys win: the pinned rule only applies to a plain click.
+        #expect(pinned("https://news.example.org/a", .init(command: true)) == "Open in a new tab: ")
+        #expect(pinned("https://news.example.org/a", .init(option: true)) == "Download: ")
+        #expect(pinned("https://news.example.org/a", .init(shift: true)) == nil)
+        // Non-web links keep their own description.
+        #expect(LinkStatus.line(for: URL(string: "mailto:a@example.org")!, pinnedAt: URL(string: "https://mail.example.com/")!).action == nil)
+    }
 }

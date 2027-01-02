@@ -15,7 +15,9 @@ import WebKit
 /// - it goes when the tab changes or the page navigates, a tab behind
 ///   never shows one, and it never takes clicks;
 /// - in Reader (article.html) its links get the same bubble, the page
-///   under it never reports, and closing Reader hides it.
+///   under it never reports, and closing Reader hides it;
+/// - in a pinned tab (pinned.html) another site's link says it opens in a
+///   new tab; the same site, a frame's link and ⌘ held don't.
 /// Prints PASS/FAIL per check, exits 0 only if all pass.
 final class LinkStatusTest {
     let controller: BrowserWindowController
@@ -307,7 +309,39 @@ final class LinkStatusTest {
         check(bubble.isHidden, "a closed Reader view never shows one")
         controller.pageHover(tab.webView, element: FakeHit(page), flags: 0, userInfo: nil)
         check(!bubble.isHidden, "the page shows it again once Reader is closed")
-        finish()
+        pinnedTab()
+    }
+
+    /// A pinned tab opens another site's link in a new tab in front: the
+    /// bubble says so for the page's own links, not for the same site, a
+    /// frame's link, or once unpinned (pinned.html).
+    private func pinnedTab() {
+        load(page.deletingLastPathComponent().appendingPathComponent("pinned.html")) { [self] in
+            guard let tab = controller.current else { check(false, "a tab"); return finish() }
+            controller.setPinned(tab, true)
+            check(tab.isPinned, "the tab is pinned")
+            hover("away") { [self] in
+                check(bubble.line?.action == "Open in a new tab and show it: " && bubble.line?.host == "www.example.com",
+                      "pinned: another site's link says it opens in a new tab (\(bubble.line?.text ?? "none"))")
+                shoot(suffix: ".pinned") { [self] in
+                    hover("same") { [self] in
+                        check(bubble.line?.action == nil, "pinned: the same site's link opens as usual (\(bubble.line?.text ?? "none"))")
+                        hover("f") { [self] in
+                            check(bubble.line?.rest == "/framed" && bubble.line?.action == nil,
+                                  "pinned: a frame's link stays in its frame (\(bubble.line?.text ?? "none"))")
+                            hover("away", flags: .command) { [self] in
+                                check(bubble.line?.action == "Open in a new tab: ", "pinned: ⌘ held wins (\(bubble.line?.text ?? "none"))")
+                                controller.setPinned(tab, false)
+                                hover("away") { [self] in
+                                    check(bubble.line?.action == nil, "unpinned: as usual again (\(bubble.line?.text ?? "none"))")
+                                    finish()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // MARK: Helpers

@@ -129,14 +129,23 @@ extension BrowserWindowController {
         let keys = LinkStatus.Keys(command: mods.contains(.command), shift: mods.contains(.shift),
                                    option: mods.contains(.option) && !inReader, control: mods.contains(.control))
         let point = webContainer.convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil)
+        // Reader's links are all its own page's; a page's, only when WebKit says main frame.
+        let mainFrame = inReader || Self.hoverInMainFrame(element)
         updateLinkStatus(link, label: link == nil ? nil : Self.hoverLabel(element), keys: keys,
-                         pointer: hoverPointForTest ?? point)
+                         mainFrame: mainFrame, pointer: hoverPointForTest ?? point)
     }
 
     /// The web view whose links the bubble names: Reader's when it is up.
     var hoverableWebView: WKWebView? {
         if current?.readerHTML != nil, let rv = readerViewStorage, rv.superview != nil { return rv.webView }
         return current?.liveWebView
+    }
+
+    /// `_WKHitTestResult.frameInfo.isMainFrame`; false when WebKit can't say.
+    static func hoverInMainFrame(_ element: AnyObject?) -> Bool {
+        guard let hit = element as? NSObject, hit.responds(to: NSSelectorFromString("frameInfo")),
+              let frame = hit.value(forKey: "frameInfo") as? WKFrameInfo else { return false }
+        return frame.isMainFrame
     }
 
     /// `_WKHitTestResult.linkLabel`: the link's text.
@@ -167,7 +176,9 @@ extension BrowserWindowController {
         }
     }
 
-    func updateLinkStatus(_ link: URL?, label: String? = nil, keys: LinkStatus.Keys, pointer: NSPoint) {
+    /// `mainFrame`: the link is in the page itself, where a pinned tab's
+    /// rule applies (a frame's links stay in the frame).
+    func updateLinkStatus(_ link: URL?, label: String? = nil, keys: LinkStatus.Keys, mainFrame: Bool = false, pointer: NSPoint) {
         guard Self.showsStatusBar else { return }
         linkStatusHideWork?.cancel()
         linkStatusHideWork = nil
@@ -180,13 +191,15 @@ extension BrowserWindowController {
         }
         // The SPI fires on every move: over the same link with the same
         // keys, only the placement is checked again.
+        let pinnedAt = current?.isPinned == true && mainFrame ? current?.committedURL : nil
         let line: LinkStatus.Line
-        if let last = linkStatusLast, last.url == link, last.label == label, last.keys == keys, !linkStatus.isHidden {
+        if let last = linkStatusLast, last.url == link, last.label == label, last.keys == keys, last.pinnedAt == pinnedAt,
+           !linkStatus.isHidden {
             line = last.line
         } else {
             line = LinkStatus.line(for: link, label: label, keys: keys,
-                                   switchToNewTabs: BrowserSettings.switchToNewTabs(in: AppSettings.defaults))
-            linkStatusLast = (link, label, keys, line)
+                                   switchToNewTabs: BrowserSettings.switchToNewTabs(in: AppSettings.defaults), pinnedAt: pinnedAt)
+            linkStatusLast = (link, label, keys, pinnedAt, line)
         }
         placeLinkStatus(line, pointer: pointer)
     }
