@@ -87,7 +87,20 @@ final class AutoplayTest {
                 after(0.3) { [self] in
                     check(controller.current === first && !controller.autoplayButton.isHidden, "back on the page: the button is back")
                     if let quiet = controller.tabs.last, quiet !== first { controller.close(quiet, remember: false) }
-                    after(0.3) { [self] in click() }
+                    after(0.3) { [self] in
+                        check(controller.autoplayButton.accessibilityHelp() == "Click to change Auto-Play for this site.", "VoiceOver hears what a click does")
+                        load(TestPages.fresh(c.url ?? page)) { [self] in
+                            after(0.5) { [self] in
+                                check(controller.autoplayButton.isHidden, "the same tab on to a page without media: the button goes")
+                                load(TestPages.fresh(page)) { [self] in
+                                    after(0.8) { [self] in
+                                        check(!controller.autoplayButton.isHidden, "and back on the page with media, it shows again")
+                                        click()
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

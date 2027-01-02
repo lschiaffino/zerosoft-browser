@@ -79,7 +79,8 @@ import Testing
 
     @Test func noticeRecordsOnlyPreventedMedia() {
         var n = AutoplayNotice()
-        // 1 = played after being prevented, 2 = ended, 3 = user interfered: not a stop.
+        // 1 = played after being prevented, 2 = autoplayed past the threshold,
+        // 3 = the user interfered with playback: none is a stop.
         for e in [1, 2, 3, 99, -1] {
             let changed = n.handle(event: e, flags: AutoplayNotice.hasAudioFlag)
             #expect(!changed)
@@ -87,6 +88,7 @@ import Testing
         #expect(!n.stopped)
         let silent = n.handle(event: AutoplayNotice.didPreventEvent, flags: 0)
         #expect(silent && n.stopped && !n.stoppedWithSound)
+        #expect(n.label == "Auto-Play stopped media on this page.")
         #expect(n.summary == "Auto-Play stopped media on this page. Click to change Auto-Play for this site.")
         let again = n.handle(event: 0, flags: 1 << 1)
         #expect(!again) // nothing new to show

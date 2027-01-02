@@ -35,7 +35,8 @@ extension BrowserWindowController {
         }
         autoplayButton.isHidden = false
         autoplayButton.toolTip = tab.autoplayNotice.summary
-        autoplayButton.setAccessibilityLabel(tab.autoplayNotice.summary)
+        autoplayButton.setAccessibilityLabel(tab.autoplayNotice.label)
+        autoplayButton.setAccessibilityHelp(AutoplayNotice.help)
     }
 
     /// WebKit SPI (`WKUIDelegatePrivate`): the page's media autoplay

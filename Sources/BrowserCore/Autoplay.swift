@@ -117,9 +117,14 @@ public struct AutoplayNotice: Equatable, Sendable {
         return self != before
     }
 
-    /// What the button's tooltip (and VoiceOver) says.
-    public var summary: String {
-        (stoppedWithSound ? "Auto-Play stopped media with sound on this page." : "Auto-Play stopped media on this page.")
-            + " Click to change Auto-Play for this site."
+    /// What VoiceOver names the button.
+    public var label: String {
+        stoppedWithSound ? "Auto-Play stopped media with sound on this page." : "Auto-Play stopped media on this page."
     }
+
+    /// What a click does (VoiceOver's help, after the label in the tooltip).
+    public static let help = "Click to change Auto-Play for this site."
+
+    /// The button's tooltip.
+    public var summary: String { label + " " + Self.help }
 }

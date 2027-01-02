@@ -2307,6 +2307,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
         guard let tab = tabs.first(where: { $0.liveWebView === webView }) else { return }
         Tab.postAudioChanged() // its sound stopped with its process
         dismissResubmitQuestion(for: tab) // the page it asked about is gone
+        tab.autoplayNotice = AutoplayNotice() // its media went with its process
+        if tab === current { syncAutoplayButton() }
         tab.unresponsive.becameResponsive()
         // The user stopped it (hung page): a panel, never an automatic reload,
         // however late this report comes — even after the panel's Reload
