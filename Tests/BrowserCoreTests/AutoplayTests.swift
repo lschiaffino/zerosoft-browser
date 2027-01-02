@@ -72,6 +72,57 @@ import Testing
         #expect(a.policy(forPage: URL(string: "https://s4.example/")!) == .stopWithSound)
     }
 
+    @Test func sitesWithoutAChoiceFollowTheSettingsDefault() {
+        var a = AutoplayExceptions()
+        a.set(.allowAll, forPage: page, fallback: .never)
+        let other = URL(string: "https://news.example/")!
+        #expect(a.policy(forPage: other, fallback: .never) == .never)
+        #expect(a.policy(forPage: page, fallback: .never) == .allowAll)
+        #expect(a.policy(forPage: URL(string: "file:///tmp/a.html")!, fallback: .allowAll) == .allowAll)
+    }
+
+    @Test func choosingStopWithSoundUnderANeverDefaultIsKept() {
+        // With Never for other sites, Stop Media with Sound is a real choice.
+        var a = AutoplayExceptions()
+        a.set(.stopWithSound, forPage: page, fallback: .never)
+        #expect(a.hasChoice(forPage: page))
+        #expect(a.policy(forPage: page, fallback: .never) == .stopWithSound)
+        // Choosing what other sites get forgets the site again.
+        a.set(.never, forPage: page, fallback: .never)
+        #expect(!a.hasChoice(forPage: page))
+    }
+
+    @Test func settingsDefaultIsStoredAndValidated() throws {
+        let name = "autoplay-test-\(UUID().uuidString)"
+        let d = try #require(UserDefaults(suiteName: name))
+        defer { d.removePersistentDomain(forName: name) }
+        #expect(BrowserSettings.autoplayDefault(in: d) == .stopWithSound)
+        BrowserSettings.setAutoplayDefault(.never, in: d)
+        #expect(BrowserSettings.autoplayDefault(in: d) == .never)
+        d.set(42, forKey: BrowserSettings.autoplayDefaultKey)
+        #expect(BrowserSettings.autoplayDefault(in: d) == .stopWithSound)
+        d.set("allowAll", forKey: BrowserSettings.autoplayDefaultKey)
+        #expect(BrowserSettings.autoplayDefault(in: d) == .stopWithSound)
+        d.set(true, forKey: BrowserSettings.autoplayDefaultKey) // YES bridges to 1 (Allow All)
+        #expect(BrowserSettings.autoplayDefault(in: d) == .stopWithSound)
+        d.set(0.5, forKey: BrowserSettings.autoplayDefaultKey)
+        #expect(BrowserSettings.autoplayDefault(in: d) == .stopWithSound)
+        d.set(2, forKey: BrowserSettings.autoplayDefaultKey)
+        #expect(BrowserSettings.autoplayDefault(in: d) == .never)
+    }
+
+    @Test func aSiteChoiceOutlivesLaterChangesOfTheDefault() {
+        var a = AutoplayExceptions()
+        // Default Never; the site gets Stop Media with Sound of its own.
+        a.set(.stopWithSound, forPage: page, fallback: .never)
+        // The default goes back to Stop Media with Sound: the site keeps its entry…
+        #expect(a.hasChoice(forPage: page))
+        #expect(a.policy(forPage: page, fallback: .stopWithSound) == .stopWithSound)
+        // …so a later Allow All default doesn't carry it along.
+        #expect(a.policy(forPage: page, fallback: .allowAll) == .stopWithSound)
+        #expect(a.policy(forPage: URL(string: "https://news.example/")!, fallback: .allowAll) == .allowAll)
+    }
+
     @Test func privateWindowCopiesAndStaysApart() {
         var s = SiteExceptions()
         s.autoplay.set(.allowAll, forPage: page)

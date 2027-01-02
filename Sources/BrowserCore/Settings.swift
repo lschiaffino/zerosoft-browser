@@ -63,6 +63,25 @@ public enum BrowserSettings {
     /// a private window (nothing of it should be reachable from outside).
     public static func pageIsInspectable(allowed: Bool, isPrivate: Bool) -> Bool { allowed && !isPrivate }
 
+    // MARK: Auto-Play
+
+    /// Settings ▸ General ▸ Auto-Play: what sites without their own choice
+    /// in Site Info get (Safari's "When visiting other websites"). Stop
+    /// Media with Sound unless changed; an unknown stored value reads as
+    /// that too.
+    public static let autoplayDefaultKey = "autoplayDefault"
+
+    public static func autoplayDefault(in d: UserDefaults) -> AutoplayPolicy {
+        // A number only: a stored Bool (YES bridges to 1) is not a choice.
+        guard let n = d.object(forKey: autoplayDefaultKey) as? NSNumber,
+              CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue == Double(n.intValue) else { return .default }
+        return AutoplayPolicy(rawValue: n.intValue) ?? .default
+    }
+
+    public static func setAutoplayDefault(_ p: AutoplayPolicy, in d: UserDefaults) {
+        d.set(p.rawValue, forKey: autoplayDefaultKey)
+    }
+
     // MARK: Reader appearance
 
     /// The Reader "Aa" menu (and View ▸ Reader Appearance): theme and font.

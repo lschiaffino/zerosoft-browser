@@ -56,10 +56,11 @@ public struct AutoplayExceptions: Equatable, Sendable {
         return key.isEmpty ? nil : key
     }
 
-    /// What a page at `url` loads with.
-    public func policy(forPage url: URL?) -> AutoplayPolicy {
-        guard let site = Self.site(url) else { return .default }
-        return sites[site] ?? .default
+    /// What a page at `url` loads with: its site's choice, or `fallback`
+    /// (Settings ▸ General ▸ Auto-Play, for sites without their own).
+    public func policy(forPage url: URL?, fallback: AutoplayPolicy = .default) -> AutoplayPolicy {
+        guard let site = Self.site(url) else { return fallback }
+        return sites[site] ?? fallback
     }
 
     /// Whether the page's site has a choice of its own (not the default).
@@ -68,13 +69,15 @@ public struct AutoplayExceptions: Equatable, Sendable {
         return sites[site] != nil
     }
 
-    /// Sets the page's site to `policy`; the default removes its entry.
+    /// Sets the page's site to `policy`. Choosing what other sites get
+    /// (`fallback`, the Settings default) removes the site's entry, so it
+    /// follows that setting from then on, as in Safari.
     /// Returns false (nothing changed) when the page has no site.
     @discardableResult
-    public mutating func set(_ policy: AutoplayPolicy, forPage url: URL?) -> Bool {
+    public mutating func set(_ policy: AutoplayPolicy, forPage url: URL?, fallback: AutoplayPolicy = .default) -> Bool {
         guard let site = Self.site(url) else { return false }
         order.removeAll { $0 == site }
-        if policy == .default {
+        if policy == fallback {
             sites[site] = nil
         } else {
             sites[site] = policy
